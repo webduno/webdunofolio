@@ -1,0 +1,42 @@
+"use client";
+
+import { forwardRef } from "react";
+import type { ThreeEvent } from "@react-three/fiber";
+import type { Mesh } from "three";
+
+type SolidBoxProps = {
+  args?: [number, number, number];
+  color?: string;
+  position?: [number, number, number];
+  castShadow?: boolean;
+  receiveShadow?: boolean;
+  scale?: number;
+  onClick?: (event: ThreeEvent<MouseEvent>) => void;
+};
+
+export const SolidBox = forwardRef<Mesh, SolidBoxProps>(function SolidBox(
+  {
+    args = [1, 1, 1],
+    color = "#ff9900",
+    position = [0, 0, 0],
+    castShadow = true,
+    receiveShadow = true,
+    scale = 1,
+    onClick,
+  },
+  ref
+) {
+  return (
+    <mesh
+      ref={ref}
+      position={position}
+      scale={scale}
+      castShadow={castShadow}
+      receiveShadow={receiveShadow}
+      onClick={onClick}
+    >
+      <boxGeometry args={args} />
+      <meshStandardMaterial color={color} />
+    </mesh>
+  );
+});

@@ -1,0 +1,6 @@
+{
+  "id": "score-hud",
+  "title": "Score HUD",
+  "stack": ["dom"],
+  "exports": ["createScoreHud"]
+}

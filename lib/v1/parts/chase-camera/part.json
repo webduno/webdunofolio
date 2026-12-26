@@ -1,0 +1,6 @@
+{
+  "id": "chase-camera",
+  "title": "Chase camera",
+  "stack": ["math", "three"],
+  "exports": ["createChaseCamera", "stepChaseCamera"]
+}

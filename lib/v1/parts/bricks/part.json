@@ -1,0 +1,6 @@
+{
+  "id": "bricks",
+  "title": "Bricks",
+  "stack": ["math", "three"],
+  "exports": ["createBrickGrid", "createBrickMeshes", "hitBrick", "bounceBallFromBrick"]
+}

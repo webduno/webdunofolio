@@ -1,0 +1,101 @@
+"use client";
+
+import { Suspense, createContext, useContext, useState, type ReactNode } from "react";
+import { OrbitControls } from "@react-three/drei";
+import { Canvas } from "@react-three/fiber";
+import { Fog } from "three";
+import { GameCoreProvider, useGameCore } from "./GameCore";
+
+const HudSetterContext = createContext<(node: ReactNode) => void>(() => {});
+
+export function useGameHudSetter() {
+  return useContext(HudSetterContext);
+}
+
+type OrbitOptions = {
+  autoRotate?: boolean;
+  minAzimuth?: number;
+  maxAzimuth?: number;
+  minPolar?: number;
+  maxPolar?: number;
+  minDistance?: number;
+  maxDistance?: number;
+  target?: [number, number, number];
+};
+
+type MiniGameStageProps = {
+  children: ReactNode;
+  camera?: {
+    fov?: number;
+    position?: [number, number, number];
+  };
+  fog?: [number, number] | false;
+  orbit?: boolean | OrbitOptions;
+};
+
+function StageCanvas({
+  children,
+  camera,
+  fog,
+  orbit,
+}: MiniGameStageProps) {
+  const { snackbar } = useGameCore();
+  const [hud, setHud] = useState<ReactNode>(null);
+  const noAutoRotate =
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).has("norotate");
+  const isSmallDevice =
+    typeof window !== "undefined" && window.matchMedia("only screen and (max-width: 768px)").matches;
+  const cameraX = isSmallDevice ? 5 : 2.5;
+  const cameraFov = camera?.fov ?? 50;
+  const cameraPosition = camera?.position ?? [cameraX, 1, 0];
+  const fogRange = fog === undefined ? [4, 8] : fog;
+  const orbitOptions: OrbitOptions = orbit && orbit !== true ? orbit : {};
+  const orbitEnabled = orbit !== false;
+  const cabinetOrbit = orbit === undefined;
+
+  return (
+    <HudSetterContext.Provider value={setHud}>
+      <Canvas
+        style={{ width: "100vw", height: "100vh" }}
+        shadows
+        camera={{ fov: cameraFov, position: cameraPosition }}
+        gl={{ preserveDrawingBuffer: true }}
+        onCreated={(state) => {
+          state.gl.setClearColor("#ffffff");
+          if (fogRange) state.scene.fog = new Fog("#ffffff", fogRange[0], fogRange[1]);
+        }}
+      >
+        {orbitEnabled && (
+          <OrbitControls
+            rotateSpeed={0.1}
+            autoRotateSpeed={0.15}
+            autoRotate={cabinetOrbit && !noAutoRotate && (orbitOptions.autoRotate ?? true)}
+            dampingFactor={0.2}
+            minAzimuthAngle={orbitOptions.minAzimuth ?? (cabinetOrbit ? Math.PI * 2 : -Infinity)}
+            maxAzimuthAngle={orbitOptions.maxAzimuth ?? (cabinetOrbit ? Math.PI * 2 : Infinity)}
+            minPolarAngle={orbitOptions.minPolar ?? (cabinetOrbit ? 0.5 : 0.2)}
+            maxPolarAngle={orbitOptions.maxPolar ?? (cabinetOrbit ? 1.75 : Math.PI / 2.1)}
+            minDistance={orbitOptions.minDistance}
+            maxDistance={orbitOptions.maxDistance}
+            target={orbitOptions.target ?? [0, 0, 0]}
+          />
+        )}
+        <ambientLight intensity={0.02} />
+        <pointLight position={[2, 2, 2]} />
+        <hemisphereLight args={["#ffffff", "#666666", 1.4]} />
+        <directionalLight position={[4, 6, 3]} intensity={2.2} />
+        <Suspense fallback={null}>{children}</Suspense>
+      </Canvas>
+      {hud}
+      {snackbar ? <div className="snackbar">{snackbar}</div> : null}
+    </HudSetterContext.Provider>
+  );
+}
+
+export function MiniGameStage(props: MiniGameStageProps) {
+  return (
+    <GameCoreProvider>
+      <StageCanvas {...props} />
+    </GameCoreProvider>
+  );
+}

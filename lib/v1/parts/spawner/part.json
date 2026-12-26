@@ -1,0 +1,6 @@
+{
+  "id": "spawner",
+  "title": "Spawner",
+  "stack": ["math", "three"],
+  "exports": ["createSpawner", "stepSpawner", "createObstacleMesh"]
+}

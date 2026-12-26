@@ -1,0 +1,6 @@
+{
+  "id": "ball",
+  "title": "Ball",
+  "stack": ["math", "three"],
+  "exports": ["createBallState", "resetBall", "stepBall", "bounceBallZ", "hitPaddle", "bounceBallFromPaddle", "createBallMesh", "syncBallMesh"]
+}

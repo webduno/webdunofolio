@@ -1,0 +1,6 @@
+{
+  "id": "lane-mover",
+  "title": "Lane mover",
+  "stack": ["math", "three"],
+  "exports": ["createLaneMover", "shiftLane", "stepLaneMover", "createRunnerMesh", "syncRunnerMesh"]
+}

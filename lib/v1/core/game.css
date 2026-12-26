@@ -1,0 +1,60 @@
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #070b14;
+  color: #eef3ff;
+  font-family: "Segoe UI", sans-serif;
+}
+
+canvas {
+  display: block;
+}
+
+.hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.hud-top {
+  display: flex;
+  justify-content: space-between;
+  padding: 16px 20px;
+  font-size: 18px;
+  letter-spacing: 0.04em;
+}
+
+.hud-help, .hud-banner {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+}
+
+.hud-help {
+  bottom: 18px;
+  opacity: 0.75;
+  font-size: 14px;
+}
+
+.hud-banner {
+  top: 42%;
+  font-size: 28px;
+  background: rgba(0, 0, 0, 0.45);
+  padding: 12px 18px;
+  border-radius: 12px;
+}
+
+.back-link {
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  z-index: 6;
+  color: #eef3ff;
+  text-decoration: none;
+  background: rgba(0, 0, 0, 0.4);
+  padding: 6px 10px;
+  border-radius: 8px;
+}

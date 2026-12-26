@@ -1,0 +1,6 @@
+{
+  "id": "arena",
+  "title": "Arena",
+  "stack": ["three"],
+  "exports": ["createArenaState", "createArenaMeshes", "arenaBounds"]
+}

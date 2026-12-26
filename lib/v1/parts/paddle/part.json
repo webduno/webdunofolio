@@ -1,0 +1,6 @@
+{
+  "id": "paddle",
+  "title": "Paddle",
+  "stack": ["math", "three"],
+  "exports": ["createPaddleState", "movePaddle", "followPaddle", "createPaddleMesh", "syncPaddleMesh"]
+}
