@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import type { Mesh } from "three";
 import { clamp, keepBest } from "@/lib/v1/math/scalar.js";
+import { overlaps2 } from "@/lib/v1/math/aabb.js";
 import { Cabinet } from "@/components/v1/Cabinet";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
@@ -12,20 +13,34 @@ import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 const TABLE = { minX: -1, maxX: 1, minY: -0.7, maxY: 0.7 };
 const PADDLE = { w: 0.3, h: 0.1, y: 0.75, speed: 0.05 };
 const BALL = { size: 0.1, speed: 0.005 };
+const MIN_VX = 0.012;
 
 type BallState = { x: number; y: number; vx: number; vy: number };
+
+function withMinVx(vx: number, fallbackSign = 1) {
+  if (Math.abs(vx) >= MIN_VX) return vx;
+  const sign = Math.sign(vx) || fallbackSign;
+  return sign * MIN_VX;
+}
 
 function serveBall(): BallState {
   return {
     x: 0,
     y: 0,
-    vx: (Math.random() - 0.5) / 10,
+    vx: withMinVx((Math.random() - 0.5) / 10, Math.random() < 0.5 ? -1 : 1),
     vy: BALL.speed,
   };
 }
 
+function hitPaddle(ball: BallState, x: number, y: number) {
+  return overlaps2(
+    { x: ball.x - BALL.size * 0.5, y: ball.y - BALL.size * 0.5, w: BALL.size, h: BALL.size },
+    { x: x - PADDLE.w * 0.5, y: y - PADDLE.h * 0.5, w: PADDLE.w, h: PADDLE.h }
+  );
+}
+
 export function PongGame() {
-  const { playSoundEffect } = useGameCore();
+  const { playSoundEffect, showSnackbar } = useGameCore();
   const { moveLeft, moveRight } = useKeyboardControls();
   const ballMesh = useRef<Mesh>(null);
   const playerMesh = useRef<Mesh>(null);
@@ -54,6 +69,7 @@ export function PongGame() {
     setBest((current) => keepBest(current, scoreRef.current));
     setPlaying(false);
     playSoundEffect("/v1/sfx/short/badbip.wav");
+    showSnackbar("Game over");
   };
 
   useFrame((_, delta) => {
@@ -67,8 +83,8 @@ export function PongGame() {
       const axis = (moveRight ? 1 : 0) - (moveLeft ? 1 : 0);
       playerX.current = clamp(
         playerX.current + axis * PADDLE.speed * step,
-        TABLE.minX,
-        TABLE.maxX
+        TABLE.minX + PADDLE.w * 0.5,
+        TABLE.maxX - PADDLE.w * 0.5
       );
 
       const next = ball.current;
@@ -86,18 +102,18 @@ export function PongGame() {
         computerX.current = clamp(next.x, TABLE.minX, TABLE.maxX);
       }
 
-      if (next.y < TABLE.minY) {
-        next.y = TABLE.minY;
+      if (next.vy < 0 && hitPaddle(next, playerX.current, -PADDLE.y)) {
         const offset = next.x - playerX.current;
-        const hitRange = PADDLE.w * 0.5 + BALL.size * 0.5;
-        if (Math.abs(offset) <= hitRange) {
-          next.vy = Math.abs(next.vy);
-          next.vx = offset * 0.5 * (Math.random() / 2 + 0.5) + scoreRef.current / 200;
-          scoreRef.current += 1;
-          setScore(scoreRef.current);
-        } else {
-          endGame();
-        }
+        next.y = -PADDLE.y + PADDLE.h * 0.5 + BALL.size * 0.5;
+        next.vy = Math.abs(next.vy);
+        next.vx = withMinVx(
+          offset * 0.5 * (Math.random() / 2 + 0.5) + scoreRef.current / 200,
+          Math.sign(offset) || Math.sign(next.vx) || 1
+        );
+        scoreRef.current += 1;
+        setScore(scoreRef.current);
+      } else if (next.y < TABLE.minY) {
+        endGame();
       }
     }
 
