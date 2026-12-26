@@ -1,8 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
-import type { Mesh } from "three";
+import { Plane, Vector3, type Mesh } from "three";
 import { clamp, keepBest } from "@/lib/v1/math/scalar.js";
 import { overlaps2 } from "@/lib/v1/math/aabb.js";
 import { Cabinet } from "@/components/v1/Cabinet";
@@ -14,6 +14,10 @@ const TABLE = { minX: -1, maxX: 1, minY: -0.7, maxY: 0.7 };
 const PADDLE = { w: 0.3, h: 0.1, y: 0.75, speed: 0.05 };
 const BALL = { size: 0.1, speed: 0.005 };
 const MIN_VX = 0.012;
+const PLAY_PLANE = new Plane(new Vector3(0, 0, 1), 1);
+const pointerHit = new Vector3();
+const PADDLE_MIN_X = TABLE.minX + PADDLE.w * 0.5;
+const PADDLE_MAX_X = TABLE.maxX - PADDLE.w * 0.5;
 
 type BallState = { x: number; y: number; vx: number; vy: number };
 
@@ -50,9 +54,30 @@ export function PongGame() {
   const computerX = useRef(0);
   const scoreRef = useRef(0);
   const playingRef = useRef(false);
+  const pointerFollow = useRef(false);
+  const pointerTargetX = useRef<number | null>(null);
+  const lastPointer = useRef({ x: 0, y: 0 });
+  const draggingRef = useRef(false);
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
+
+  useEffect(() => {
+    const handlePointerDown = () => {
+      draggingRef.current = true;
+    };
+    const handlePointerUp = () => {
+      draggingRef.current = false;
+    };
+    window.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+    };
+  }, []);
 
   const startGame = () => {
     ball.current = serveBall();
@@ -60,6 +85,7 @@ export function PongGame() {
     computerX.current = 0;
     scoreRef.current = 0;
     playingRef.current = true;
+    pointerFollow.current = true;
     setScore(0);
     setPlaying(true);
   };
@@ -72,20 +98,38 @@ export function PongGame() {
     showSnackbar("Game over");
   };
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const step = Math.min(delta, 1 / 30) * 60;
     const paddle = playerMesh.current;
     const rival = computerMesh.current;
     const mesh = ballMesh.current;
     if (!paddle || !rival || !mesh) return;
 
+    const { camera, pointer, raycaster } = state;
+    if (pointer.x !== lastPointer.current.x || pointer.y !== lastPointer.current.y) {
+      lastPointer.current.x = pointer.x;
+      lastPointer.current.y = pointer.y;
+      if (playingRef.current && !draggingRef.current) {
+        raycaster.setFromCamera(pointer, camera);
+        if (raycaster.ray.intersectPlane(PLAY_PLANE, pointerHit)) {
+          pointerTargetX.current = clamp(pointerHit.x, PADDLE_MIN_X, PADDLE_MAX_X);
+          pointerFollow.current = true;
+        }
+      }
+    }
+
     if (playingRef.current) {
       const axis = (moveRight ? 1 : 0) - (moveLeft ? 1 : 0);
-      playerX.current = clamp(
-        playerX.current + axis * PADDLE.speed * step,
-        TABLE.minX + PADDLE.w * 0.5,
-        TABLE.maxX - PADDLE.w * 0.5
-      );
+      if (axis !== 0) {
+        pointerFollow.current = false;
+        playerX.current = clamp(
+          playerX.current + axis * PADDLE.speed * step,
+          PADDLE_MIN_X,
+          PADDLE_MAX_X
+        );
+      } else if (pointerFollow.current && pointerTargetX.current !== null) {
+        playerX.current = pointerTargetX.current;
+      }
 
       const next = ball.current;
       next.x += next.vx * step;
