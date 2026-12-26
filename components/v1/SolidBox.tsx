@@ -11,6 +11,7 @@ type SolidBoxProps = {
   castShadow?: boolean;
   receiveShadow?: boolean;
   scale?: number;
+  opacity?: number;
   onClick?: (event: ThreeEvent<MouseEvent>) => void;
 };
 
@@ -22,6 +23,7 @@ export const SolidBox = forwardRef<Mesh, SolidBoxProps>(function SolidBox(
     castShadow = true,
     receiveShadow = true,
     scale = 1,
+    opacity = 1,
     onClick,
   },
   ref
@@ -36,7 +38,12 @@ export const SolidBox = forwardRef<Mesh, SolidBoxProps>(function SolidBox(
       onClick={onClick}
     >
       <boxGeometry args={args} />
-      <meshStandardMaterial color={color} />
+      <meshStandardMaterial
+        color={color}
+        transparent={opacity < 1}
+        opacity={opacity}
+        depthWrite={opacity >= 1}
+      />
     </mesh>
   );
 });

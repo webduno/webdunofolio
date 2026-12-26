@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
+import { Text } from "@react-three/drei";
 import { Plane, Vector3, type Mesh } from "three";
 import { clamp, keepBest } from "@/lib/v1/math/scalar.js";
 import { overlaps2 } from "@/lib/v1/math/aabb.js";
@@ -19,6 +20,7 @@ const PLAY_PLANE = new Plane(new Vector3(0, 0, 1), 1);
 const pointerHit = new Vector3();
 const PADDLE_MIN_X = TABLE.minX + PADDLE.w * 0.5;
 const PADDLE_MAX_X = TABLE.maxX - PADDLE.w * 0.5;
+const LIFE = { size: 0.13, gap: 0.17, x: -1.78, y: -0.42, z: 0.22 };
 
 type BallState = { x: number; y: number; vx: number; vy: number };
 type Brick = { id: number; x: number; y: number; color: string; alive: boolean };
@@ -223,15 +225,27 @@ export function BreakoutGame() {
     <Cabinet score={score} best={best} playing={playing} onStart={startGame}>
       <SolidBox ref={ballMesh} args={[BALL.size, BALL.size, BALL.size]} color="#00ff00" scale={0.9} />
       <SolidBox ref={paddleMesh} args={[PADDLE.w, PADDLE.h, 0.1]} color="#ff9900" position={[0, -PADDLE.y, 0]} />
-      {playing &&
-        Array.from({ length: lives }, (_, index) => (
-          <SolidBox
-            key={`life-${index}`}
-            args={[0.16, 0.06, 0.06]}
+      {playing && (
+        <group>
+          <Text
             color="#ff9900"
-            position={[-0.82 + index * 0.2, 0.62, 0]}
-          />
-        ))}
+            fontSize={0.12}
+            position={[LIFE.x, LIFE.y + 0.24, LIFE.z]}
+            anchorX="center"
+            anchorY="middle"
+          >
+            LIVES
+          </Text>
+          {Array.from({ length: lives }, (_, index) => (
+            <SolidBox
+              key={`life-${index}`}
+              args={[LIFE.size, LIFE.size, 0.08]}
+              color="#ff9900"
+              position={[LIFE.x + (index - 1) * LIFE.gap, LIFE.y, LIFE.z]}
+            />
+          ))}
+        </group>
+      )}
       {liveBricks.map((brick) => (
         <SolidBox
           key={brick.id}

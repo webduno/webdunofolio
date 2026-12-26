@@ -1,11 +1,14 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
+import type { PerspectiveCamera } from "three";
 import { keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
+import { useGameHudSetter } from "@/components/v1/MiniGameStage";
+import styles from "./fridge-tower.module.css";
 
 const GRID = 12;
 const CELL = 0.5;
@@ -14,6 +17,17 @@ const FAST_STEP = 0.3;
 const SLOW_STEP = 1.5;
 const WAVE_WAIT = 10;
 const START_ICE = 12;
+const PLAY_CAMERA_MOBILE: [number, number, number] = [0, 10, 5];
+const PLAY_CAMERA_DESKTOP: [number, number, number] = [0, 9, 4.5];
+const PLAY_LOOK: [number, number, number] = [0, 0, 0];
+const PLAY_FOV_MOBILE = 80;
+const PLAY_FOV_DESKTOP = 72;
+const START_CAMERA: [number, number, number] = [0, 4.1, 10.6];
+const START_LOOK: [number, number, number] = [0, 0.1, 0.8];
+const OVER_CAMERA: [number, number, number] = [6.8, 2.6, 2.2];
+const OVER_LOOK: [number, number, number] = [-2.4, 0.25, 0];
+
+type FridgePhase = "start" | "play" | "over";
 
 type Cell = { x: number; y: number };
 type Shrimp = { id: number; x: number; y: number; lives: number };
@@ -58,8 +72,56 @@ function generatePath(): Cell[] {
   return path;
 }
 
+function isMobilePlay() {
+  return window.matchMedia("only screen and (max-width: 768px)").matches;
+}
+
+function applyPlayCamera(camera: PerspectiveCamera) {
+  const mobile = isMobilePlay();
+  const position = mobile ? PLAY_CAMERA_MOBILE : PLAY_CAMERA_DESKTOP;
+  camera.fov = mobile ? PLAY_FOV_MOBILE : PLAY_FOV_DESKTOP;
+  camera.position.set(position[0], position[1], position[2]);
+  camera.lookAt(PLAY_LOOK[0], PLAY_LOOK[1], PLAY_LOOK[2]);
+  camera.updateProjectionMatrix();
+}
+
+function FridgeCamera({ phase }: { phase: FridgePhase }) {
+  const camera = useThree((state) => state.camera) as PerspectiveCamera;
+  const { setOrbitLocked } = useGameCore();
+
+  useEffect(() => {
+    if (phase !== "play") {
+      setOrbitLocked(true);
+      return () => setOrbitLocked(false);
+    }
+
+    applyPlayCamera(camera);
+    setOrbitLocked(false);
+
+    const handleResize = () => applyPlayCamera(camera);
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, [camera, phase, setOrbitLocked]);
+
+  useFrame(() => {
+    if (phase === "play") return;
+
+    const position = phase === "over" ? OVER_CAMERA : START_CAMERA;
+    const look = phase === "over" ? OVER_LOOK : START_LOOK;
+    camera.fov = phase === "over" ? 50 : 55;
+    camera.position.x += (position[0] - camera.position.x) * 0.08;
+    camera.position.y += (position[1] - camera.position.y) * 0.08;
+    camera.position.z += (position[2] - camera.position.z) * 0.08;
+    camera.lookAt(look[0], look[1], look[2]);
+    camera.updateProjectionMatrix();
+  });
+
+  return null;
+}
+
 export function FridgeTowerGame() {
   const { playSoundEffect, showSnackbar } = useGameCore();
+  const setHud = useGameHudSetter();
   const playingRef = useRef(false);
   const shrimpsRef = useRef<Shrimp[]>(makeShrimps());
   const enemiesRef = useRef<Enemy[]>([]);
@@ -75,6 +137,8 @@ export function FridgeTowerGame() {
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [gameOver, setGameOver] = useState(false);
+  const phase: FridgePhase = gameOver ? "over" : playing ? "play" : "start";
   const [shrimps, setShrimps] = useState<Shrimp[]>(makeShrimps());
   const [enemies, setEnemies] = useState<Enemy[]>([]);
   const [iceCubes, setIceCubes] = useState<IceCube[]>([]);
@@ -102,6 +166,7 @@ export function FridgeTowerGame() {
     playingRef.current = false;
     setBest((current) => keepBest(current, scoreRef.current));
     setPlaying(false);
+    setGameOver(true);
     playSoundEffect("/v1/sfx/short/badbip.wav");
     showSnackbar(message);
   };
@@ -113,6 +178,7 @@ export function FridgeTowerGame() {
       showSnackbar("Game is already in progress!");
       return;
     }
+    if (gameOver) return;
     startGame();
   };
 
@@ -129,6 +195,7 @@ export function FridgeTowerGame() {
     spawnQueue.current = [0.2, 1.2, 2.2];
     playingRef.current = true;
     setPlaying(true);
+    setGameOver(false);
     syncView();
     showSnackbar("Click a tile to place ice");
   };
@@ -236,44 +303,85 @@ export function FridgeTowerGame() {
     syncView();
   });
 
+  useLayoutEffect(() => {
+    if (!gameOver) {
+      setHud(null);
+      return;
+    }
+
+    setHud(
+      <div
+        className={styles.gameOver}
+        style={{ backdropFilter: "blur(2px)", WebkitBackdropFilter: "blur(2px)" }}
+      >
+        <p className={styles.gameOverTitle}>Game over</p>
+        <p className={styles.gameOverCopy}>3 shrimps spoiled the batch</p>
+        <p className={styles.gameOverScore}>{toScore(score)}</p>
+        {best > 0 && <p className={styles.gameOverBest}>{toScore(best)}</p>}
+        <button className={styles.restart} type="button" onClick={startGame}>
+          Restart
+        </button>
+      </div>
+    );
+
+    return () => setHud(null);
+  }, [best, gameOver, score, setHud]);
+
   return (
     <>
+      <FridgeCamera phase={phase} />
       <SolidBox args={[6.5, 0.4, 6.5]} color="#ffffff" position={[-0.25, -0.16, -0.25]} />
-      <SolidBox
-        args={[1.8, 0.36, 0.9]}
-        color="#0099ff"
-        position={[0, 0.28, -4.55]}
-        onClick={handleStart}
-      />
-      <Text
-        color="#0099ff"
-        fontSize={playing ? 0.48 : 0.28}
-        position={[0, 0.08, -3.85]}
-        rotation={[-Math.PI / 2, 0, 0]}
-        onClick={handleStart}
-      >
-        {playing ? String(toScore(score)) : "Click the BLUE Button to Play"}
-      </Text>
-      {best > 0 && (
+      {phase === "start" && (
+        <SolidBox
+          args={[1.8, 0.36, 0.9]}
+          color="#0099ff"
+          position={[0, 0.28, 4.7]}
+          onClick={handleStart}
+        />
+      )}
+      {phase === "start" && (
+        <Text
+          color="#0099ff"
+          fontSize={0.28}
+          position={[0, 0.08, 5.45]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          onClick={handleStart}
+        >
+          Click the BLUE Button to Play
+        </Text>
+      )}
+      {phase === "play" && (
+        <Text
+          color="#0099ff"
+          fontSize={0.48}
+          position={[0, 0.08, -3.85]}
+          rotation={[-Math.PI / 2, 0, 0]}
+        >
+          {String(toScore(score))}
+        </Text>
+      )}
+      {phase !== "over" && best > 0 && (
         <Text
           color="#ff9900"
           fontSize={0.28}
-          position={[1.7, 0.08, -3.9]}
+          position={phase === "play" ? [1.7, 0.08, -3.9] : [2.1, 0.08, 5.5]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
           {toScore(best)}
         </Text>
       )}
-      <Text
-        color="#456"
-        fontSize={0.26}
-        maxWidth={7}
-        textAlign="center"
-        position={[0, 0.08, 5.85]}
-        rotation={[-Math.PI / 2, 0, 0]}
-      >
-        {"Click a tile to place ice.\nStop the invaders before they reach the orange shrimp.\nIce melts, then returns to the tray."}
-      </Text>
+      {phase !== "over" && (
+        <Text
+          color="#456"
+          fontSize={0.26}
+          maxWidth={7}
+          textAlign="center"
+          position={phase === "start" ? [0, 0.08, 6.05] : [0, 0.08, 5.85]}
+          rotation={[-Math.PI / 2, 0, 0]}
+        >
+          {"Click a tile to place ice.\nStop the invaders before they reach the orange shrimp.\nIce melts, then returns to the tray."}
+        </Text>
+      )}
       {Array.from({ length: GRID * GRID }, (_, index) => {
         const x = index % GRID;
         const y = Math.floor(index / GRID);

@@ -33,7 +33,7 @@ export const V1_CATEGORIES: V1Category[] = [
   {
     id: "complex",
     title: "Complex",
-    summary: "Larger studies built from the same shared parts.",
+    summary: "Larger studies with a game loop, short-term goals, rewards, and a long-term goal.",
   },
 ];
 
@@ -90,6 +90,33 @@ export const V1_GAMES: V1Game[] = [
     stack: "r3f",
     href: "/v1/games/arcade/snake",
     parts: ["r3f-stage", "keyboard", "solid-box", "look-at"],
+    status: "playable",
+  },
+  {
+    id: "last-stamp",
+    title: "Last Stamp",
+    category: "runner",
+    stack: "r3f",
+    href: "/v1/games/runner/last-stamp",
+    parts: ["r3f-stage", "keyboard", "solid-box", "spawner", "game-hud"],
+    status: "playable",
+  },
+  {
+    id: "dock-door",
+    title: "Dock Door",
+    category: "complex",
+    stack: "r3f",
+    href: "/v1/games/complex/dock-door",
+    parts: ["r3f-stage", "keyboard", "solid-box", "pointer"],
+    status: "playable",
+  },
+  {
+    id: "good-shot",
+    title: "Good Good Shot",
+    category: "arcade",
+    stack: "r3f",
+    href: "/v1/games/arcade/good-shot",
+    parts: ["r3f-stage", "keyboard", "solid-box", "pointer"],
     status: "playable",
   },
 ];

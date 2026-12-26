@@ -7,6 +7,7 @@ import { keepBest, pick, toScore } from "@/lib/v1/math/scalar.js";
 import { CameraLookAt } from "@/components/v1/CameraLookAt";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
+import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import adjectives from "./adjectives.json";
 import nouns from "./nouns.json";
 
@@ -36,9 +37,11 @@ function letterColor(word: string, typed: string, index: number) {
 
 export function TypeBattleGame() {
   const { playSoundEffect, showSnackbar } = useGameCore();
+  const setHud = useGameHudSetter();
   const playingRef = useRef(false);
   const wordRef = useRef("");
   const inputRef = useRef("");
+  const fieldRef = useRef<HTMLInputElement>(null);
   const scoreRef = useRef(0);
   const livesRef = useRef(3);
   const passesRef = useRef(3);
@@ -77,10 +80,15 @@ export function TypeBattleGame() {
     showWord();
   };
 
+  const focusField = () => {
+    fieldRef.current?.focus();
+  };
+
   const endGame = () => {
     playingRef.current = false;
     setBest((current) => keepBest(current, scoreRef.current));
     setPlaying(false);
+    fieldRef.current?.blur();
     playSoundEffect("/v1/sfx/short/badbip.wav");
     showSnackbar(`Score ${toScore(scoreRef.current)}`);
   };
@@ -114,6 +122,7 @@ export function TypeBattleGame() {
     playingRef.current = true;
     setPlaying(true);
     dealWord();
+    focusField();
     showSnackbar("Type the word. Enter passes.");
   };
 
@@ -129,35 +138,60 @@ export function TypeBattleGame() {
     dealWord();
   };
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!playingRef.current) return;
-      if (event.key === "Enter") {
-        event.preventDefault();
-        tryPass();
-        return;
-      }
-      if (event.key === "Backspace") {
-        event.preventDefault();
-        inputRef.current = inputRef.current.slice(0, -1);
-        showWord();
-        return;
-      }
-      if (event.key.length !== 1) return;
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-      event.preventDefault();
-      inputRef.current = `${inputRef.current}${event.key.toLowerCase()}`.slice(0, 40);
-      if (inputRef.current.trim() === wordRef.current) {
-        scoreRef.current += 1;
-        dealWord();
-        return;
-      }
-      showWord();
-    };
+  const applyTyped = (value: string) => {
+    if (!playingRef.current) return;
+    const next = value.toLowerCase().slice(0, 40);
+    inputRef.current = next;
+    if (next.trim() === wordRef.current) {
+      scoreRef.current += 1;
+      dealWord();
+      return;
+    }
+    showWord();
+  };
 
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  useEffect(() => {
+    setHud(
+      <input
+        ref={fieldRef}
+        value={typed}
+        onChange={(event) => applyTyped(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter") return;
+          event.preventDefault();
+          tryPass();
+        }}
+        autoCapitalize="off"
+        autoComplete="off"
+        autoCorrect="off"
+        spellCheck={false}
+        inputMode="text"
+        enterKeyHint="go"
+        aria-label="Type the word"
+        style={{
+          position: "fixed",
+          left: "50%",
+          bottom: 8,
+          width: 24,
+          height: 24,
+          opacity: 0.02,
+          fontSize: 16,
+          border: 0,
+          padding: 0,
+          zIndex: 8,
+        }}
+      />
+    );
+    return () => setHud(null);
+  }, [setHud, typed]);
+
+  useEffect(() => {
+    if (!playing) return;
+    focusField();
+    const keepFocus = () => focusField();
+    window.addEventListener("pointerdown", keepFocus);
+    return () => window.removeEventListener("pointerdown", keepFocus);
+  }, [playing]);
 
   useFrame((_, delta) => {
     if (!playingRef.current) return;

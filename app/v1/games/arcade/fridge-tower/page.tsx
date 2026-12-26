@@ -8,7 +8,7 @@ export const metadata = {
 export default function FridgeTowerPage() {
   return (
     <V1PlayShell
-      camera={{ fov: 80, position: [0, 10, 5] }}
+      camera={{ fov: 55, position: [0, 4.1, 10.6] }}
       fog={[18, 32]}
       orbit={{
         autoRotate: false,

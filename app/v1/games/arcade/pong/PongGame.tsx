@@ -14,6 +14,7 @@ const TABLE = { minX: -1, maxX: 1, minY: -0.7, maxY: 0.7 };
 const PADDLE = { w: 0.3, h: 0.1, y: 0.75, speed: 0.05 };
 const BALL = { size: 0.1, speed: 0.005 };
 const MIN_VX = 0.012;
+const MAX_FLATNESS = 2;
 const PLAY_PLANE = new Plane(new Vector3(0, 0, 1), 1);
 const pointerHit = new Vector3();
 const PADDLE_MIN_X = TABLE.minX + PADDLE.w * 0.5;
@@ -27,13 +28,23 @@ function withMinVx(vx: number, fallbackSign = 1) {
   return sign * MIN_VX;
 }
 
+function keepPlayableAngle(ball: BallState, fallbackVxSign = 1) {
+  ball.vx = withMinVx(ball.vx, fallbackVxSign);
+  const minVy = Math.abs(ball.vx) / MAX_FLATNESS;
+  if (Math.abs(ball.vy) >= minVy) return;
+  const vySign = Math.sign(ball.vy) || 1;
+  ball.vy = vySign * minVy;
+}
+
 function serveBall(): BallState {
-  return {
+  const ball = {
     x: 0,
     y: 0,
     vx: withMinVx((Math.random() - 0.5) / 10, Math.random() < 0.5 ? -1 : 1),
     vy: BALL.speed,
   };
+  keepPlayableAngle(ball);
+  return ball;
 }
 
 function hitPaddle(ball: BallState, x: number, y: number) {
@@ -164,10 +175,9 @@ export function PongGame() {
         const offset = next.x - playerX.current;
         next.y = -PADDLE.y + PADDLE.h * 0.5 + BALL.size * 0.5;
         next.vy = Math.abs(next.vy);
-        next.vx = withMinVx(
-          offset * 0.5 * (Math.random() / 2 + 0.5) + scoreRef.current / 200,
-          Math.sign(offset) || Math.sign(next.vx) || 1
-        );
+        next.vx =
+          offset * 0.5 * (Math.random() / 2 + 0.5) + scoreRef.current / 200;
+        keepPlayableAngle(next, Math.sign(offset) || Math.sign(next.vx) || 1);
         scoreRef.current += 1;
         setScore(scoreRef.current);
       } else if (next.y < TABLE.minY) {

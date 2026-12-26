@@ -43,6 +43,9 @@ Shared style is the lighting, white background, boxy `SolidBox` pieces, and the 
 - `Cabinet` for table games that play on the arcade screen
 - `GameHud` for score on games that do not use the cabinet camera
 - A blue `SolidBox` start button in the scene, not an overlay Play button
+- A start camera that is different from the play camera and the game-over camera
+- A game-over camera and a 2D on-screen restart button
+- A very low opacity black see-through game-over screen with a couple pixels of blur
 - `SolidBox` for paddles, balls, bricks, tiles, lanes, and runners
 - `ChaseCamera` for runner follow views
 - `useKeyboardControls` for WASD / arrows / space
@@ -62,7 +65,26 @@ Keep the white background, shared lights, boxy orange / red / green / white piec
 - The Play button lives in the 3D scene so the start feels part of the game.
 - Cabinet games start from the cabinet button. Other games start from a blue `SolidBox` in the scene.
 - Do not start a game from an overlay Play button.
+- The start scene uses its own camera, different from play and from game over.
+- Game over switches to a different camera so the round does not look paused.
+- Game over puts a very low opacity black see-through screen over the view, with a couple pixels of blur, so the finish sits apart from play.
+- Game over uses a 2D button on the screen to restart. That break from the 3D scene finishes the round and starts the next one.
+- Do not use the 2D restart button as the first Play button.
 - End with a sound. Use a snackbar when the result needs a short message.
+
+## Complex game loop
+
+A game loop is the repeating play cycle: chase a short-term goal, take the reward, then chase the next short-term goal toward a long-term goal.
+
+Simple games can loop one small action, such as a rally, a dodge, or a typed word.
+
+A complex game is not ready if play is one action and then the round is over. Complex games need a real game loop, with rewards and goals that last past the first success.
+
+- A short-term goal is the next clear task, such as pick up a bag, reach a door, or type a code.
+- A reward follows that short-term goal: score, a snackbar, a sound, or the next task.
+- A long-term goal chains those short goals into a run, such as a shift, a quota, or a best score.
+- Score grows as the loop continues. A finished complex round can score more than 1.
+- Best keeps the strongest run, so the long-term goal still matters after the first win.
 
 ## Score
 
@@ -72,6 +94,15 @@ Scores are whole numbers on screen and in best.
 - Keep best with `keepBest`.
 - Cabinet already floors score and best through `toScore`.
 - If a game accumulates a float, store the float in a ref and show `toScore`.
+
+## Mobile
+
+A game is not ready if it is not playable on mobile.
+
+- Every game must be playable on a phone.
+- Touch and on-screen controls belong in the game when a phone has no mouse or physical keyboard.
+- Any text input in a game must open the mobile keyboard and accept typed text.
+- Complex games will ask for text, such as a password for a scene. That input must work on mobile.
 
 ## Catalog
 
@@ -97,5 +128,8 @@ A new game follows the same rules when:
 - It lives in `app/v1/games/<category>/<id>/`
 - It reuses shared math and stage pieces
 - Scores are integers through `toScore` / `keepBest`
+- It is playable on mobile
+- Text input opens the mobile keyboard
+- A complex game has a game loop with short-term goals, rewards, and a long-term goal
 - It is listed in `lib/v1/catalog.ts`
 - The hub can open it

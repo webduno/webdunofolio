@@ -21,6 +21,9 @@ Then open:
 - Text Typing Battle: `http://127.0.0.1:3000/v1/games/arcade/type-battle`
 - Lane Runner: `http://127.0.0.1:3000/v1/games/runner/lane-runner`
 - Snake: `http://127.0.0.1:3000/v1/games/arcade/snake`
+- Last Stamp: `http://127.0.0.1:3000/v1/games/runner/last-stamp`
+- Dock Door: `http://127.0.0.1:3000/v1/games/complex/dock-door`
+- Good Good Shot: `http://127.0.0.1:3000/v1/games/arcade/good-shot`
 
 ## Layout
 
@@ -63,3 +66,6 @@ Keep game-only logic in that game folder. Put reused pieces in `components/v1` o
 | Text Typing Battle | `app/v1/games/arcade/type-battle` | R3F |
 | Lane Runner | `app/v1/games/runner/lane-runner` | R3F |
 | Snake | `app/v1/games/arcade/snake` | R3F |
+| Last Stamp | `app/v1/games/runner/last-stamp` | R3F |
+| Dock Door | `app/v1/games/complex/dock-door` | R3F |
+| Good Good Shot | `app/v1/games/arcade/good-shot` | R3F |
