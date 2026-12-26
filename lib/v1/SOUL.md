@@ -41,13 +41,14 @@ Shared style is the lighting, white background, boxy `SolidBox` pieces, and the 
 
 - `MiniGameStage` for canvas, white clear color, lights, optional fog, optional orbit, snackbar, and a per-game camera
 - `Cabinet` for table games that play on the arcade screen
-- `GameHud` for games that do not use the cabinet camera
+- `GameHud` for score on games that do not use the cabinet camera
+- A blue `SolidBox` start button in the scene, not an overlay Play button
 - `SolidBox` for paddles, balls, bricks, tiles, lanes, and runners
 - `ChaseCamera` for runner follow views
 - `useKeyboardControls` for WASD / arrows / space
 - `useGameCore` for snackbar and `/v1/sfx/short/badbip.wav`
 
-Keep the white background, shared lights, boxy orange / red / green / white pieces, and integer scores. Give each game the camera that fits its play: cabinet side view for Pong and Breakout, overhead board for Fridge Tower Defense, chase view for Lane Runner, and a standing view for typing and calibration.
+Keep the white background, shared lights, boxy orange / red / green / white pieces, and integer scores. Give each game the camera that fits its play: cabinet side view for Pong and Breakout, overhead board for Fridge Tower Defense, chase view for Lane Runner, and a standing view for typing.
 
 `page.tsx` mounts the game inside `V1PlayShell` and passes that game's camera.
 
@@ -58,7 +59,9 @@ Keep the white background, shared lights, boxy orange / red / green / white piec
 - Clamp frame delta to `1 / 30`.
 - Early-return when meshes are missing.
 - Start from the blue button. Reset score and play state on start.
-- Cabinet games start from the cabinet button. Other games start from `GameHud`.
+- The Play button lives in the 3D scene so the start feels part of the game.
+- Cabinet games start from the cabinet button. Other games start from a blue `SolidBox` in the scene.
+- Do not start a game from an overlay Play button.
 - End with a sound. Use a snackbar when the result needs a short message.
 
 ## Score

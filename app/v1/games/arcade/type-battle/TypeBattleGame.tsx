@@ -5,7 +5,6 @@ import { useFrame } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
 import { keepBest, pick, toScore } from "@/lib/v1/math/scalar.js";
 import { CameraLookAt } from "@/components/v1/CameraLookAt";
-import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
 import adjectives from "./adjectives.json";
@@ -98,6 +97,16 @@ export function TypeBattleGame() {
     dealWord();
   };
 
+  const handleStart = (event: { stopPropagation: () => void }) => {
+    event.stopPropagation();
+    if (playing) {
+      playSoundEffect("/v1/sfx/short/badbip.wav");
+      showSnackbar("Game is already in progress!");
+      return;
+    }
+    startGame();
+  };
+
   const startGame = () => {
     scoreRef.current = 0;
     livesRef.current = 3;
@@ -167,10 +176,58 @@ export function TypeBattleGame() {
 
   return (
     <>
-      <GameHud score={score} best={best} playing={playing} prompt="Type" onStart={startGame} />
       <CameraLookAt target={[0, 0.7, 0]} />
       <SolidBox args={[8, 0.2, 6]} color="#e8d2b0" position={[0, -0.1, 0]} />
       <SolidBox args={[4.6, 2.4, 0.18]} color="#333333" position={[0, 1.2, -0.4]} />
+      <SolidBox
+        args={[1.4, 0.28, 0.7]}
+        color="#0099ff"
+        position={[0, 0.16, 1.55]}
+        onClick={handleStart}
+      />
+      <Text
+        color="#0099ff"
+        fontSize={playing ? 0.28 : 0.16}
+        position={playing ? [-1.35, 0.28, 1.55] : [0, 0.42, 1.58]}
+        anchorX="center"
+        onClick={handleStart}
+      >
+        {playing ? String(toScore(score)) : "Click the BLUE Button to Play"}
+      </Text>
+      {best > 0 && (
+        <Text
+          color="#ff9900"
+          fontSize={0.18}
+          position={playing ? [1.35, 0.28, 1.55] : [1.35, 0.42, 1.58]}
+          anchorX="center"
+        >
+          {toScore(best)}
+        </Text>
+      )}
+      {playing && (
+        <Text
+          color="#456"
+          fontSize={0.12}
+          maxWidth={4.2}
+          textAlign="center"
+          position={[0, 0.05, 1.95]}
+          anchorX="center"
+        >
+          Type the word. Enter skips.
+        </Text>
+      )}
+      {!playing && (
+        <Text
+          color="#dbeafe"
+          fontSize={0.16}
+          maxWidth={3.8}
+          textAlign="center"
+          position={[0, 1.2, -0.28]}
+          anchorX="center"
+        >
+          {"Type the word on the screen.\nEnter skips a word.\n3 lives and 3 passes."}
+        </Text>
+      )}
       {playing && (
         <>
           <Text color="#dbeafe" fontSize={0.22} position={[0, 1.9, -0.28]} anchorX="center">

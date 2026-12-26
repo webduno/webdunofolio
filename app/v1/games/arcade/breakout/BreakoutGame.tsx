@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
-import type { Mesh } from "three";
+import { Plane, Vector3, type Mesh } from "three";
 import { clamp, keepBest } from "@/lib/v1/math/scalar.js";
 import { overlaps2 } from "@/lib/v1/math/aabb.js";
 import { Cabinet } from "@/components/v1/Cabinet";
@@ -15,6 +15,10 @@ const PADDLE = { w: 0.42, h: 0.1, y: 0.75, speed: 0.05 };
 const BALL = { size: 0.1, speed: 0.006 };
 const BRICK = { w: 0.28, h: 0.1, gap: 0.04, cols: 6, rows: 3 };
 const COLORS = ["#ff8a65", "#ffd166", "#7ad7ff"];
+const PLAY_PLANE = new Plane(new Vector3(0, 0, 1), 1);
+const pointerHit = new Vector3();
+const PADDLE_MIN_X = TABLE.minX + PADDLE.w * 0.5;
+const PADDLE_MAX_X = TABLE.maxX - PADDLE.w * 0.5;
 
 type BallState = { x: number; y: number; vx: number; vy: number };
 type Brick = { id: number; x: number; y: number; color: string; alive: boolean };
@@ -53,7 +57,7 @@ function hitBox(ball: BallState, x: number, y: number, w: number, h: number) {
 }
 
 export function BreakoutGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { playSoundEffect, showSnackbar, setOrbitLocked } = useGameCore();
   const { moveLeft, moveRight } = useKeyboardControls();
   const ballMesh = useRef<Mesh>(null);
   const paddleMesh = useRef<Mesh>(null);
@@ -62,12 +66,46 @@ export function BreakoutGame() {
   const scoreRef = useRef(0);
   const livesRef = useRef(3);
   const playingRef = useRef(false);
+  const pointerFollow = useRef(false);
+  const pointerTargetX = useRef<number | null>(null);
+  const lastPointer = useRef({ x: 0, y: 0 });
+  const drag = useRef<{ startX: number; startPaddle: number } | null>(null);
   const bricksRef = useRef<Brick[]>(makeBricks());
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
+  const [lives, setLives] = useState(3);
   const [playing, setPlaying] = useState(false);
   const [bricks, setBricks] = useState<Brick[]>(() => makeBricks());
   const liveBricks = useMemo(() => bricks.filter((brick) => brick.alive), [bricks]);
+
+  useEffect(() => {
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!playingRef.current) return;
+      drag.current = { startX: event.clientX, startPaddle: paddleX.current };
+      pointerFollow.current = false;
+    };
+    const handlePointerMove = (event: PointerEvent) => {
+      if (!playingRef.current || !drag.current) return;
+      const travel = PADDLE_MAX_X - PADDLE_MIN_X;
+      const delta = ((event.clientX - drag.current.startX) / window.innerWidth) * travel * 2;
+      paddleX.current = clamp(drag.current.startPaddle + delta, PADDLE_MIN_X, PADDLE_MAX_X);
+      pointerTargetX.current = paddleX.current;
+    };
+    const handlePointerUp = () => {
+      drag.current = null;
+    };
+    window.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+      setOrbitLocked(false);
+    };
+  }, [setOrbitLocked]);
 
   const resetRound = () => {
     const nextBricks = makeBricks();
@@ -77,36 +115,58 @@ export function BreakoutGame() {
     paddleX.current = 0;
     scoreRef.current = 0;
     livesRef.current = 3;
+    setLives(3);
     setScore(0);
   };
 
   const startGame = () => {
     resetRound();
     playingRef.current = true;
+    pointerFollow.current = true;
+    setOrbitLocked(true);
     setPlaying(true);
   };
 
   const endGame = (message: string) => {
     playingRef.current = false;
+    setOrbitLocked(false);
     setBest((current) => keepBest(current, scoreRef.current));
     setPlaying(false);
     playSoundEffect("/v1/sfx/short/badbip.wav");
     showSnackbar(message);
   };
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const step = Math.min(delta, 1 / 30) * 60;
     const paddle = paddleMesh.current;
     const mesh = ballMesh.current;
     if (!paddle || !mesh) return;
 
+    const { camera, pointer, raycaster } = state;
+    if (pointer.x !== lastPointer.current.x || pointer.y !== lastPointer.current.y) {
+      lastPointer.current.x = pointer.x;
+      lastPointer.current.y = pointer.y;
+      if (playingRef.current && !drag.current) {
+        raycaster.setFromCamera(pointer, camera);
+        if (raycaster.ray.intersectPlane(PLAY_PLANE, pointerHit)) {
+          pointerTargetX.current = clamp(pointerHit.x, PADDLE_MIN_X, PADDLE_MAX_X);
+          pointerFollow.current = true;
+        }
+      }
+    }
+
     if (playingRef.current) {
       const axis = (moveRight ? 1 : 0) - (moveLeft ? 1 : 0);
-      paddleX.current = clamp(
-        paddleX.current + axis * PADDLE.speed * step,
-        TABLE.minX + PADDLE.w * 0.5,
-        TABLE.maxX - PADDLE.w * 0.5
-      );
+      if (axis !== 0) {
+        pointerFollow.current = false;
+        paddleX.current = clamp(
+          paddleX.current + axis * PADDLE.speed * step,
+          PADDLE_MIN_X,
+          PADDLE_MAX_X
+        );
+      } else if (!drag.current && pointerFollow.current && pointerTargetX.current !== null) {
+        paddleX.current = pointerTargetX.current;
+      }
 
       const next = ball.current;
       next.x += next.vx * step;
@@ -145,6 +205,7 @@ export function BreakoutGame() {
         endGame("Cleared");
       } else if (next.y < TABLE.minY) {
         livesRef.current -= 1;
+        setLives(livesRef.current);
         if (livesRef.current <= 0) {
           endGame("Game over");
         } else {
@@ -162,6 +223,15 @@ export function BreakoutGame() {
     <Cabinet score={score} best={best} playing={playing} onStart={startGame}>
       <SolidBox ref={ballMesh} args={[BALL.size, BALL.size, BALL.size]} color="#00ff00" scale={0.9} />
       <SolidBox ref={paddleMesh} args={[PADDLE.w, PADDLE.h, 0.1]} color="#ff9900" position={[0, -PADDLE.y, 0]} />
+      {playing &&
+        Array.from({ length: lives }, (_, index) => (
+          <SolidBox
+            key={`life-${index}`}
+            args={[0.16, 0.06, 0.06]}
+            color="#ff9900"
+            position={[-0.82 + index * 0.2, 0.62, 0]}
+          />
+        ))}
       {liveBricks.map((brick) => (
         <SolidBox
           key={brick.id}

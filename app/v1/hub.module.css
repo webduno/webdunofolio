@@ -1,8 +1,23 @@
 .page {
+  --clay: #e6edf4;
+  --clay-lo: #b4c0ce;
+  --ink: #1b2736;
+  --muted: #4d5d72;
+  --orange: #ff9900;
+  --blue: #0099ff;
+  --green: #22b85a;
+  --facet: linear-gradient(135deg, rgba(255, 255, 255, 0.55) 0 14%, transparent 14%);
+  --hard: 6px 6px 0 var(--clay-lo);
+  --hard-sm: 3px 3px 0 var(--clay-lo);
+  --hard-in: inset 3px 3px 0 #c5d0dc;
   min-height: 100vh;
-  background: radial-gradient(circle at top, #14213d, #070b14 55%);
-  color: #eef3ff;
-  font-family: "Segoe UI", sans-serif;
+  color: var(--ink);
+  font-family: var(--font-raleway), "Segoe UI", sans-serif;
+  background-color: var(--clay);
+  background-image:
+    linear-gradient(rgba(230, 237, 244, 0.62), rgba(230, 237, 244, 0.62)),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='280' height='240' viewBox='0 0 280 240'%3E%3Cpolygon points='0,0 140,0 70,90' fill='%23eef3f8'/%3E%3Cpolygon points='140,0 280,0 210,80' fill='%23d9e2ec'/%3E%3Cpolygon points='0,0 70,90 0,160' fill='%23e2eaf2'/%3E%3Cpolygon points='70,90 140,0 210,80' fill='%23e8eef5'/%3E%3Cpolygon points='210,80 280,0 280,150' fill='%23d3dde8'/%3E%3Cpolygon points='0,160 70,90 150,150' fill='%23e6edf4'/%3E%3Cpolygon points='70,90 210,80 150,150' fill='%23d7e1eb'/%3E%3Cpolygon points='210,80 280,150 150,150' fill='%23edf3f8'/%3E%3Cpolygon points='0,160 150,150 80,240' fill='%23dde6ef'/%3E%3Cpolygon points='150,150 280,150 200,240' fill='%23e4ebf3'/%3E%3Cpolygon points='0,160 80,240 0,240' fill='%23d3dde8'/%3E%3Cpolygon points='80,240 150,150 200,240' fill='%23eef3f8'/%3E%3Cpolygon points='200,240 280,150 280,240' fill='%23d8e1eb'/%3E%3C/svg%3E");
+  background-size: auto, 280px 240px;
 }
 
 .top {
@@ -11,13 +26,16 @@
   align-items: center;
   gap: 16px;
   padding: 18px 22px;
-  border-bottom: 1px solid #24314d;
+  background: var(--clay);
+  box-shadow: 0 6px 0 var(--clay-lo);
 }
 
 .brand {
   text-decoration: none;
-  font-weight: 700;
+  font-family: var(--font-lilita), sans-serif;
+  font-weight: 400;
   letter-spacing: 0.04em;
+  color: var(--ink);
 }
 
 .nav {
@@ -26,14 +44,42 @@
 }
 
 .nav a {
-  color: #9aabc8;
+  color: var(--muted);
   text-decoration: none;
+  padding: 8px 12px;
+  background: var(--clay);
+  box-shadow: var(--hard-sm);
+}
+
+.nav a:hover,
+.nav a:focus-visible {
+  color: var(--blue);
 }
 
 .main {
   width: min(1080px, calc(100% - 32px));
   margin: 0 auto;
   padding: 28px 0 60px;
+}
+
+.hero h1,
+.category h2,
+.partsBlock h2,
+.ideaBlock h2,
+.partGroup h3,
+.typeCard h3,
+.card h3,
+.partCard h4 {
+  font-family: var(--font-lilita), sans-serif;
+  font-weight: 400;
+}
+
+.hero {
+  padding: 22px 24px;
+  background-color: var(--clay);
+  background-image: var(--facet);
+  border-radius: 4px;
+  box-shadow: var(--hard);
 }
 
 .hero h1 {
@@ -44,7 +90,7 @@
 .eyebrow,
 .lead,
 .muted {
-  color: #9aabc8;
+  color: var(--muted);
 }
 
 .lead {
@@ -53,28 +99,46 @@
 }
 
 .category,
-.partsBlock {
+.partsBlock,
+.ideaBlock {
   margin-top: 36px;
 }
 
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 14px;
+  gap: 18px;
+}
+
+.card,
+.typeCard,
+.partCard,
+.ideaCard,
+.sketchCard,
+.sliderGrid label {
+  background-color: var(--clay);
+  background-image: var(--facet);
+  border: 0;
+  border-radius: 4px;
+  padding: 16px;
+  box-shadow: var(--hard);
 }
 
 .card {
   display: block;
   text-decoration: none;
-  background: #10182a;
-  border: 1px solid #24314d;
-  border-radius: 16px;
-  padding: 16px;
   min-height: 140px;
+  color: inherit;
 }
 
-.card:hover {
-  border-color: #7ad7ff;
+.card:hover,
+.card:focus-visible {
+  box-shadow: 4px 4px 0 var(--clay-lo);
+}
+
+.card:active {
+  box-shadow: 2px 2px 0 var(--clay-lo);
+  transform: translate(2px, 2px);
 }
 
 .card h3 {
@@ -84,8 +148,11 @@
 .tag {
   display: inline-block;
   margin-top: 12px;
-  color: #7ad7ff;
+  padding: 4px 8px;
+  color: #fff;
+  background: var(--green);
   font-size: 13px;
+  box-shadow: var(--hard-sm);
 }
 
 .parts {
@@ -95,16 +162,146 @@
 }
 
 .pill {
-  border: 1px solid #24314d;
-  border-radius: 999px;
+  display: inline-block;
+  width: fit-content;
+  border: 0;
+  border-radius: 2px;
   padding: 6px 10px;
-  color: #9aabc8;
+  color: var(--muted);
   font-size: 13px;
+  background: var(--clay);
+  box-shadow: var(--hard-in);
+}
+
+.typeGrid,
+.partGrid,
+.ideaGrid,
+.sliderGrid {
+  display: grid;
+  gap: 18px;
+  margin-top: 16px;
+}
+
+.typeGrid,
+.ideaGrid {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+
+.partGrid,
+.sliderGrid {
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+
+.partGroup {
+  margin-top: 28px;
+}
+
+.partCard h4,
+.typeCard h3,
+.ideaCard legend {
+  margin: 0 0 8px;
+}
+
+.partCard p,
+.sketchCard p {
+  margin: 8px 0 0;
+  line-height: 1.45;
+}
+
+.ideaCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+
+.ideaCard legend {
+  padding: 0;
+  font-family: var(--font-lilita), sans-serif;
+}
+
+.ideaCard label,
+.sliderGrid label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--ink);
+}
+
+.sliderGrid label {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.ideaCard input[type="checkbox"] {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex: 0 0 18px;
+  background: var(--clay);
+  border-radius: 2px;
+  box-shadow: var(--hard-in);
+}
+
+.ideaCard input[type="checkbox"]:checked {
+  background: var(--orange);
+  box-shadow: var(--hard-sm);
+}
+
+.ideaCard input[type="checkbox"]:focus-visible,
+.sliderGrid input[type="range"]:focus-visible,
+.nav a:focus-visible,
+.card:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+
+.sliderGrid input[type="range"] {
+  appearance: none;
+  width: 100%;
+  height: 12px;
+  margin: 8px 0 0;
+  background: var(--clay);
+  border-radius: 2px;
+  box-shadow: var(--hard-in);
+}
+
+.sliderGrid input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  background: var(--blue);
+  border: 0;
+  border-radius: 2px;
+  box-shadow: var(--hard-sm);
+}
+
+.sliderGrid input[type="range"]::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  background: var(--blue);
+  border: 0;
+  border-radius: 2px;
+  box-shadow: var(--hard-sm);
+}
+
+.sketchCard {
+  margin-top: 16px;
 }
 
 @media (max-width: 640px) {
   .top {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .card,
+  .typeCard,
+  .partCard,
+  .ideaCard,
+  .sketchCard,
+  .sliderGrid label {
+    box-shadow: 4px 4px 0 var(--clay-lo);
   }
 }

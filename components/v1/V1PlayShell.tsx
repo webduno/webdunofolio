@@ -33,13 +33,13 @@ type V1PlayShellProps = {
 
 export default function V1PlayShell({ children, camera, fog, orbit }: V1PlayShellProps) {
   return (
-    <>
+    <div className="play-shell">
       <Link className="back-link" href="/v1">
         Hub
       </Link>
       <MiniGameStage camera={camera} fog={fog} orbit={orbit}>
         {children}
       </MiniGameStage>
-    </>
+    </div>
   );
 }

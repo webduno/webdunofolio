@@ -75,30 +75,21 @@ export const V1_GAMES: V1Game[] = [
     status: "playable",
   },
   {
-    id: "solid-calibration",
-    title: "Solid Calibration",
-    category: "arcade",
-    stack: "r3f",
-    href: "/v1/games/arcade/solid-calibration",
-    parts: ["r3f-stage"],
-    status: "playable",
-  },
-  {
-    id: "color-calibration",
-    title: "Color Calibration",
-    category: "arcade",
-    stack: "r3f",
-    href: "/v1/games/arcade/color-calibration",
-    parts: ["r3f-stage"],
-    status: "playable",
-  },
-  {
     id: "lane-runner",
     title: "Lane Runner",
     category: "runner",
     stack: "r3f",
     href: "/v1/games/runner/lane-runner",
     parts: ["r3f-stage", "lane-mover", "spawner", "chase-camera"],
+    status: "playable",
+  },
+  {
+    id: "snake",
+    title: "Snake",
+    category: "arcade",
+    stack: "r3f",
+    href: "/v1/games/arcade/snake",
+    parts: ["r3f-stage", "keyboard", "solid-box", "look-at"],
     status: "playable",
   },
 ];
@@ -117,3 +108,171 @@ export const V1_PARTS = [
 
 export const V1_REUSE =
   "Import existing math, core, and parts before writing a new copy. New parts go in lib/v1/parts and get listed here.";
+
+export type V1SharedPart = {
+  id: string;
+  title: string;
+  group: "stage" | "player" | "goal" | "world";
+  summary: string;
+  canBuild: string;
+};
+
+export const V1_SHARED_PARTS: V1SharedPart[] = [
+  {
+    id: "r3f-stage",
+    title: "R3F stage",
+    group: "stage",
+    summary:
+      "V1PlayShell and MiniGameStage give every game the same canvas, white background, lights, fog, optional orbit, snackbar, and camera slot.",
+    canBuild: "Any new 3D study can start here without rebuilding the scene setup.",
+  },
+  {
+    id: "solid-box",
+    title: "SolidBox",
+    group: "world",
+    summary:
+      "A boxy mesh used for paddles, balls, bricks, tiles, lanes, runners, and simple props.",
+    canBuild: "Arcade tables, boards, tracks, and blocky characters.",
+  },
+  {
+    id: "cabinet",
+    title: "Cabinet",
+    group: "world",
+    summary:
+      "An arcade cabinet with a side camera, score, best score, and a blue start button on the machine.",
+    canBuild: "Pong-like table games that play on the cabinet screen.",
+  },
+  {
+    id: "game-hud",
+    title: "GameHud",
+    group: "goal",
+    summary:
+      "A corner HUD for score and best. Used when the game is not inside the cabinet.",
+    canBuild: "Standing, overhead, or chase games that still need the same score flow.",
+  },
+  {
+    id: "keyboard",
+    title: "Keyboard controls",
+    group: "player",
+    summary:
+      "WASD, arrows, and space through useKeyboardControls. Vanilla input.js covers keys and pointer for later Three games.",
+    canBuild: "Paddle slides, lane switches, board movement, and jump or confirm actions.",
+  },
+  {
+    id: "pointer",
+    title: "Pointer and click",
+    group: "player",
+    summary:
+      "R3F click hits on SolidBox and cabinet buttons. Games can also follow the pointer on a play plane.",
+    canBuild: "Click-to-place boards, cabinet start buttons, and mouse-follow paddles.",
+  },
+  {
+    id: "score",
+    title: "Score and best",
+    group: "goal",
+    summary:
+      "toScore and keepBest keep scores as whole numbers. GameCore adds snackbars and the fail beep.",
+    canBuild: "Short goals such as rally points, cleared bricks, typed words, or survived obstacles.",
+  },
+  {
+    id: "paddle",
+    title: "Paddle",
+    group: "player",
+    summary:
+      "Shared paddle state and movement for table games. Pong and Breakout already slide a paddle on the cabinet.",
+    canBuild: "Any left-right paddle toy, including air hockey or a keeper wall.",
+  },
+  {
+    id: "ball",
+    title: "Ball",
+    group: "world",
+    summary:
+      "Ball step, wall bounce, and paddle bounce. Pair it with AABB overlap checks from the shared math.",
+    canBuild: "Rally games, brick breakers, and simple bounce toys.",
+  },
+  {
+    id: "arena",
+    title: "Arena",
+    group: "world",
+    summary:
+      "Table bounds and arena meshes for cabinet play. The current R3F games rebuild the same idea with SolidBox walls.",
+    canBuild: "Closed tables where a ball or player stays inside the edges.",
+  },
+  {
+    id: "bricks",
+    title: "Bricks",
+    group: "world",
+    summary:
+      "A brick grid that can be hit and removed. Breakout is the current playable example.",
+    canBuild: "Clear-the-board goals, breakable walls, and simple target rows.",
+  },
+  {
+    id: "lane-mover",
+    title: "Lane mover",
+    group: "player",
+    summary:
+      "Lane positions and smooth lane shifts. Lane Runner already moves a runner across three lanes.",
+    canBuild: "Endless runners, lane dodgers, and left-right traffic toys.",
+  },
+  {
+    id: "spawner",
+    title: "Spawner",
+    group: "world",
+    summary:
+      "Timed obstacle or enemy spawn. Lane Runner sends blocks down the track; Fridge Tower sends invaders in waves.",
+    canBuild: "NPCs, hazards, and wave goals that keep coming until the run ends.",
+  },
+  {
+    id: "chase-camera",
+    title: "Chase camera",
+    group: "world",
+    summary:
+      "A follow camera that damps toward the runner and looks ahead down the track.",
+    canBuild: "Runner and chase views where the world moves toward the player.",
+  },
+  {
+    id: "look-at",
+    title: "Look-at camera",
+    group: "world",
+    summary:
+      "CameraLookAt holds a standing view on a target. Type Battle uses this kind of fixed viewpoint.",
+    canBuild: "Desk, board, or character views that stay readable without orbit.",
+  },
+  {
+    id: "score-hud",
+    title: "Score HUD",
+    group: "goal",
+    summary:
+      "A vanilla DOM score HUD for later Three / JS games. Current R3F games use Cabinet or GameHud instead.",
+    canBuild: "HTML score overlays on non-R3F studies that still share the same score rules.",
+  },
+  {
+    id: "math",
+    title: "Shared math",
+    group: "stage",
+    summary:
+      "Scalar helpers for clamp, lerp, damp, random, pick, score, and best. AABB helpers cover 2D and 3D overlap.",
+    canBuild: "Movement, collision, spawning, and camera follow without new math copies.",
+  },
+];
+
+export const V1_GAME_TYPES = [
+  {
+    id: "toy",
+    title: "Toy",
+    formula: "Player",
+    summary: "Controls and stats only. The fun is in moving, bouncing, or scoring with no larger mission.",
+  },
+  {
+    id: "sandbox",
+    title: "Sandbox",
+    formula: "Player + Goal",
+    summary: "The player has short or long goals, but the world can stay small.",
+  },
+  {
+    id: "mission",
+    title: "Mission",
+    formula: "Player + Goal + World",
+    summary: "Controls, stats, goals, a model, and NPCs or hazards together.",
+  },
+];

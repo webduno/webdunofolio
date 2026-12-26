@@ -2,8 +2,8 @@
 
 import { useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
+import { Text } from "@react-three/drei";
 import { keepBest, toScore } from "@/lib/v1/math/scalar.js";
-import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
 
@@ -106,6 +106,16 @@ export function FridgeTowerGame() {
     showSnackbar(message);
   };
 
+  const handleStart = (event: { stopPropagation: () => void }) => {
+    event.stopPropagation();
+    if (playing) {
+      playSoundEffect("/v1/sfx/short/badbip.wav");
+      showSnackbar("Game is already in progress!");
+      return;
+    }
+    startGame();
+  };
+
   const startGame = () => {
     shrimpsRef.current = makeShrimps();
     enemiesRef.current = [];
@@ -121,6 +131,10 @@ export function FridgeTowerGame() {
     setPlaying(true);
     syncView();
     showSnackbar("Click a tile to place ice");
+  };
+
+  const restockIce = (amount: number) => {
+    iceCountRef.current = Math.min(START_ICE, iceCountRef.current + amount);
   };
 
   const placeIce = (x: number, y: number) => {
@@ -143,6 +157,7 @@ export function FridgeTowerGame() {
     );
     if (iceIndex === -1) return false;
     iceRef.current.splice(iceIndex, 1);
+    restockIce(1);
     if (enemy.type === "fast") scoreRef.current += 1;
     return true;
   };
@@ -178,9 +193,11 @@ export function FridgeTowerGame() {
     const dt = Math.min(delta, 1 / 30);
     if (!playingRef.current) return;
 
+    const iceBeforeMelt = iceRef.current.length;
     iceRef.current = iceRef.current
       .map((cube) => ({ ...cube, age: cube.age + dt }))
       .filter((cube) => cube.age < ICE_MELT);
+    restockIce(iceBeforeMelt - iceRef.current.length);
 
     fastTimer.current += dt;
     slowTimer.current += dt;
@@ -221,8 +238,42 @@ export function FridgeTowerGame() {
 
   return (
     <>
-      <GameHud score={score} best={best} playing={playing} prompt="Defend" onStart={startGame} />
       <SolidBox args={[6.5, 0.4, 6.5]} color="#ffffff" position={[-0.25, -0.16, -0.25]} />
+      <SolidBox
+        args={[1.8, 0.36, 0.9]}
+        color="#0099ff"
+        position={[0, 0.28, -4.55]}
+        onClick={handleStart}
+      />
+      <Text
+        color="#0099ff"
+        fontSize={playing ? 0.48 : 0.28}
+        position={[0, 0.08, -3.85]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        onClick={handleStart}
+      >
+        {playing ? String(toScore(score)) : "Click the BLUE Button to Play"}
+      </Text>
+      {best > 0 && (
+        <Text
+          color="#ff9900"
+          fontSize={0.28}
+          position={[1.7, 0.08, -3.9]}
+          rotation={[-Math.PI / 2, 0, 0]}
+        >
+          {toScore(best)}
+        </Text>
+      )}
+      <Text
+        color="#456"
+        fontSize={0.26}
+        maxWidth={7}
+        textAlign="center"
+        position={[0, 0.08, 5.85]}
+        rotation={[-Math.PI / 2, 0, 0]}
+      >
+        {"Click a tile to place ice.\nStop the invaders before they reach the orange shrimp.\nIce melts, then returns to the tray."}
+      </Text>
       {Array.from({ length: GRID * GRID }, (_, index) => {
         const x = index % GRID;
         const y = Math.floor(index / GRID);

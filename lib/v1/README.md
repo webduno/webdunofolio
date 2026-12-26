@@ -19,9 +19,8 @@ Then open:
 - Breakout: `http://127.0.0.1:3000/v1/games/arcade/breakout`
 - Fridge Tower Defense: `http://127.0.0.1:3000/v1/games/arcade/fridge-tower`
 - Text Typing Battle: `http://127.0.0.1:3000/v1/games/arcade/type-battle`
-- Solid Calibration: `http://127.0.0.1:3000/v1/games/arcade/solid-calibration`
-- Color Calibration: `http://127.0.0.1:3000/v1/games/arcade/color-calibration`
 - Lane Runner: `http://127.0.0.1:3000/v1/games/runner/lane-runner`
+- Snake: `http://127.0.0.1:3000/v1/games/arcade/snake`
 
 ## Layout
 
@@ -40,7 +39,7 @@ public/v1/sfx/
 
 1. Create `app/v1/games/<category>/<id>/`.
 2. Copy a playable game: `page.tsx` and a game component.
-3. Reuse `MiniGameStage` through `V1PlayShell`, `SolidBox`, keyboard, game core, and shared math. Use `Cabinet` for table games, or `GameHud` plus that game's own camera for other views.
+3. Reuse `MiniGameStage` through `V1PlayShell`, `SolidBox`, keyboard, game core, and shared math. Use `Cabinet` for table games, or a blue in-scene start button plus that game's own camera for other views.
 4. List the game in `lib/v1/catalog.ts`.
 5. Open `/v1` and play the game.
 
@@ -62,6 +61,5 @@ Keep game-only logic in that game folder. Put reused pieces in `components/v1` o
 | Breakout | `app/v1/games/arcade/breakout` | R3F |
 | Fridge Tower Defense | `app/v1/games/arcade/fridge-tower` | R3F |
 | Text Typing Battle | `app/v1/games/arcade/type-battle` | R3F |
-| Solid Calibration | `app/v1/games/arcade/solid-calibration` | R3F |
-| Color Calibration | `app/v1/games/arcade/color-calibration` | R3F |
 | Lane Runner | `app/v1/games/runner/lane-runner` | R3F |
+| Snake | `app/v1/games/arcade/snake` | R3F |

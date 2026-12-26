@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
+import { Text } from "@react-three/drei";
 import type { Mesh } from "three";
 import { clamp, damp, keepBest, pick, toScore } from "@/lib/v1/math/scalar.js";
 import { overlaps2 } from "@/lib/v1/math/aabb.js";
@@ -36,6 +37,16 @@ export function LaneRunnerGame() {
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [obstacles, setObstacles] = useState<Obstacle[]>([]);
+
+  const handleStart = (event: { stopPropagation: () => void }) => {
+    event.stopPropagation();
+    if (playing) {
+      playSoundEffect("/v1/sfx/short/badbip.wav");
+      showSnackbar("Game is already in progress!");
+      return;
+    }
+    startGame();
+  };
 
   const startGame = () => {
     laneIndex.current = 1;
@@ -124,8 +135,27 @@ export function LaneRunnerGame() {
 
   return (
     <>
-      <GameHud score={score} best={best} playing={playing} prompt="Run" onStart={startGame} />
+      <GameHud score={score} best={best} playing={playing} prompt="Run" />
       <ChaseCamera targetX={runnerX} />
+      {!playing && (
+        <>
+          <SolidBox
+            args={[1.4, 0.28, 0.7]}
+            color="#0099ff"
+            position={[0, 0.2, 3.55]}
+            onClick={handleStart}
+          />
+          <Text
+            color="#123"
+            fontSize={0.22}
+            position={[0, 0.55, 3.55]}
+            anchorX="center"
+            onClick={handleStart}
+          >
+            Click the BLUE Button to Play
+          </Text>
+        </>
+      )}
       <SolidBox args={[5.2, 0.16, 26]} color="#d9dde3" position={[0, -0.08, -6]} />
       {LANES.map((x) => (
         <SolidBox key={x} args={[0.08, 0.04, 26]} color="#7ad7ff" position={[x, 0.02, -6]} />
