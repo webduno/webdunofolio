@@ -4,6 +4,8 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 
 type GameCoreValue = {
   snackbar: string;
+  orbitLocked: boolean;
+  setOrbitLocked: (locked: boolean) => void;
   showSnackbar: (message: string, autoClose?: number) => void;
   playSoundEffect: (soundPath: string, volume?: number) => void;
 };
@@ -12,6 +14,7 @@ const GameCoreContext = createContext<GameCoreValue | null>(null);
 
 export function GameCoreProvider({ children }: { children: ReactNode }) {
   const [snackbar, setSnackbar] = useState("");
+  const [orbitLocked, setOrbitLocked] = useState(false);
   const timeoutRef = useRef(0);
 
   const showSnackbar = useCallback((message: string, autoClose = 1800) => {
@@ -27,8 +30,8 @@ export function GameCoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ snackbar, showSnackbar, playSoundEffect }),
-    [snackbar, showSnackbar, playSoundEffect]
+    () => ({ snackbar, orbitLocked, setOrbitLocked, showSnackbar, playSoundEffect }),
+    [snackbar, orbitLocked, showSnackbar, playSoundEffect]
   );
 
   return <GameCoreContext.Provider value={value}>{children}</GameCoreContext.Provider>;

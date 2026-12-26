@@ -39,7 +39,7 @@ function StageCanvas({
   fog,
   orbit,
 }: MiniGameStageProps) {
-  const { snackbar } = useGameCore();
+  const { snackbar, orbitLocked } = useGameCore();
   const [hud, setHud] = useState<ReactNode>(null);
   const noAutoRotate =
     typeof window !== "undefined" && new URLSearchParams(window.location.search).has("norotate");
@@ -56,7 +56,7 @@ function StageCanvas({
   return (
     <HudSetterContext.Provider value={setHud}>
       <Canvas
-        style={{ width: "100vw", height: "100vh" }}
+        style={{ width: "100vw", height: "100vh", touchAction: "none" }}
         shadows
         camera={{ fov: cameraFov, position: cameraPosition }}
         gl={{ preserveDrawingBuffer: true }}
@@ -67,9 +67,10 @@ function StageCanvas({
       >
         {orbitEnabled && (
           <OrbitControls
+            enabled={!orbitLocked}
             rotateSpeed={0.1}
             autoRotateSpeed={0.15}
-            autoRotate={cabinetOrbit && !noAutoRotate && (orbitOptions.autoRotate ?? true)}
+            autoRotate={!orbitLocked && cabinetOrbit && !noAutoRotate && (orbitOptions.autoRotate ?? true)}
             dampingFactor={0.2}
             minAzimuthAngle={orbitOptions.minAzimuth ?? (cabinetOrbit ? Math.PI * 2 : -Infinity)}
             maxAzimuthAngle={orbitOptions.maxAzimuth ?? (cabinetOrbit ? Math.PI * 2 : Infinity)}

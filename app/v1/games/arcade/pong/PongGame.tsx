@@ -44,7 +44,7 @@ function hitPaddle(ball: BallState, x: number, y: number) {
 }
 
 export function PongGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { playSoundEffect, showSnackbar, setOrbitLocked } = useGameCore();
   const { moveLeft, moveRight } = useKeyboardControls();
   const ballMesh = useRef<Mesh>(null);
   const playerMesh = useRef<Mesh>(null);
@@ -57,27 +57,39 @@ export function PongGame() {
   const pointerFollow = useRef(false);
   const pointerTargetX = useRef<number | null>(null);
   const lastPointer = useRef({ x: 0, y: 0 });
-  const draggingRef = useRef(false);
+  const drag = useRef<{ startX: number; startPaddle: number } | null>(null);
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
 
   useEffect(() => {
-    const handlePointerDown = () => {
-      draggingRef.current = true;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!playingRef.current) return;
+      drag.current = { startX: event.clientX, startPaddle: playerX.current };
+      pointerFollow.current = false;
+    };
+    const handlePointerMove = (event: PointerEvent) => {
+      if (!playingRef.current || !drag.current) return;
+      const travel = PADDLE_MAX_X - PADDLE_MIN_X;
+      const delta = ((event.clientX - drag.current.startX) / window.innerWidth) * travel * 2;
+      playerX.current = clamp(drag.current.startPaddle + delta, PADDLE_MIN_X, PADDLE_MAX_X);
+      pointerTargetX.current = playerX.current;
     };
     const handlePointerUp = () => {
-      draggingRef.current = false;
+      drag.current = null;
     };
     window.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
     window.addEventListener("pointercancel", handlePointerUp);
     return () => {
       window.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
       window.removeEventListener("pointercancel", handlePointerUp);
+      setOrbitLocked(false);
     };
-  }, []);
+  }, [setOrbitLocked]);
 
   const startGame = () => {
     ball.current = serveBall();
@@ -86,12 +98,14 @@ export function PongGame() {
     scoreRef.current = 0;
     playingRef.current = true;
     pointerFollow.current = true;
+    setOrbitLocked(true);
     setScore(0);
     setPlaying(true);
   };
 
   const endGame = () => {
     playingRef.current = false;
+    setOrbitLocked(false);
     setBest((current) => keepBest(current, scoreRef.current));
     setPlaying(false);
     playSoundEffect("/v1/sfx/short/badbip.wav");
@@ -109,7 +123,7 @@ export function PongGame() {
     if (pointer.x !== lastPointer.current.x || pointer.y !== lastPointer.current.y) {
       lastPointer.current.x = pointer.x;
       lastPointer.current.y = pointer.y;
-      if (playingRef.current && !draggingRef.current) {
+      if (playingRef.current && !drag.current) {
         raycaster.setFromCamera(pointer, camera);
         if (raycaster.ray.intersectPlane(PLAY_PLANE, pointerHit)) {
           pointerTargetX.current = clamp(pointerHit.x, PADDLE_MIN_X, PADDLE_MAX_X);
@@ -127,7 +141,7 @@ export function PongGame() {
           PADDLE_MIN_X,
           PADDLE_MAX_X
         );
-      } else if (pointerFollow.current && pointerTargetX.current !== null) {
+      } else if (!drag.current && pointerFollow.current && pointerTargetX.current !== null) {
         playerX.current = pointerTargetX.current;
       }
 
