@@ -264,9 +264,41 @@ export function TypeBattleGame() {
       )}
       {playing && (
         <>
-          <Text color="#dbeafe" fontSize={0.22} position={[0, 1.9, -0.28]} anchorX="center">
-            {combined ? "double trouble" : reversed ? "type properly" : "type this"}
+          <Text
+            color={reversed ? "#ff9900" : "#dbeafe"}
+            fontSize={0.22}
+            position={[0, 1.9, -0.28]}
+            anchorX="center"
+          >
+            {combined
+              ? reversed
+                ? "double trouble <<< backwards"
+                : "double trouble"
+              : reversed
+                ? "<<< backwards <<<"
+                : "type this"}
           </Text>
+          {reversed && (
+            <>
+              <SolidBox
+                args={[shown.length * 0.24 + 0.2, 0.05, 0.02]}
+                color="#ff9900"
+                position={[0, 1.02, -0.3]}
+                castShadow={false}
+              />
+              {[-1, 1].map((side) => (
+                <Text
+                  key={side}
+                  color="#ff9900"
+                  fontSize={0.26}
+                  position={[side * (shown.length * 0.12 + 0.3), 1.25, -0.28]}
+                  anchorX="center"
+                >
+                  {"<"}
+                </Text>
+              ))}
+            </>
+          )}
           <group position={[0, 1.25, -0.28]}>
             {shown.split("").map((letter, index) => {
               const sourceIndex = reversed ? shown.length - 1 - index : index;

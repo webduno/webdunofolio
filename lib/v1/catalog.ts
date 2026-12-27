@@ -182,6 +182,24 @@ export const V1_GAMES: V1Game[] = [
     parts: ["r3f-stage", "solid-box", "pointer", "game-hud"],
     status: "playable",
   },
+  {
+    id: "mini-golf",
+    title: "Mini Golf",
+    category: "arcade",
+    stack: "r3f",
+    href: "/v1/games/arcade/mini-golf",
+    parts: ["r3f-stage", "solid-box", "pointer", "game-hud"],
+    status: "playable",
+  },
+  {
+    id: "bomb-maze",
+    title: "Bomb Maze",
+    category: "arcade",
+    stack: "r3f",
+    href: "/v1/games/arcade/bomb-maze",
+    parts: ["r3f-stage", "keyboard", "solid-box", "pointer"],
+    status: "playable",
+  },
 ];
 
 export const V1_PARTS = [
