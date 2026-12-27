@@ -173,6 +173,15 @@ export const V1_GAMES: V1Game[] = [
     parts: ["r3f-stage", "third-person-camera", "keyboard", "solid-box", "pointer", "game-hud"],
     status: "playable",
   },
+  {
+    id: "bottle-sort",
+    title: "Fill the Bottle",
+    category: "arcade",
+    stack: "r3f",
+    href: "/v1/games/arcade/bottle-sort",
+    parts: ["r3f-stage", "solid-box", "pointer", "game-hud"],
+    status: "playable",
+  },
 ];
 
 export const V1_PARTS = [

@@ -1,0 +1,463 @@
+"use client";
+
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { Text } from "@react-three/drei";
+import { Vector3, type Group, type PerspectiveCamera } from "three";
+import { damp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
+import { GameHud } from "@/components/v1/GameHud";
+import { SolidBox } from "@/components/v1/SolidBox";
+import { useGameCore } from "@/components/v1/GameCore";
+import { useGameHudSetter } from "@/components/v1/MiniGameStage";
+import {
+  CAPACITY,
+  LIQUIDS,
+  canPour,
+  hasMoves,
+  isSolved,
+  makeLevel,
+  pour,
+  revealTop,
+  stageFor,
+  type Bottle,
+  type Level,
+} from "./bottleSortLogic";
+import styles from "./bottle-sort.module.css";
+
+const UNIT = 0.42;
+const LIQUID_W = 0.58;
+const GLASS_W = 0.74;
+const GLASS_BASE = 0.08;
+const BODY_H = GLASS_BASE + CAPACITY * UNIT + 0.14;
+const NECK_H = 0.24;
+const BOTTLE_H = BODY_H + NECK_H;
+const SPACING = 1.15;
+const ROW_GAP = 2.9;
+const LIFT = 0.4;
+const POUR_REACH = 1.9;
+const POUR_TILT = 1.25;
+const POUR_TIME = 0.75;
+const TRANSFER_AT = 0.4;
+const CLEAR_DELAY = 1.1;
+const RESETS = 3;
+const GLASS = "#b4c0ce";
+const HIDDEN = "#1b1f24";
+
+type Phase = "start" | "play" | "over";
+type Pour = { from: number; to: number; timer: number; done: boolean };
+type Layout = { slots: [number, number][]; width: number; height: number; centerY: number };
+type View = {
+  position: [number, number, number];
+  look: [number, number, number];
+  fov: number;
+};
+
+function layoutFor(count: number, aspect: number): Layout {
+  const maxPerRow = aspect < 0.8 ? 4 : 6;
+  const rows = Math.ceil(count / maxPerRow);
+  const perRow = Math.ceil(count / rows);
+  const slots = Array.from({ length: count }, (_, index): [number, number] => {
+    const row = Math.floor(index / perRow);
+    const inRow = row === rows - 1 ? count - perRow * (rows - 1) : perRow;
+    const column = index % perRow;
+    return [(column - (inRow - 1) / 2) * SPACING, (rows - 1 - row) * ROW_GAP];
+  });
+  const height = (rows - 1) * ROW_GAP + BOTTLE_H;
+  return { slots, width: perRow * SPACING, height, centerY: height / 2 };
+}
+
+function fitDistance(layout: Layout, aspect: number, fov: number) {
+  const tan = Math.tan((fov * Math.PI) / 360);
+  const high = (layout.height / 2 + 1.4) / tan;
+  const wide = (layout.width / 2 + 0.8) / (tan * aspect);
+  return Math.max(high, wide);
+}
+
+function cameraView(phase: Phase, layout: Layout, aspect: number): View {
+  const fov = aspect < 0.8 ? 60 : 50;
+  const distance = fitDistance(layout, aspect, fov);
+  const centerY = layout.centerY;
+
+  if (phase === "start") {
+    return {
+      position: [distance * 0.4, centerY + 2.2, distance * 1.05 + 1],
+      look: [0, centerY - 0.4, 1],
+      fov,
+    };
+  }
+
+  if (phase === "play") {
+    return { position: [0, centerY + 0.8, distance], look: [0, centerY + 0.3, 0], fov };
+  }
+
+  return {
+    position: [0, centerY + distance * 0.9, distance * 0.55],
+    look: [0, centerY * 0.4, 0],
+    fov,
+  };
+}
+
+function bottlePose(index: number, slots: [number, number][], lifted: boolean, active: Pour | null) {
+  const [x, y] = slots[index];
+  if (active && active.from === index) {
+    const [targetX, targetY] = slots[active.to];
+    const side = x <= targetX ? -1 : 1;
+    return { x: targetX + side * POUR_REACH, y: targetY + BOTTLE_H, tilt: side * POUR_TILT };
+  }
+  return { x, y: lifted ? y + LIFT : y, tilt: 0 };
+}
+
+function SortCamera({ phase, layout }: { phase: Phase; layout: Layout }) {
+  const camera = useThree((state) => state.camera) as PerspectiveCamera;
+  const aspect = useThree((state) => state.size.width / state.size.height);
+  const look = useRef(new Vector3(0, 1, 0));
+
+  // R3F cameras are updated in place inside useFrame.
+  // eslint-disable-next-line react-hooks/immutability
+  useFrame(() => {
+    const view = cameraView(phase, layout, aspect);
+    // eslint-disable-next-line react-hooks/immutability
+    camera.fov += (view.fov - camera.fov) * 0.08;
+    // eslint-disable-next-line react-hooks/immutability
+    camera.position.x += (view.position[0] - camera.position.x) * 0.08;
+    camera.position.y += (view.position[1] - camera.position.y) * 0.08;
+    camera.position.z += (view.position[2] - camera.position.z) * 0.08;
+    look.current.x += (view.look[0] - look.current.x) * 0.08;
+    look.current.y += (view.look[1] - look.current.y) * 0.08;
+    look.current.z += (view.look[2] - look.current.z) * 0.08;
+    camera.lookAt(look.current);
+    camera.updateProjectionMatrix();
+  });
+
+  return null;
+}
+
+function BottleView({
+  index,
+  bottle,
+  hidden,
+  slots,
+  lifted,
+  pourRef,
+  onTap,
+}: {
+  index: number;
+  bottle: Bottle;
+  hidden: number;
+  slots: [number, number][];
+  lifted: boolean;
+  pourRef: RefObject<Pour | null>;
+  onTap: (index: number) => void;
+}) {
+  const group = useRef<Group>(null);
+  const [startX, startY] = slots[index];
+
+  useFrame((_, delta) => {
+    const body = group.current;
+    if (!body) return;
+    const dt = Math.min(delta, 1 / 30);
+    const pose = bottlePose(index, slots, lifted, pourRef.current);
+    body.position.x = damp(body.position.x, pose.x, 12, dt);
+    body.position.y = damp(body.position.y, pose.y, 12, dt);
+    body.rotation.z = damp(body.rotation.z, pose.tilt, 12, dt);
+  });
+
+  const handleTap = (event: ThreeEvent<MouseEvent>) => {
+    event.stopPropagation();
+    onTap(index);
+  };
+
+  return (
+    <group ref={group} position={[startX, startY, 0]} onClick={handleTap}>
+      <SolidBox args={[GLASS_W, GLASS_BASE, GLASS_W]} color={GLASS} position={[0, GLASS_BASE / 2, 0]} />
+      {bottle.map((color, level) => (
+        <SolidBox
+          key={level}
+          args={[LIQUID_W, UNIT, LIQUID_W]}
+          color={level < hidden ? HIDDEN : LIQUIDS[color]}
+          position={[0, GLASS_BASE + UNIT * (level + 0.5), 0]}
+          castShadow={false}
+        />
+      ))}
+      <SolidBox
+        args={[GLASS_W, BODY_H, GLASS_W]}
+        color={GLASS}
+        position={[0, BODY_H / 2, 0]}
+        opacity={0.22}
+        castShadow={false}
+      />
+      <SolidBox
+        args={[0.34, NECK_H, 0.34]}
+        color={lifted ? "#0099ff" : GLASS}
+        position={[0, BODY_H + NECK_H / 2, 0]}
+        opacity={lifted ? 1 : 0.35}
+        castShadow={false}
+      />
+    </group>
+  );
+}
+
+export function BottleSortGame() {
+  const { playSoundEffect, showSnackbar } = useGameCore();
+  const setHud = useGameHudSetter();
+  const aspect = useThree((state) => state.size.width / state.size.height);
+  const boardRef = useRef<Level>({ bottles: [], hidden: [] });
+  const levelStart = useRef<Level>({ bottles: [], hidden: [] });
+  const selectedRef = useRef<number | null>(null);
+  const pourRef = useRef<Pour | null>(null);
+  const clearTimer = useRef(0);
+  const levelRef = useRef(1);
+  const resetsRef = useRef(RESETS);
+  const scoreRef = useRef(0);
+  const playingRef = useRef(false);
+  const [board, setBoard] = useState<Level>(() => makeLevel(1));
+  const bottles = board.bottles;
+  const [selected, setSelected] = useState<number | null>(null);
+  const [level, setLevel] = useState(1);
+  const [resets, setResets] = useState(RESETS);
+  const [score, setScore] = useState(0);
+  const [best, setBest] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [gameOver, setGameOver] = useState(false);
+  const phase: Phase = gameOver ? "over" : playing ? "play" : "start";
+  const layout = layoutFor(bottles.length, aspect);
+  const floorWidth = layout.width + 1.2;
+  const shelfRows = layout.slots
+    .map(([, y]) => y)
+    .filter((y, index, rows) => y > 0 && rows.indexOf(y) === index);
+
+  const showBoard = (next: Level) => {
+    boardRef.current = next;
+    setBoard(next);
+  };
+
+  const select = (index: number | null) => {
+    selectedRef.current = index;
+    setSelected(index);
+  };
+
+  const dealLevel = (nextLevel: number) => {
+    const next = makeLevel(nextLevel);
+    levelRef.current = nextLevel;
+    levelStart.current = next;
+    pourRef.current = null;
+    select(null);
+    setLevel(nextLevel);
+    showBoard(next);
+    const stage = stageFor(nextLevel);
+    if (stage.mystery) showSnackbar(`Level ${nextLevel}: hidden colors`, 2400);
+    else if (stage.spare === 1) showSnackbar(`Level ${nextLevel}: one spare bottle`, 2400);
+  };
+
+  const handleStart = (event: { stopPropagation: () => void }) => {
+    event.stopPropagation();
+    if (playing) {
+      playSoundEffect("/v1/sfx/short/badbip.wav");
+      showSnackbar("Game is already in progress!");
+      return;
+    }
+    startGame();
+  };
+
+  const startGame = () => {
+    scoreRef.current = 0;
+    resetsRef.current = RESETS;
+    clearTimer.current = 0;
+    playingRef.current = true;
+    dealLevel(1);
+    setScore(0);
+    setResets(RESETS);
+    setGameOver(false);
+    setPlaying(true);
+    showSnackbar("Tap a bottle, then tap where to pour");
+  };
+
+  const endGame = () => {
+    playingRef.current = false;
+    pourRef.current = null;
+    select(null);
+    setBest((current) => keepBest(current, scoreRef.current));
+    setPlaying(false);
+    setGameOver(true);
+    playSoundEffect("/v1/sfx/short/badbip.wav");
+    showSnackbar("No moves left");
+  };
+
+  const resetLevel = () => {
+    if (!playingRef.current || pourRef.current || clearTimer.current > 0) return;
+    if (resetsRef.current <= 0) return;
+    resetsRef.current -= 1;
+    setResets(resetsRef.current);
+    select(null);
+    showBoard(levelStart.current);
+    showSnackbar(`Level reset. ${resetsRef.current} left`);
+  };
+
+  const tapBottle = (index: number) => {
+    if (!playingRef.current || pourRef.current || clearTimer.current > 0) return;
+    const current = boardRef.current.bottles;
+    const picked = selectedRef.current;
+
+    if (picked === null) {
+      if (current[index].length) select(index);
+      return;
+    }
+
+    if (picked === index) {
+      select(null);
+      return;
+    }
+
+    if (!canPour(current, picked, index)) {
+      select(current[index].length ? index : null);
+      return;
+    }
+
+    select(null);
+    pourRef.current = { from: picked, to: index, timer: 0, done: false };
+  };
+
+  const settlePour = () => {
+    const current = boardRef.current.bottles;
+    if (isSolved(current)) {
+      scoreRef.current += 1;
+      setScore(scoreRef.current);
+      clearTimer.current = CLEAR_DELAY;
+      showSnackbar(`Level ${levelRef.current} clear`);
+      return;
+    }
+
+    if (hasMoves(current)) return;
+    if (resetsRef.current > 0) {
+      showSnackbar("Stuck. Tap Reset to try again", 2600);
+      return;
+    }
+    endGame();
+  };
+
+  useFrame((_, delta) => {
+    if (!playingRef.current) return;
+    const dt = Math.min(delta, 1 / 30);
+
+    if (clearTimer.current > 0) {
+      clearTimer.current -= dt;
+      if (clearTimer.current <= 0) dealLevel(levelRef.current + 1);
+      return;
+    }
+
+    const active = pourRef.current;
+    if (!active) return;
+    active.timer += dt;
+    if (!active.done && active.timer >= TRANSFER_AT) {
+      active.done = true;
+      const poured = pour(boardRef.current.bottles, active.from, active.to);
+      showBoard({ bottles: poured, hidden: revealTop(boardRef.current.hidden, poured, active.from) });
+    }
+    if (active.timer < POUR_TIME) return;
+    pourRef.current = null;
+    settlePour();
+  });
+
+  useLayoutEffect(() => {
+    if (gameOver) {
+      setHud(
+        <div
+          className={styles.gameOver}
+          style={{ backdropFilter: "blur(2px)", WebkitBackdropFilter: "blur(2px)" }}
+        >
+          <p className={styles.gameOverTitle}>Game over</p>
+          <p className={styles.gameOverCopy}>No moves left on level {level}</p>
+          <p className={styles.gameOverScore}>{toScore(score)}</p>
+          {best > 0 && <p className={styles.gameOverBest}>{toScore(best)}</p>}
+          <button className={styles.restart} type="button" onClick={startGame}>
+            Restart
+          </button>
+        </div>
+      );
+      return () => setHud(null);
+    }
+
+    if (!playing) return;
+
+    const stage = stageFor(level);
+    const levelTag = stage.mystery ? "Hidden" : stage.spare === 1 ? "1 spare" : null;
+
+    setHud(
+      <div className={styles.hud}>
+        <div className="game-hud">
+          <div className="game-hud-score">{toScore(score)}</div>
+          {best > 0 && <div className="game-hud-best">{toScore(best)}</div>}
+        </div>
+        <div className={styles.level}>
+          Level {level}
+          {levelTag && <span className={styles.levelTag}>{levelTag}</span>}
+        </div>
+        <button
+          className={styles.reset}
+          type="button"
+          disabled={resets <= 0}
+          onClick={resetLevel}
+        >
+          Reset {resets}
+        </button>
+      </div>
+    );
+    return () => setHud(null);
+  }, [best, gameOver, level, playing, resets, score, setHud]);
+
+  return (
+    <>
+      {phase === "start" ? <GameHud score={0} best={best} playing={false} prompt="Sort" /> : null}
+      <SortCamera phase={phase} layout={layout} />
+      <SolidBox args={[floorWidth + 8, 0.2, 9]} color="#e8d2b0" position={[0, -0.1, 0.6]} />
+      {shelfRows.map((y) => (
+        <SolidBox
+          key={y}
+          args={[floorWidth, 0.16, 1.1]}
+          color="#9aa3ad"
+          position={[0, y - 0.08, 0]}
+        />
+      ))}
+      {shelfRows.length > 0 &&
+        [-1, 1].map((side) => (
+          <SolidBox
+            key={side}
+            args={[0.16, shelfRows[0], 0.16]}
+            color="#9aa3ad"
+            position={[side * (floorWidth / 2 - 0.08), shelfRows[0] / 2, -0.47]}
+          />
+        ))}
+      {bottles.map((bottle, index) => (
+        <BottleView
+          key={index}
+          index={index}
+          bottle={bottle}
+          hidden={board.hidden[index] ?? 0}
+          slots={layout.slots}
+          lifted={selected === index}
+          pourRef={pourRef}
+          onTap={tapBottle}
+        />
+      ))}
+      {phase === "start" && (
+        <>
+          <SolidBox
+            args={[1.4, 0.28, 0.7]}
+            color="#0099ff"
+            position={[0, 0.14, 2.2]}
+            onClick={handleStart}
+          />
+          <Text
+            color="#123"
+            fontSize={0.22}
+            position={[0, 0.6, 2.2]}
+            anchorX="center"
+            onClick={handleStart}
+          >
+            Click the BLUE Button to Play
+          </Text>
+        </>
+      )}
+    </>
+  );
+}
