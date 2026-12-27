@@ -24,6 +24,7 @@ Then open:
 - Last Stamp: `http://127.0.0.1:3000/v1/games/runner/last-stamp`
 - Dock Door: `http://127.0.0.1:3000/v1/games/complex/dock-door`
 - Good Good Shot: `http://127.0.0.1:3000/v1/games/arcade/good-shot`
+- Cellar Watch: `http://127.0.0.1:3000/v1/games/complex/cellar-watch`
 
 ## Layout
 
@@ -69,3 +70,4 @@ Keep game-only logic in that game folder. Put reused pieces in `components/v1` o
 | Last Stamp | `app/v1/games/runner/last-stamp` | R3F |
 | Dock Door | `app/v1/games/complex/dock-door` | R3F |
 | Good Good Shot | `app/v1/games/arcade/good-shot` | R3F |
+| Cellar Watch | `app/v1/games/complex/cellar-watch` | R3F |

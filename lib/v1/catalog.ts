@@ -80,7 +80,7 @@ export const V1_GAMES: V1Game[] = [
     category: "runner",
     stack: "r3f",
     href: "/v1/games/runner/lane-runner",
-    parts: ["r3f-stage", "lane-mover", "spawner", "chase-camera"],
+    parts: ["r3f-stage", "lane-mover", "spawner", "chase-camera", "keyboard", "solid-box", "pointer", "game-hud"],
     status: "playable",
   },
   {
@@ -117,6 +117,24 @@ export const V1_GAMES: V1Game[] = [
     stack: "r3f",
     href: "/v1/games/arcade/good-shot",
     parts: ["r3f-stage", "keyboard", "solid-box", "pointer"],
+    status: "playable",
+  },
+  {
+    id: "cellar-watch",
+    title: "Cellar Watch",
+    category: "complex",
+    stack: "r3f",
+    href: "/v1/games/complex/cellar-watch",
+    parts: ["r3f-stage", "keyboard", "solid-box", "pointer"],
+    status: "playable",
+  },
+  {
+    id: "air-hockey",
+    title: "Air Hockey",
+    category: "arcade",
+    stack: "r3f",
+    href: "/v1/games/arcade/air-hockey",
+    parts: ["r3f-stage", "paddle", "ball", "arena", "keyboard", "solid-box", "pointer", "game-hud"],
     status: "playable",
   },
 ];

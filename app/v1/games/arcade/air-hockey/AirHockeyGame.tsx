@@ -1,0 +1,436 @@
+"use client";
+
+import { useLayoutEffect, useRef, useState } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
+import { Text } from "@react-three/drei";
+import { Plane, Vector3, type Mesh, type PerspectiveCamera } from "three";
+import { clamp, keepBest, randRange, toScore } from "@/lib/v1/math/scalar.js";
+import { GameHud } from "@/components/v1/GameHud";
+import { SolidBox } from "@/components/v1/SolidBox";
+import { useGameCore } from "@/components/v1/GameCore";
+import { useGameHudSetter } from "@/components/v1/MiniGameStage";
+import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
+import styles from "./air-hockey.module.css";
+
+const TABLE = { halfW: 2.1, halfL: 3.3 };
+const GOAL_HALF = 0.75;
+const PUCK = { size: 0.36, h: 0.12, r: 0.18, maxSpeed: 9, serveSpeed: 2.4, friction: 0.2 };
+const MALLET = { size: 0.56, h: 0.24, r: 0.28, keySpeed: 5, maxSpeed: 12 };
+const WALL_BOUNCE = 0.92;
+const HIT_BOUNCE = 1.9;
+const PLAYER_HOME_Z = TABLE.halfL - 0.7;
+const RIVAL_HOME_Z = -TABLE.halfL + 0.7;
+const RIVAL_GOALS_TO_LOSE = 3;
+const SERVE_PAUSE = 0.8;
+const SUBSTEPS = 3;
+const FINGER_OFFSET = 0.45;
+const MALLET_MIN_X = -TABLE.halfW + MALLET.r;
+const MALLET_MAX_X = TABLE.halfW - MALLET.r;
+const PLAY_PLANE = new Plane(new Vector3(0, 1, 0), -MALLET.h * 0.5);
+const pointerHit = new Vector3();
+
+type Body = { x: number; z: number; vx: number; vz: number };
+type Phase = "start" | "play" | "over";
+type Scorer = "player" | "rival";
+type View = {
+  position: [number, number, number];
+  look: [number, number, number];
+  fov: number;
+};
+
+const VIEWS: Record<Phase, { desktop: View; mobile: View }> = {
+  start: {
+    desktop: { position: [0, 3.2, 7.8], look: [0, 0, 2.4], fov: 54 },
+    mobile: { position: [0, 4.4, 11.5], look: [0, 0, 1.8], fov: 64 },
+  },
+  play: {
+    desktop: { position: [0, 7.2, 5.2], look: [0, 0, 0.4], fov: 50 },
+    mobile: { position: [0, 11, 3.6], look: [0, 0, 0.2], fov: 62 },
+  },
+  over: {
+    desktop: { position: [4.2, 3.6, -6.2], look: [0, 0, -0.8], fov: 52 },
+    mobile: { position: [3, 7.6, -9.4], look: [0, 0, -0.6], fov: 62 },
+  },
+};
+
+function isMobilePlay() {
+  return window.matchMedia("(max-width: 768px)").matches;
+}
+
+function body(z: number): Body {
+  return { x: 0, z, vx: 0, vz: 0 };
+}
+
+function moveToward(mallet: Body, x: number, z: number, maxSpeed: number, dt: number) {
+  const dx = x - mallet.x;
+  const dz = z - mallet.z;
+  const dist = Math.hypot(dx, dz);
+  const reach = maxSpeed * dt;
+  const t = dist > reach ? reach / dist : 1;
+  mallet.vx = dt > 0 ? (dx * t) / dt : 0;
+  mallet.vz = dt > 0 ? (dz * t) / dt : 0;
+  mallet.x += dx * t;
+  mallet.z += dz * t;
+}
+
+function hitMallet(puck: Body, mallet: Body) {
+  const dx = puck.x - mallet.x;
+  const dz = puck.z - mallet.z;
+  const dist = Math.hypot(dx, dz);
+  const reach = PUCK.r + MALLET.r;
+  if (dist >= reach || dist === 0) return;
+
+  const nx = dx / dist;
+  const nz = dz / dist;
+  puck.x = mallet.x + nx * reach;
+  puck.z = mallet.z + nz * reach;
+
+  const along = (puck.vx - mallet.vx) * nx + (puck.vz - mallet.vz) * nz;
+  if (along >= 0) return;
+  puck.vx -= HIT_BOUNCE * along * nx;
+  puck.vz -= HIT_BOUNCE * along * nz;
+}
+
+function capSpeed(puck: Body) {
+  const speed = Math.hypot(puck.vx, puck.vz);
+  if (speed <= PUCK.maxSpeed) return;
+  puck.vx *= PUCK.maxSpeed / speed;
+  puck.vz *= PUCK.maxSpeed / speed;
+}
+
+function stepPuck(puck: Body, dt: number): Scorer | null {
+  puck.x += puck.vx * dt;
+  puck.z += puck.vz * dt;
+
+  if (puck.x - PUCK.r < -TABLE.halfW) {
+    puck.x = -TABLE.halfW + PUCK.r;
+    puck.vx = Math.abs(puck.vx) * WALL_BOUNCE;
+  }
+  if (puck.x + PUCK.r > TABLE.halfW) {
+    puck.x = TABLE.halfW - PUCK.r;
+    puck.vx = -Math.abs(puck.vx) * WALL_BOUNCE;
+  }
+
+  const inMouth = Math.abs(puck.x) < GOAL_HALF;
+  if (puck.z - PUCK.r < -TABLE.halfL) {
+    if (inMouth) return puck.z < -TABLE.halfL - PUCK.r ? "player" : null;
+    puck.z = -TABLE.halfL + PUCK.r;
+    puck.vz = Math.abs(puck.vz) * WALL_BOUNCE;
+  }
+  if (puck.z + PUCK.r > TABLE.halfL) {
+    if (inMouth) return puck.z > TABLE.halfL + PUCK.r ? "rival" : null;
+    puck.z = TABLE.halfL - PUCK.r;
+    puck.vz = -Math.abs(puck.vz) * WALL_BOUNCE;
+  }
+  return null;
+}
+
+function rivalAim(puck: Body, rival: Body) {
+  if (puck.z < 0.3 && puck.vz > -1.5) {
+    // Get behind the puck first so the rival does not push it into its own goal.
+    if (rival.z > puck.z - 0.1) {
+      return { x: puck.x + (rival.x >= puck.x ? 0.6 : -0.6), z: puck.z - 0.5 };
+    }
+    return { x: puck.x, z: puck.z + 0.3 };
+  }
+  if (puck.vz < 0) return { x: clamp(puck.x, -GOAL_HALF, GOAL_HALF), z: RIVAL_HOME_Z };
+  return { x: puck.x * 0.3, z: RIVAL_HOME_Z };
+}
+
+function AirHockeyCamera({ phase }: { phase: Phase }) {
+  const camera = useThree((state) => state.camera) as PerspectiveCamera;
+  const look = useRef(new Vector3(...VIEWS.start.desktop.look));
+
+  // R3F cameras are updated in place inside useFrame.
+  // eslint-disable-next-line react-hooks/immutability
+  useFrame(() => {
+    const view = VIEWS[phase][isMobilePlay() ? "mobile" : "desktop"];
+    // eslint-disable-next-line react-hooks/immutability
+    camera.fov += (view.fov - camera.fov) * 0.08;
+    // eslint-disable-next-line react-hooks/immutability
+    camera.position.x += (view.position[0] - camera.position.x) * 0.08;
+    camera.position.y += (view.position[1] - camera.position.y) * 0.08;
+    camera.position.z += (view.position[2] - camera.position.z) * 0.08;
+    look.current.x += (view.look[0] - look.current.x) * 0.08;
+    look.current.y += (view.look[1] - look.current.y) * 0.08;
+    look.current.z += (view.look[2] - look.current.z) * 0.08;
+    camera.lookAt(look.current);
+    camera.updateProjectionMatrix();
+  });
+
+  return null;
+}
+
+export function AirHockeyGame() {
+  const { playSoundEffect, showSnackbar } = useGameCore();
+  const setHud = useGameHudSetter();
+  const keys = useKeyboardControls();
+  const puckMesh = useRef<Mesh>(null);
+  const playerMesh = useRef<Mesh>(null);
+  const rivalMesh = useRef<Mesh>(null);
+  const puck = useRef<Body>(body(0));
+  const player = useRef<Body>(body(PLAYER_HOME_Z));
+  const rival = useRef<Body>(body(RIVAL_HOME_Z));
+  const playerTarget = useRef<{ x: number; z: number } | null>(null);
+  const lastPointer = useRef({ x: 0, y: 0 });
+  const fingerOffset = useRef(0);
+  const serveTimer = useRef(0);
+  const serveDirection = useRef(1);
+  const scoreRef = useRef(0);
+  const rivalGoalsRef = useRef(0);
+  const playingRef = useRef(false);
+  const [score, setScore] = useState(0);
+  const [best, setBest] = useState(0);
+  const [rivalGoals, setRivalGoals] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [gameOver, setGameOver] = useState(false);
+  const phase: Phase = gameOver ? "over" : playing ? "play" : "start";
+
+  const handleStart = (event: { stopPropagation: () => void }) => {
+    event.stopPropagation();
+    if (playing) {
+      playSoundEffect("/v1/sfx/short/badbip.wav");
+      showSnackbar("Game is already in progress!");
+      return;
+    }
+    startGame();
+  };
+
+  const resetPuck = (direction: number) => {
+    puck.current = body(0);
+    serveTimer.current = SERVE_PAUSE;
+    serveDirection.current = direction;
+  };
+
+  const startGame = () => {
+    player.current = body(PLAYER_HOME_Z);
+    rival.current = body(RIVAL_HOME_Z);
+    resetPuck(1);
+    playerTarget.current = null;
+    fingerOffset.current = isMobilePlay() ? FINGER_OFFSET : 0;
+    scoreRef.current = 0;
+    rivalGoalsRef.current = 0;
+    playingRef.current = true;
+    setScore(0);
+    setRivalGoals(0);
+    setGameOver(false);
+    setPlaying(true);
+  };
+
+  const endGame = () => {
+    playingRef.current = false;
+    setBest((current) => keepBest(current, scoreRef.current));
+    setPlaying(false);
+    setGameOver(true);
+    playSoundEffect("/v1/sfx/short/badbip.wav");
+    showSnackbar("Rival wins");
+  };
+
+  const scoreGoal = (scorer: Scorer) => {
+    if (scorer === "player") {
+      scoreRef.current += 1;
+      setScore(scoreRef.current);
+      showSnackbar("Goal");
+      resetPuck(-1);
+      return;
+    }
+
+    rivalGoalsRef.current += 1;
+    setRivalGoals(rivalGoalsRef.current);
+    if (rivalGoalsRef.current >= RIVAL_GOALS_TO_LOSE) {
+      endGame();
+      return;
+    }
+    playSoundEffect("/v1/sfx/short/badbip.wav");
+    showSnackbar("Rival scores");
+    resetPuck(1);
+  };
+
+  useFrame((state, delta) => {
+    const dt = Math.min(delta, 1 / 30);
+    const puckBox = puckMesh.current;
+    const playerBox = playerMesh.current;
+    const rivalBox = rivalMesh.current;
+    if (!puckBox || !playerBox || !rivalBox) return;
+
+    if (playingRef.current) {
+      const { camera, pointer, raycaster } = state;
+      if (pointer.x !== lastPointer.current.x || pointer.y !== lastPointer.current.y) {
+        lastPointer.current.x = pointer.x;
+        lastPointer.current.y = pointer.y;
+        raycaster.setFromCamera(pointer, camera);
+        if (raycaster.ray.intersectPlane(PLAY_PLANE, pointerHit)) {
+          playerTarget.current = { x: pointerHit.x, z: pointerHit.z - fingerOffset.current };
+        }
+      }
+
+      const me = player.current;
+      const axisX = (keys.moveRight ? 1 : 0) - (keys.moveLeft ? 1 : 0);
+      const axisZ = (keys.moveBackward ? 1 : 0) - (keys.moveForward ? 1 : 0);
+      let targetX = me.x;
+      let targetZ = me.z;
+      if (axisX || axisZ) {
+        playerTarget.current = null;
+        targetX = me.x + axisX * MALLET.keySpeed * dt;
+        targetZ = me.z + axisZ * MALLET.keySpeed * dt;
+      } else if (playerTarget.current) {
+        targetX = playerTarget.current.x;
+        targetZ = playerTarget.current.z;
+      }
+      moveToward(
+        me,
+        clamp(targetX, MALLET_MIN_X, MALLET_MAX_X),
+        clamp(targetZ, 0, TABLE.halfL - MALLET.r),
+        MALLET.maxSpeed,
+        dt
+      );
+
+      const them = rival.current;
+      const aim =
+        serveTimer.current > 0 ? { x: 0, z: RIVAL_HOME_Z } : rivalAim(puck.current, them);
+      const rivalSpeed = 3 + Math.min(3, scoreRef.current * 0.4);
+      moveToward(
+        them,
+        clamp(aim.x, MALLET_MIN_X, MALLET_MAX_X),
+        clamp(aim.z, -TABLE.halfL + MALLET.r, 0),
+        rivalSpeed,
+        dt
+      );
+
+      const disc = puck.current;
+      if (serveTimer.current > 0) {
+        serveTimer.current -= dt;
+        if (serveTimer.current <= 0) {
+          disc.vx = randRange(-1, 1);
+          disc.vz = serveDirection.current * PUCK.serveSpeed;
+        }
+      } else {
+        const subDt = dt / SUBSTEPS;
+        for (let i = 0; i < SUBSTEPS; i += 1) {
+          const scorer = stepPuck(disc, subDt);
+          if (scorer) {
+            scoreGoal(scorer);
+            break;
+          }
+          hitMallet(disc, me);
+          hitMallet(disc, them);
+          capSpeed(disc);
+        }
+        const keep = Math.exp(-PUCK.friction * dt);
+        puck.current.vx *= keep;
+        puck.current.vz *= keep;
+      }
+    }
+
+    puckBox.position.set(puck.current.x, PUCK.h * 0.5, puck.current.z);
+    playerBox.position.set(player.current.x, MALLET.h * 0.5, player.current.z);
+    rivalBox.position.set(rival.current.x, MALLET.h * 0.5, rival.current.z);
+  });
+
+  useLayoutEffect(() => {
+    if (gameOver) {
+      setHud(
+        <div
+          className={styles.gameOver}
+          style={{ backdropFilter: "blur(2px)", WebkitBackdropFilter: "blur(2px)" }}
+        >
+          <p className={styles.gameOverTitle}>Game over</p>
+          <p className={styles.gameOverCopy}>Rival scored {RIVAL_GOALS_TO_LOSE}</p>
+          <p className={styles.gameOverScore}>{toScore(score)}</p>
+          {best > 0 && <p className={styles.gameOverBest}>{toScore(best)}</p>}
+          <button className={styles.restart} type="button" onClick={startGame}>
+            Restart
+          </button>
+        </div>
+      );
+      return () => setHud(null);
+    }
+
+    if (!playing) return;
+
+    setHud(
+      <div className="game-hud">
+        <div className="game-hud-score">{toScore(score)}</div>
+        {best > 0 && <div className="game-hud-best">{toScore(best)}</div>}
+        <div className={styles.rival}>
+          Rival {rivalGoals} / {RIVAL_GOALS_TO_LOSE}
+        </div>
+      </div>
+    );
+
+    return () => setHud(null);
+  }, [best, gameOver, playing, rivalGoals, score, setHud]);
+
+  const railLength = TABLE.halfL * 2 + 0.4;
+  const endRail = TABLE.halfW + 0.2 - GOAL_HALF;
+  const endRailX = GOAL_HALF + endRail * 0.5;
+
+  return (
+    <>
+      {phase === "start" ? (
+        <GameHud score={score} best={best} playing={playing} prompt="Play" />
+      ) : null}
+      <AirHockeyCamera phase={phase} />
+      {phase === "start" && (
+        <>
+          <SolidBox
+            args={[1.4, 0.28, 0.7]}
+            color="#0099ff"
+            position={[0, 0.2, TABLE.halfL + 0.9]}
+            onClick={handleStart}
+          />
+          <Text
+            color="#123"
+            fontSize={0.22}
+            position={[0, 0.75, TABLE.halfL + 0.9]}
+            anchorX="center"
+            onClick={handleStart}
+          >
+            Click the BLUE Button to Play
+          </Text>
+        </>
+      )}
+      <SolidBox args={[TABLE.halfW * 2 + 0.4, 0.16, railLength]} color="#d9dde3" position={[0, -0.08, 0]} />
+      <SolidBox args={[TABLE.halfW * 2, 0.02, 0.06]} color="#7ad7ff" position={[0, 0.01, 0]} />
+      <SolidBox args={[0.2, 0.3, railLength]} color="#9aa3ad" position={[-TABLE.halfW - 0.1, 0.15, 0]} />
+      <SolidBox args={[0.2, 0.3, railLength]} color="#9aa3ad" position={[TABLE.halfW + 0.1, 0.15, 0]} />
+      {[-1, 1].map((side) => (
+        <group key={side}>
+          <SolidBox
+            args={[endRail, 0.3, 0.2]}
+            color="#9aa3ad"
+            position={[-endRailX, 0.15, side * (TABLE.halfL + 0.1)]}
+          />
+          <SolidBox
+            args={[endRail, 0.3, 0.2]}
+            color="#9aa3ad"
+            position={[endRailX, 0.15, side * (TABLE.halfL + 0.1)]}
+          />
+          <SolidBox
+            args={[GOAL_HALF * 2, 0.02, 0.2]}
+            color="#123"
+            position={[0, 0.01, side * (TABLE.halfL + 0.1)]}
+          />
+        </group>
+      ))}
+      <SolidBox
+        ref={puckMesh}
+        args={[PUCK.size, PUCK.h, PUCK.size]}
+        color="#00ff00"
+        position={[0, PUCK.h * 0.5, 0]}
+      />
+      <SolidBox
+        ref={playerMesh}
+        args={[MALLET.size, MALLET.h, MALLET.size]}
+        color="#ff9900"
+        position={[0, MALLET.h * 0.5, PLAYER_HOME_Z]}
+      />
+      <SolidBox
+        ref={rivalMesh}
+        args={[MALLET.size, MALLET.h, MALLET.size]}
+        color="#ff0000"
+        position={[0, MALLET.h * 0.5, RIVAL_HOME_Z]}
+      />
+    </>
+  );
+}

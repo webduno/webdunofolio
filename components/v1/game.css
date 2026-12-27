@@ -27,6 +27,8 @@
   align-items: flex-end;
   gap: 8px;
   font-family: "Segoe UI", sans-serif;
+  pointer-events: none;
+  user-select: none;
 }
 
 .game-hud-score {

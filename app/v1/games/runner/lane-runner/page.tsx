@@ -7,7 +7,7 @@ export const metadata = {
 
 export default function LaneRunnerPage() {
   return (
-    <V1PlayShell camera={{ fov: 60, position: [0, 3.4, 7.2] }} fog={[18, 32]} orbit={false}>
+    <V1PlayShell camera={{ fov: 54, position: [0, 2.8, 8.8] }} fog={[18, 32]} orbit={false}>
       <LaneRunnerGame />
     </V1PlayShell>
   );

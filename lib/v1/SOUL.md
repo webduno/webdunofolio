@@ -101,6 +101,8 @@ A game is not ready if it is not playable on mobile.
 
 - Every game must be playable on a phone.
 - Touch and on-screen controls belong in the game when a phone has no mouse or physical keyboard.
+- On-screen controls and HUD text must not select or open the long-press menu when tapped or held. Give them `user-select: none`, `-webkit-user-select: none`, and `-webkit-touch-callout: none`, and keep `touch-action: none` on hold buttons.
+- HUD text that is only for reading, such as score or a prompt, should not take taps. Use `pointer-events: none` so taps reach the canvas or the real control under it.
 - Any text input in a game must open the mobile keyboard and accept typed text.
 - Complex games will ask for text, such as a password for a scene. That input must work on mobile.
 
