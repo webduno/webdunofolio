@@ -60,12 +60,12 @@ function viewFor(phase: Phase, body: Body, mobile: boolean): View {
   const y = clamp(body.y * 0.55 + 3, 4.5, 12);
   if (phase === "over") {
     return mobile
-      ? { position: [body.x - 6, y + 6, 24], look: [body.x, body.y * 0.5 + 2, 0], fov: 60 }
-      : { position: [body.x - 7, y + 4, 15], look: [body.x, body.y * 0.5 + 2, 0], fov: 50 };
+      ? { position: [body.x - 11, y + 6, 7], look: [body.x, body.y * 0.5 + 2, 0], fov: 70 }
+      : { position: [body.x - 9, y + 5, 5.5], look: [body.x, body.y * 0.5 + 2, 0], fov: 60 };
   }
   return mobile
-    ? { position: [body.x + 4.5, y + 0.5, 30], look: [body.x + 4.5, y + 0.8, 0], fov: 60 }
-    : { position: [body.x + 5, y + 1.2, 19], look: [body.x + 5, y + 1.8, 0], fov: 50 };
+    ? { position: [body.x - 10, y + 3, 6], look: [body.x + 6, y + 0.8, 0], fov: 72 }
+    : { position: [body.x - 8, y + 2.5, 4.5], look: [body.x + 7, y + 1, 0], fov: 62 };
 }
 
 function SwingCamera({ phase, body }: { phase: Phase; body: { current: Body } }) {

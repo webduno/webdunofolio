@@ -1,19 +1,25 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
+import type { PerspectiveCamera, Vector3 } from "three";
 import { keepBest, pick, toScore } from "@/lib/v1/math/scalar.js";
 import { overlaps2 } from "@/lib/v1/math/aabb.js";
-import { CameraLookAt } from "@/components/v1/CameraLookAt";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
+import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
+import styles from "./snake.module.css";
 
 const GRID = 14;
 const CELL = 0.48;
 const START_STEP = 0.16;
 const MIN_STEP = 0.08;
+const SWIPE_MIN = 24;
+const VIEW_HALF_WIDTH = 4.2;
+const PORTRAIT_ASPECT = 0.8;
+const PORTRAIT_SHIFT = 2.6;
 
 type Cell = { x: number; z: number };
 type Dir = { x: number; z: number };
@@ -72,8 +78,33 @@ function isReverse(next: Dir, current: Dir) {
   return next.x === -current.x && next.z === -current.z;
 }
 
+function SnakeCamera() {
+  const camera = useThree((state) => state.camera) as PerspectiveCamera;
+  const aspect = useThree((state) => state.size.width / state.size.height);
+  const base = useRef<Vector3 | null>(null);
+  const shift = aspect < PORTRAIT_ASPECT ? PORTRAIT_SHIFT : 0;
+
+  useEffect(() => {
+    if (!base.current) base.current = camera.position.clone();
+    const tan = Math.tan((camera.fov * Math.PI) / 360);
+    const fitDistance = VIEW_HALF_WIDTH / (tan * aspect);
+    const scale = Math.max(1, fitDistance / base.current.length());
+    // R3F cameras are updated in place.
+    // eslint-disable-next-line react-hooks/immutability
+    camera.position.copy(base.current).multiplyScalar(scale);
+    camera.position.z += shift;
+  }, [aspect, camera, shift]);
+
+  useFrame(() => {
+    camera.lookAt(0, 0, shift);
+  });
+
+  return null;
+}
+
 export function SnakeGame() {
   const { playSoundEffect, showSnackbar } = useGameCore();
+  const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
   const playingRef = useRef(false);
   const startBoard = useRef<{ snake: Cell[]; food: Cell | null } | null>(null);
@@ -146,6 +177,72 @@ export function SnakeGame() {
     queuedDir.current = next;
   };
 
+  useEffect(() => {
+    let start: { x: number; y: number } | null = null;
+
+    const handleDown = (event: globalThis.PointerEvent) => {
+      start = { x: event.clientX, y: event.clientY };
+    };
+
+    const handleUp = (event: globalThis.PointerEvent) => {
+      if (!start || !playingRef.current) return;
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      start = null;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < SWIPE_MIN) return;
+      if (Math.abs(dx) > Math.abs(dy)) {
+        queueTurn({ x: Math.sign(dx), z: 0 });
+        return;
+      }
+      queueTurn({ x: 0, z: Math.sign(dy) });
+    };
+
+    const handleCancel = () => {
+      start = null;
+    };
+
+    window.addEventListener("pointerdown", handleDown);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleCancel);
+    return () => {
+      window.removeEventListener("pointerdown", handleDown);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleCancel);
+    };
+  }, []);
+
+  const padButton = (className: string, label: string, dir: Dir, arrow: string) => (
+    <button
+      className={className}
+      type="button"
+      aria-label={label}
+      onPointerDown={(event: PointerEvent<HTMLButtonElement>) => {
+        event.preventDefault();
+        queueTurn(dir);
+      }}
+    >
+      {arrow}
+    </button>
+  );
+
+  useLayoutEffect(() => {
+    if (!playing) {
+      setHud(null);
+      return;
+    }
+
+    setHud(
+      <div className={styles.pad}>
+        {padButton(styles.up, "Turn up", { x: 0, z: -1 }, "↑")}
+        {padButton(styles.left, "Turn left", { x: -1, z: 0 }, "←")}
+        {padButton(styles.right, "Turn right", { x: 1, z: 0 }, "→")}
+        {padButton(styles.down, "Turn down", { x: 0, z: 1 }, "↓")}
+      </div>
+    );
+
+    return () => setHud(null);
+  }, [playing, setHud]);
+
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
 
@@ -209,7 +306,7 @@ export function SnakeGame() {
 
   return (
     <>
-      <CameraLookAt target={[0, 0, 0]} />
+      <SnakeCamera />
       <SolidBox args={[board + 0.5, 0.18, board + 0.5]} color="#ffffff" position={[0, -0.08, 0]} />
       <SolidBox
         args={[1.6, 0.32, 0.7]}
