@@ -4,9 +4,10 @@ import { forwardRef } from "react";
 import type { ThreeEvent } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
 import type { Group, Mesh } from "three";
+import { Button3D } from "@/components/v1/Button3D";
+import { LowPolyPerson } from "@/components/v1/LowPolyPerson";
 import { SolidBox } from "@/components/v1/SolidBox";
 import type { Product } from "./cornerShopEconomy";
-import { ShopPerson } from "./ShopPerson";
 
 export const COUNTER_Z = 2;
 export const COUNTER_TOP = 1;
@@ -74,7 +75,7 @@ export const KEEPER_HOME: [number, number] = [3.3, 2.8];
 export const Shopkeeper = forwardRef<Group, { carrying: Product | null }>(function Shopkeeper({ carrying }, ref) {
   return (
     <group ref={ref} position={[KEEPER_HOME[0], 0, KEEPER_HOME[1]]} rotation={[0, Math.PI, 0]}>
-      <ShopPerson shirt="#0099ff" apron carrying={carrying !== null} />
+      <LowPolyPerson shirt="#0099ff" apron carrying={carrying !== null} />
       {carrying && (
         <SolidBox args={[0.22, 0.22, 0.22]} color={carrying.color} position={[0, 1.02, 0.42]} />
       )}
@@ -119,47 +120,6 @@ export function ShopLights() {
         </group>
       ))}
     </>
-  );
-}
-
-export function Button3D({
-  args,
-  position,
-  rotation = [0, 0, 0],
-  color = "#eef3f8",
-  ink = "#123",
-  label,
-  fontSize = 0.14,
-  onPress,
-}: {
-  args: [number, number, number];
-  position: [number, number, number];
-  rotation?: [number, number, number];
-  color?: string;
-  ink?: string;
-  label: string;
-  fontSize?: number;
-  onPress: () => void;
-}) {
-  const press = (event: ThreeEvent<MouseEvent>) => {
-    event.stopPropagation();
-    onPress();
-  };
-
-  return (
-    <group position={position} rotation={rotation}>
-      <SolidBox args={args} color={color} onClick={press} />
-      <Text
-        color={ink}
-        fontSize={fontSize}
-        position={[0, 0, args[2] / 2 + 0.01]}
-        anchorX="center"
-        anchorY="middle"
-        onClick={press}
-      >
-        {label}
-      </Text>
-    </group>
   );
 }
 
@@ -312,6 +272,31 @@ export function TutorialText({ text, spot }: { text: string; spot: TipSpot }) {
   );
 }
 
+const RECAP_LINE = 0.3;
+
+// The board keeps its full size from the start so lines appear without it resizing.
+export function DayRecap({ lines, shown }: { lines: string[]; shown: number }) {
+  const height = 0.4 + lines.length * RECAP_LINE;
+
+  return (
+    <group position={[0, 2.25, COUNTER_Z + 0.45]} rotation={[-0.5, 0, 0]}>
+      <SolidBox args={[3.4, height, 0.03]} color="#ffffff" opacity={0.92} castShadow={false} receiveShadow={false} />
+      {lines.slice(0, shown).map((line, index) => (
+        <Text
+          key={index}
+          color={index === 0 ? "#0077cc" : "#123"}
+          fontSize={index === 0 ? 0.24 : 0.18}
+          position={[0, height / 2 - 0.2 - (index + 0.5) * RECAP_LINE, 0.03]}
+          anchorX="center"
+          anchorY="middle"
+        >
+          {line}
+        </Text>
+      ))}
+    </group>
+  );
+}
+
 type ShopperProps = {
   color: string;
   want: Product | null;
@@ -322,7 +307,7 @@ type ShopperProps = {
 export const Shopper = forwardRef<Group, ShopperProps>(function Shopper({ color, want, label, barRef }, ref) {
   return (
     <group ref={ref}>
-      <ShopPerson shirt={color} scale={0.85} />
+      <LowPolyPerson shirt={color} scale={0.85} />
       {want && (
         <group position={[0, 1.55, 0]}>
           <SolidBox args={[0.24, 0.24, 0.24]} color={want.color} position={[0, 0.14, 0]} castShadow={false} />

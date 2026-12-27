@@ -6,15 +6,16 @@ import { Text } from "@react-three/drei";
 import { Vector3, type Group, type Mesh, type PerspectiveCamera } from "three";
 import { clamp, damp, keepBest, pick, toScore } from "@/lib/v1/math/scalar.js";
 import { GameHud } from "@/components/v1/GameHud";
+import { Button3D } from "@/components/v1/Button3D";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import {
-  Button3D,
   COUNTER_TOP,
   COUNTER_Z,
   CRATE_X,
   Crate,
+  DayRecap,
   DoorSign,
   KEEPER_HOME,
   Shopkeeper,
@@ -48,6 +49,24 @@ import {
 import styles from "./corner-shop.module.css";
 
 const BAD = "/v1/sfx/short/badbip.wav";
+const SFX = {
+  start: "/v1/sfx/short/start.mp3",
+  coins: "/v1/sfx/short/coinss.mp3",
+  click: "/v1/sfx/short/clicky.mp3",
+  pass: "/v1/sfx/short/passbip.mp3",
+  door: "/v1/sfx/short/wdoor.mp3",
+  error: "/v1/sfx/short/errorbip.mp3",
+  pickUp: "/v1/sfx/short/bop.mp3",
+  sale: "/v1/sfx/short/kash.mp3",
+  clock: "/v1/sfx/short/clock.mp3",
+  line: "/v1/sfx/short/goodbip.wav",
+  cheer: "/v1/sfx/short/cheer.mp3",
+  confetti: "/v1/sfx/short/conff.mp3",
+};
+// Seconds before the first recap line, between lines, and after the last one.
+const RECAP_START = 1.4;
+const RECAP_GAP = 1.2;
+const RECAP_HOLD = 2.6;
 const WALK_SPEED = 2.2;
 const QUEUE: [number, number][] = [
   [0, 1.05],
@@ -82,7 +101,7 @@ const DAY_TIPS: Record<number, string> = {
   3: "Rent goes up every night. Happy customers bring more customers.",
 };
 
-type Phase = "start" | "morning" | "open" | "over";
+type Phase = "start" | "morning" | "open" | "closing" | "over";
 type Ending = "evicted" | "week";
 type View = { position: [number, number, number]; look: [number, number, number]; fov: number };
 
@@ -103,6 +122,9 @@ type Customer = {
 
 type Keeper = { x: number; z: number; facing: number };
 type Errand = { id: ProductId; customerId: number; picked: boolean };
+type DayStats = { sold: number; earned: number; lost: number };
+type RecapLine = { text: string; sound?: string; act?: () => void };
+type Recap = { lines: RecapLine[]; shown: number; timer: number; finish: () => void };
 
 type Shop = { day: number; cash: number; rep: number; score: number; stock: Stock; prices: Stock };
 type CrowdItem = { id: number; color: string; want: ProductId | null; label: boolean };
@@ -228,6 +250,9 @@ export function CornerShopGame() {
   const keeper = useRef<Keeper>({ x: KEEPER_HOME[0], z: KEEPER_HOME[1], facing: Math.PI });
   const errand = useRef<Errand | null>(null);
   const keeperBody = useRef<Group>(null);
+  const dayStats = useRef<DayStats>({ sold: 0, earned: 0, lost: 0 });
+  const recap = useRef<Recap | null>(null);
+  const [recapView, setRecapView] = useState<{ lines: string[]; shown: number } | null>(null);
   const [carrying, setCarrying] = useState<ProductId | null>(null);
   const [phase, setPhase] = useState<Phase>("start");
   const [view, setView] = useState<Shop>(() => freshShop());
@@ -273,6 +298,7 @@ export function CornerShopGame() {
     customer.leaving = true;
     customer.path = [[EXIT_X, customer.z], ...EXIT_PATH];
     shop.current.rep = clampRep(shop.current.rep + repChange);
+    if (repChange < 0) dayStats.current.lost += 1;
   };
 
   const dropErrand = () => {
@@ -287,6 +313,8 @@ export function CornerShopGame() {
     customers.current = [];
     keeper.current = { x: KEEPER_HOME[0], z: KEEPER_HOME[1], facing: Math.PI };
     errand.current = null;
+    recap.current = null;
+    setRecapView(null);
     setCarrying(null);
     shownSecond.current = DAY_SECONDS;
     syncShop();
@@ -294,12 +322,13 @@ export function CornerShopGame() {
     setSeconds(DAY_SECONDS);
     setPricing(false);
     goTo("morning");
+    playSoundEffect(SFX.start, 0.5);
     showSnackbar("Day 1. Get the shop ready", 2400);
   };
 
   const handleStart = (event: { stopPropagation: () => void }) => {
     event.stopPropagation();
-    if (phaseRef.current === "morning" || phaseRef.current === "open") {
+    if (phaseRef.current === "morning" || phaseRef.current === "open" || phaseRef.current === "closing") {
       playSoundEffect(BAD);
       showSnackbar("Game is already in progress!");
       return;
@@ -312,7 +341,12 @@ export function CornerShopGame() {
     setBest((current) => keepBest(current, shop.current.score));
     syncShop();
     goTo("over");
-    playSoundEffect(BAD);
+    if (result === "week") {
+      playSoundEffect(SFX.cheer, 0.6);
+      playSoundEffect(SFX.confetti, 0.5);
+    } else {
+      playSoundEffect(BAD);
+    }
     showSnackbar(message, 3200);
   };
 
@@ -321,18 +355,19 @@ export function CornerShopGame() {
     const product = productById(id);
     const state = shop.current;
     if (state.stock[id] + count > MAX_STOCK) {
-      playSoundEffect(BAD, 0.5);
+      playSoundEffect(SFX.error, 0.5);
       showSnackbar(`The ${product.name} crate is full`);
       return;
     }
     if (state.cash < cost) {
-      playSoundEffect(BAD, 0.5);
+      playSoundEffect(SFX.error, 0.5);
       showSnackbar("Not enough cash");
       return;
     }
     state.cash -= cost;
     state.stock[id] += count;
     reachTip(1);
+    playSoundEffect(SFX.coins, 0.5);
     syncShop();
   };
 
@@ -340,17 +375,20 @@ export function CornerShopGame() {
     if (phaseRef.current !== "morning") return;
     const state = shop.current;
     state.prices[id] = clamp(state.prices[id] + change, MIN_PRICE, MAX_PRICE);
+    playSoundEffect(SFX.click, 0.5);
     syncShop();
   };
 
   const startPricing = () => {
     if (phaseRef.current !== "morning") return;
     reachTip(TIP_PRICING);
+    playSoundEffect(SFX.pass, 0.5);
     setPricing(true);
   };
 
   const finishPricing = () => {
     reachTip(TIP_OPEN);
+    playSoundEffect(SFX.pass, 0.5);
     setPricing(false);
   };
 
@@ -358,39 +396,31 @@ export function CornerShopGame() {
     if (phaseRef.current !== "morning") return;
     const total = PRODUCTS.reduce((sum, product) => sum + shop.current.stock[product.id], 0);
     if (total <= 0) {
-      playSoundEffect(BAD, 0.5);
+      playSoundEffect(SFX.error, 0.5);
       showSnackbar("Buy some stock first");
       return;
     }
     timeLeft.current = DAY_SECONDS;
     shownSecond.current = DAY_SECONDS;
     spawnTimer.current = 0.5;
+    dayStats.current = { sold: 0, earned: 0, lost: 0 };
     setSeconds(DAY_SECONDS);
     reachTip(TIP_SELL);
     setPricing(false);
     goTo("open");
+    playSoundEffect(SFX.door, 0.6);
     showSnackbar("Open! Customers are coming in", 2400);
   };
 
-  const closeDay = () => {
-    dropErrand();
-    customers.current = [];
-    syncCrowd();
+  const finishDay = (evicted: boolean, rent: number) => {
     const state = shop.current;
-    const stale = PRODUCTS.filter((product) => product.spoils && state.stock[product.id] > 0).map((product) => {
-      const count = state.stock[product.id];
-      state.stock[product.id] = 0;
-      return `${count} ${product.name}`;
-    });
-    const staleNote = stale.length ? ` ${stale.join(", ")} went stale.` : "";
-    const rent = rentFor(state.day);
+    setRecapView(null);
 
-    if (state.cash < rent) {
+    if (evicted) {
       endGame("evicted", `Rent was $${rent} and you had $${toScore(state.cash)}. Evicted`);
       return;
     }
 
-    state.cash -= rent;
     if (state.day >= DAYS) {
       state.score += state.cash;
       endGame("week", `Week complete. $${toScore(state.cash)} left after rent`);
@@ -400,7 +430,78 @@ export function CornerShopGame() {
     state.day += 1;
     syncShop();
     goTo("morning");
-    showSnackbar(`Day ${state.day - 1} closed. Paid $${rent} rent.${staleNote}`, 3200);
+    playSoundEffect(SFX.start, 0.5);
+    showSnackbar(`Day ${state.day}. Get the shop ready`, 2400);
+  };
+
+  const closeDay = () => {
+    dropErrand();
+    customers.current = [];
+    syncCrowd();
+    const state = shop.current;
+    const stats = dayStats.current;
+    const rent = rentFor(state.day);
+    const evicted = state.cash < rent;
+    const lines: RecapLine[] = [
+      { text: `Day ${state.day} closed` },
+      {
+        text: `Sold ${stats.sold} ${stats.sold === 1 ? "item" : "items"} for $${toScore(stats.earned)}`,
+        sound: stats.sold > 0 ? SFX.sale : undefined,
+      },
+      {
+        text: stats.lost ? `${stats.lost} ${stats.lost === 1 ? "customer" : "customers"} walked out` : "Nobody walked out",
+        sound: stats.lost ? BAD : undefined,
+      },
+    ];
+    const stale = PRODUCTS.filter((product) => product.spoils && state.stock[product.id] > 0);
+    if (stale.length) {
+      lines.push({
+        text: `${stale.map((product) => `${state.stock[product.id]} ${product.name}`).join(", ")} went stale`,
+        sound: BAD,
+        act: () => {
+          stale.forEach((product) => {
+            state.stock[product.id] = 0;
+          });
+          syncShop();
+        },
+      });
+    }
+    if (evicted) {
+      lines.push({ text: `Rent is $${rent}. You have $${toScore(state.cash)}`, sound: SFX.error });
+    } else {
+      lines.push({
+        text: `Rent paid -$${rent}`,
+        sound: SFX.coins,
+        act: () => {
+          state.cash -= rent;
+          syncShop();
+        },
+      });
+      lines.push({ text: `Cash left $${toScore(state.cash - rent)}`, sound: SFX.sale });
+    }
+
+    recap.current = { lines, shown: 0, timer: RECAP_START, finish: () => finishDay(evicted, rent) };
+    setRecapView({ lines: lines.map((line) => line.text), shown: 0 });
+    goTo("closing");
+    playSoundEffect(SFX.clock, 0.6);
+  };
+
+  const runRecap = (dt: number) => {
+    const task = recap.current;
+    if (!task) return;
+    task.timer -= dt;
+    if (task.timer > 0) return;
+    if (task.shown >= task.lines.length) {
+      recap.current = null;
+      task.finish();
+      return;
+    }
+    const line = task.lines[task.shown];
+    task.shown += 1;
+    task.timer = task.shown >= task.lines.length ? RECAP_HOLD : RECAP_GAP;
+    line.act?.();
+    playSoundEffect(line.sound ?? SFX.line, 0.5);
+    setRecapView((current) => current && { ...current, shown: task.shown });
   };
 
   const serve = (id: ProductId) => {
@@ -408,16 +509,18 @@ export function CornerShopGame() {
     const state = shop.current;
     const product = productById(id);
     if (errand.current) {
+      playSoundEffect(SFX.error, 0.3);
       showSnackbar("Hands full. One customer at a time", 1000);
       return;
     }
     const front = inLine()[0];
     if (!front || !front.checked) {
+      playSoundEffect(SFX.error, 0.3);
       showSnackbar("No one at the counter yet", 1000);
       return;
     }
     if (front.want !== id) {
-      playSoundEffect(BAD, 0.5);
+      playSoundEffect(SFX.error, 0.5);
       front.patience -= 2;
       state.rep = clampRep(state.rep - 1);
       syncShop();
@@ -425,7 +528,7 @@ export function CornerShopGame() {
       return;
     }
     if (state.stock[id] <= 0) {
-      playSoundEffect(BAD, 0.5);
+      playSoundEffect(SFX.error, 0.5);
       showSnackbar(`Out of ${product.name}`, 1200);
       return;
     }
@@ -437,6 +540,7 @@ export function CornerShopGame() {
     task.picked = true;
     shop.current.stock[task.id] -= 1;
     setCarrying(task.id);
+    playSoundEffect(SFX.pickUp, 0.5);
     syncShop();
   };
 
@@ -455,9 +559,11 @@ export function CornerShopGame() {
     const price = state.prices[task.id];
     state.cash += price;
     state.score += price;
+    dayStats.current.sold += 1;
+    dayStats.current.earned += price;
     leave(customer, 2);
     reachTip(TIP_DONE);
-    playSoundEffect(BAD, 0.25);
+    playSoundEffect(SFX.sale, 0.5);
     showSnackbar(`Sold ${product.name} +$${price}`, 1000);
     syncShop();
     syncCrowd();
@@ -533,6 +639,7 @@ export function CornerShopGame() {
       if (!customer.served) customer.patience -= dt;
       if (customer.patience <= 0) {
         leave(customer, -4);
+        playSoundEffect(BAD, 0.4);
         showSnackbar("A customer got tired of waiting", 1400);
         crowdChanged = true;
         shopChanged = true;
@@ -576,6 +683,7 @@ export function CornerShopGame() {
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
     if (phaseRef.current === "open") runShop(dt);
+    if (phaseRef.current === "closing") runRecap(dt);
     runKeeper(dt);
 
     const keeperGroup = keeperBody.current;
@@ -655,7 +763,7 @@ export function CornerShopGame() {
           {best > 0 && <div className="game-hud-best">{toScore(best)}</div>}
         </div>
         <div className={styles.day}>
-          Day {view.day}/{DAYS} · {phase === "open" ? `${seconds}s` : "Morning"}
+          Day {view.day}/{DAYS} · {phase === "open" ? `${seconds}s` : phase === "closing" ? "Closed" : "Morning"}
         </div>
         <div className={styles.cash}>${toScore(view.cash)}</div>
         <div className={styles.rep}>
@@ -725,6 +833,7 @@ export function CornerShopGame() {
         />
       )}
       {tutorial && <TutorialText text={tutorial.text} spot={tutorial.spot} />}
+      {phase === "closing" && recapView && <DayRecap lines={recapView.lines} shown={recapView.shown} />}
       {crowd.map((item) => (
         <Shopper
           key={item.id}

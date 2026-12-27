@@ -50,16 +50,19 @@ function Arm({ side, shirt, skin, carrying }: { side: 1 | -1; shirt: string; ski
 }
 
 // Faces +z, like CapsuleBody, and stands about 1.55 tall at scale 1.
-export function ShopPerson({
+// Children ride on the body at the same scale, such as a hat on top of the head.
+export function LowPolyPerson({
   shirt,
   scale = 1,
   apron = false,
   carrying = false,
+  children,
 }: {
   shirt: string;
   scale?: number;
   apron?: boolean;
   carrying?: boolean;
+  children?: ReactNode;
 }) {
   const seed = seedOf(shirt);
   const skin = pick(SKINS, seed);
@@ -105,6 +108,7 @@ export function ShopPerson({
           <boxGeometry args={[0.04, 0.05, 0.02]} />
         </Part>
       ))}
+      {children}
     </group>
   );
 }

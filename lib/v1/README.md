@@ -27,6 +27,7 @@ Then open:
 - Cellar Watch: `http://127.0.0.1:3000/v1/games/complex/cellar-watch`
 - Bomb Maze: `http://127.0.0.1:3000/v1/games/arcade/bomb-maze`
 - Corner Shop: `http://127.0.0.1:3000/v1/games/sim/corner-shop`
+- Pizza Garden: `http://127.0.0.1:3000/v1/games/sim/pizza-garden`
 
 ## Layout
 
@@ -55,7 +56,7 @@ Keep game-only logic in that game folder. Put reused pieces in `components/v1` o
 
 - Math: `lib/v1/math/scalar.js`, `vec.js`, `aabb.js`
 - Score helpers: `toScore`, `keepBest`
-- R3F: `MiniGameStage`, `Cabinet`, `GameHud`, `ChaseCamera`, `CameraLookAt`, `SolidBox`, `GameCore`, `useKeyboardControls`
+- R3F: `MiniGameStage`, `Cabinet`, `GameHud`, `ChaseCamera`, `CameraLookAt`, `SolidBox`, `LowPolyPerson`, `Button3D`, `GameCore`, `useKeyboardControls`
 - Sound: `public/v1/sfx/short/badbip.wav`
 - Vanilla parts: `lib/v1/parts/` for later Three / JS games
 
@@ -75,3 +76,4 @@ Keep game-only logic in that game folder. Put reused pieces in `components/v1` o
 | Cellar Watch | `app/v1/games/complex/cellar-watch` | R3F |
 | Bomb Maze | `app/v1/games/arcade/bomb-maze` | R3F |
 | Corner Shop | `app/v1/games/sim/corner-shop` | R3F |
+| Pizza Garden | `app/v1/games/sim/pizza-garden` | R3F |

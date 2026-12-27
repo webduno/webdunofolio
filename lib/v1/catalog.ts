@@ -211,7 +211,16 @@ export const V1_GAMES: V1Game[] = [
     category: "sim",
     stack: "r3f",
     href: "/v1/games/sim/corner-shop",
-    parts: ["r3f-stage", "solid-box", "pointer", "game-hud"],
+    parts: ["r3f-stage", "solid-box", "low-poly-person", "button-3d", "pointer", "game-hud"],
+    status: "playable",
+  },
+  {
+    id: "pizza-garden",
+    title: "Pizza Garden",
+    category: "sim",
+    stack: "r3f",
+    href: "/v1/games/sim/pizza-garden",
+    parts: ["r3f-stage", "solid-box", "low-poly-person", "button-3d", "pointer", "game-hud"],
     status: "playable",
   },
 ];
@@ -375,6 +384,21 @@ export const V1_SHARED_PARTS: V1SharedPart[] = [
     summary:
       "A capsule character with a dark visor that shows which way it faces. Children ride on it, such as a carried package.",
     canBuild: "Third-person walkers, chasers, and any game that needs a simple person.",
+  },
+  {
+    id: "low-poly-person",
+    title: "LowPolyPerson",
+    group: "player",
+    summary:
+      "A flat-shaded person built from parts: sphere head with hair, stretched sphere torso, arms, box pants, and shoes. Skin, hair, and pants follow the shirt color. Arms reach forward when carrying.",
+    canBuild: "Shopkeepers, customers, chefs, and any crowd that should read as people.",
+  },
+  {
+    id: "button-3d",
+    title: "Button3D",
+    group: "player",
+    summary: "A SolidBox with a label that takes taps inside the scene, so game actions stay in 3D.",
+    canBuild: "Buy buttons, signs, seed pickers, and any in-scene control that works on mobile.",
   },
   {
     id: "third-person-camera",
