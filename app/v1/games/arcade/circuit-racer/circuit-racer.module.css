@@ -1,0 +1,202 @@
+.hud {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: "Segoe UI", sans-serif;
+}
+
+.lap,
+.time,
+.place,
+.best,
+.countdown {
+  position: fixed;
+  z-index: 6;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.lap {
+  top: 52px;
+  left: 16px;
+  color: #123;
+  font-size: 24px;
+}
+
+.time {
+  top: 84px;
+  left: 16px;
+  color: #456;
+  font-size: 16px;
+}
+
+.place {
+  top: 16px;
+  right: 16px;
+  color: #0099ff;
+  font-size: 32px;
+}
+
+.best {
+  top: 56px;
+  right: 16px;
+  color: #ff9900;
+  font-size: 22px;
+}
+
+.countdown {
+  top: 38%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: #0099ff;
+  font-size: 72px;
+  text-shadow: 4px 4px 0 #b4c0ce;
+}
+
+.left,
+.right,
+.brake,
+.gas {
+  position: fixed;
+  bottom: 18px;
+  z-index: 7;
+  height: 68px;
+  border: 0;
+  background: #0099ff;
+  color: #fff;
+  font-size: 22px;
+  font-weight: 700;
+  box-shadow: 4px 4px 0 #b4c0ce;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.left,
+.right {
+  width: 68px;
+}
+
+.left {
+  left: 16px;
+}
+
+.right {
+  left: 96px;
+}
+
+.brake,
+.gas {
+  width: 84px;
+  font-size: 18px;
+}
+
+.brake {
+  right: 108px;
+  background: #ff0000;
+}
+
+.gas {
+  right: 16px;
+  background: #00b300;
+}
+
+.gameOver {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  font-family: "Segoe UI", sans-serif;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.gameOverTitle {
+  margin: 0;
+  color: #123;
+  font-size: 36px;
+  font-weight: 700;
+}
+
+.gameOverCopy {
+  margin: 0;
+  color: #456;
+  font-size: 16px;
+}
+
+.gameOverScore {
+  margin: 8px 0 0;
+  color: #0099ff;
+  font-size: 32px;
+  font-weight: 700;
+}
+
+.gameOverBest {
+  margin: 0;
+  color: #ff9900;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.trackPicker {
+  position: fixed;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: "Segoe UI", sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.trackName {
+  min-width: 132px;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, 0.85);
+  color: #123;
+  font-size: 18px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.trackArrow {
+  width: 48px;
+  height: 44px;
+  border: 0;
+  background: #0099ff;
+  color: #fff;
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 4px 4px 0 #b4c0ce;
+  -webkit-touch-callout: none;
+}
+
+.restart {
+  pointer-events: auto;
+  margin-top: 10px;
+  border: 0;
+  background: #0099ff;
+  color: #fff;
+  padding: 10px 18px;
+  font-size: 18px;
+  cursor: pointer;
+  box-shadow: 6px 6px 0 #b4c0ce;
+  -webkit-touch-callout: none;
+}

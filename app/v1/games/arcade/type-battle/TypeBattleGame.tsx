@@ -81,7 +81,7 @@ export function TypeBattleGame() {
   };
 
   const focusField = () => {
-    fieldRef.current?.focus();
+    fieldRef.current?.focus({ preventScroll: true });
   };
 
   const endGame = () => {
@@ -171,7 +171,7 @@ export function TypeBattleGame() {
         style={{
           position: "fixed",
           left: "50%",
-          bottom: 8,
+          top: 8,
           width: 24,
           height: 24,
           opacity: 0.02,

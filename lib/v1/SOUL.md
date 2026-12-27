@@ -48,6 +48,7 @@ Shared style is the lighting, white background, boxy `SolidBox` pieces, and the 
 - A very low opacity black see-through game-over screen with a couple pixels of blur
 - `SolidBox` for paddles, balls, bricks, tiles, lanes, and runners
 - `ChaseCamera` for runner follow views
+- `CapsuleBody`, `ThirdPersonCamera`, and `TouchJoystick` for third-person walkers
 - `useKeyboardControls` for WASD / arrows / space
 - `useGameCore` for snackbar and `/v1/sfx/short/badbip.wav`
 

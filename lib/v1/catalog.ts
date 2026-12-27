@@ -146,6 +146,33 @@ export const V1_GAMES: V1Game[] = [
     parts: ["r3f-stage", "keyboard", "solid-box", "pointer", "game-hud"],
     status: "playable",
   },
+  {
+    id: "night-courier",
+    title: "Night Courier",
+    category: "complex",
+    stack: "r3f",
+    href: "/v1/games/complex/night-courier",
+    parts: [
+      "r3f-stage",
+      "capsule",
+      "third-person-camera",
+      "touch-joystick",
+      "keyboard",
+      "solid-box",
+      "pointer",
+      "game-hud",
+    ],
+    status: "playable",
+  },
+  {
+    id: "circuit-racer",
+    title: "Circuit Racer",
+    category: "arcade",
+    stack: "r3f",
+    href: "/v1/games/arcade/circuit-racer",
+    parts: ["r3f-stage", "third-person-camera", "keyboard", "solid-box", "pointer", "game-hud"],
+    status: "playable",
+  },
 ];
 
 export const V1_PARTS = [
@@ -299,6 +326,30 @@ export const V1_SHARED_PARTS: V1SharedPart[] = [
     summary:
       "A vanilla DOM score HUD for later Three / JS games. Current R3F games use Cabinet or GameHud instead.",
     canBuild: "HTML score overlays on non-R3F studies that still share the same score rules.",
+  },
+  {
+    id: "capsule",
+    title: "CapsuleBody",
+    group: "player",
+    summary:
+      "A capsule character with a dark visor that shows which way it faces. Children ride on it, such as a carried package.",
+    canBuild: "Third-person walkers, chasers, and any game that needs a simple person.",
+  },
+  {
+    id: "third-person-camera",
+    title: "Third-person camera",
+    group: "world",
+    summary:
+      "ThirdPersonCamera sits behind and above a target at a yaw, damps toward it, and pulls in when a wall blocks the view.",
+    canBuild: "Walking, delivery, and exploration games seen from behind the character.",
+  },
+  {
+    id: "touch-joystick",
+    title: "Touch joystick",
+    group: "player",
+    summary:
+      "TouchJoystick is an on-screen stick for phones. It reports x and y from -1 to 1 and resets when released.",
+    canBuild: "Any game with free movement on mobile, next to keyboard controls on desktop.",
   },
   {
     id: "math",

@@ -53,6 +53,35 @@
   cursor: pointer;
 }
 
+.touch-joystick {
+  position: fixed;
+  left: 20px;
+  bottom: 24px;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 120px;
+  height: 120px;
+  border: 2px solid rgba(0, 153, 255, 0.5);
+  border-radius: 50%;
+  background: rgba(0, 153, 255, 0.14);
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.touch-joystick-knob {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: #0099ff;
+  box-shadow: 4px 4px 0 #b4c0ce;
+  pointer-events: none;
+}
+
 .snackbar {
   position: fixed;
   left: 50%;
