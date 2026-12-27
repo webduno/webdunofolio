@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
 import { Plane, Raycaster, Vector2, Vector3, type Mesh, type PerspectiveCamera } from "three";
@@ -40,6 +40,8 @@ const SINK_TIME = 0.5;
 const HOLE_DELAY = 1.6;
 const GROUND = new Plane(new Vector3(0, 1, 0), 0);
 const PLAY_PITCH = (62 * Math.PI) / 180;
+const ORBIT_DRAG = 0.008;
+const ORBIT_SPEED = 1.8;
 
 type Phase = "start" | "play" | "over";
 type BallState = { x: number; z: number; vx: number; vz: number; moving: boolean; sunk: boolean };
@@ -55,10 +57,14 @@ function teeBall(hole: Hole): BallState {
 
 // Steps the camera back along its view line until every hole corner fits, then tilts the
 // view so the hole sits in the screen area below the HUD text.
-function fitPlayView(hole: Hole, aspect: number, fov: number) {
+function fitPlayView(hole: Hole, aspect: number, fov: number, yaw: number) {
   const { minX, maxX, minZ, maxZ } = holeBounds(hole);
   const center = new Vector3((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
-  const back = new Vector3(0, Math.sin(PLAY_PITCH), -Math.cos(PLAY_PITCH));
+  const back = new Vector3(
+    -Math.cos(PLAY_PITCH) * Math.sin(yaw),
+    Math.sin(PLAY_PITCH),
+    -Math.cos(PLAY_PITCH) * Math.cos(yaw)
+  );
   const forward = back.clone().negate();
   const right = new Vector3().crossVectors(forward, new Vector3(0, 1, 0)).normalize();
   const up = new Vector3().crossVectors(right, forward);
@@ -99,13 +105,13 @@ function fitPlayView(hole: Hole, aspect: number, fov: number) {
   return { position, look, distance };
 }
 
-function cameraView(phase: Phase, hole: Hole, aspect: number): View {
+function cameraView(phase: Phase, hole: Hole, aspect: number, yaw: number): View {
   const mobile = aspect < 0.8;
   const fov = mobile ? 62 : 50;
   const { minX, maxX, minZ, maxZ } = holeBounds(hole);
   const centerX = (minX + maxX) / 2;
   const centerZ = (minZ + maxZ) / 2;
-  const play = fitPlayView(hole, aspect, fov);
+  const play = fitPlayView(hole, aspect, fov, phase === "play" ? yaw : 0);
   const distance = play.distance;
 
   if (phase === "start") {
@@ -129,15 +135,35 @@ function cameraView(phase: Phase, hole: Hole, aspect: number): View {
   };
 }
 
-function GolfCamera({ phase, hole }: { phase: Phase; hole: Hole }) {
+function GolfCamera({
+  phase,
+  hole,
+  yawRef,
+  turnRef,
+}: {
+  phase: Phase;
+  hole: Hole;
+  yawRef: RefObject<number>;
+  turnRef: RefObject<number>;
+}) {
   const camera = useThree((state) => state.camera) as PerspectiveCamera;
   const aspect = useThree((state) => state.size.width / state.size.height);
   const look = useRef(new Vector3(0, 0, 3));
-  const view = useMemo(() => cameraView(phase, hole, aspect), [phase, hole, aspect]);
+  const fitted = useRef<{ yaw: number; view: View } | null>(null);
+  const base = useMemo(() => ({ phase, hole, aspect }), [phase, hole, aspect]);
+  const fittedBase = useRef(base);
 
   // R3F cameras are updated in place inside useFrame.
   // eslint-disable-next-line react-hooks/immutability
-  useFrame(() => {
+  useFrame((_, delta) => {
+    if (phase === "play" && turnRef.current !== 0) {
+      yawRef.current += turnRef.current * ORBIT_SPEED * Math.min(delta, 1 / 30);
+    }
+    if (!fitted.current || fitted.current.yaw !== yawRef.current || fittedBase.current !== base) {
+      fittedBase.current = base;
+      fitted.current = { yaw: yawRef.current, view: cameraView(phase, hole, aspect, yawRef.current) };
+    }
+    const view = fitted.current.view;
     // eslint-disable-next-line react-hooks/immutability
     camera.fov += (view.fov - camera.fov) * 0.08;
     // eslint-disable-next-line react-hooks/immutability
@@ -163,6 +189,9 @@ export function MiniGolfGame() {
   const shotFrom = useRef({ x: HOLES[0].tee[0], z: HOLES[0].tee[1] });
   const aim = useRef<Aim>({ active: false, dirX: 0, dirZ: 1, power: 0 });
   const dragStart = useRef<{ x: number; z: number } | null>(null);
+  const yaw = useRef(0);
+  const turn = useRef(0);
+  const orbitFrom = useRef<number | null>(null);
   const time = useRef(0);
   const sinkTimer = useRef(0);
   const holeTimer = useRef(0);
@@ -186,6 +215,7 @@ export function MiniGolfGame() {
     shotFrom.current = { x: next.tee[0], z: next.tee[1] };
     aim.current = { active: false, dirX: 0, dirZ: 1, power: 0 };
     dragStart.current = null;
+    yaw.current = 0;
     strokesRef.current = 0;
     sinkTimer.current = 0;
     holeTimer.current = 0;
@@ -210,7 +240,7 @@ export function MiniGolfGame() {
     setScore(0);
     setGameOver(false);
     setPlaying(true);
-    showSnackbar("Drag back anywhere, let go to putt", 2600);
+    showSnackbar("Drag back to putt. Right-drag or A/D to rotate", 3200);
   };
 
   const endGame = () => {
@@ -265,12 +295,21 @@ export function MiniGolfGame() {
     };
 
     const handleDown = (event: PointerEvent) => {
-      if (!canAim()) return;
       if (!(event.target instanceof HTMLCanvasElement)) return;
+      if (event.button === 2) {
+        if (playingRef.current) orbitFrom.current = event.clientX;
+        return;
+      }
+      if (!canAim()) return;
       dragStart.current = groundPoint(event);
     };
 
     const handleMove = (event: PointerEvent) => {
+      if (orbitFrom.current !== null) {
+        yaw.current -= (event.clientX - orbitFrom.current) * ORBIT_DRAG;
+        orbitFrom.current = event.clientX;
+        return;
+      }
       const start = dragStart.current;
       if (!start || !canAim()) return;
       const now = groundPoint(event);
@@ -288,21 +327,62 @@ export function MiniGolfGame() {
     };
 
     const handleUp = () => {
+      orbitFrom.current = null;
       if (!dragStart.current) return;
       dragStart.current = null;
       if (!canAim()) return;
       shoot();
     };
 
+    const handleContextMenu = (event: MouseEvent) => {
+      if (event.target instanceof HTMLCanvasElement) event.preventDefault();
+    };
+
+    const turnKeys: Record<string, number> = {
+      a: -1,
+      arrowleft: -1,
+      d: 1,
+      arrowright: 1,
+    };
+    const held = new Set<string>();
+    const updateTurn = () => {
+      turn.current = [...held].reduce((sum, key) => sum + turnKeys[key], 0);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (!(key in turnKeys)) return;
+      held.add(key);
+      updateTurn();
+    };
+
+    const handleKeyUp = (event: KeyboardEvent) => {
+      held.delete(event.key.toLowerCase());
+      updateTurn();
+    };
+
+    const handleBlur = () => {
+      held.clear();
+      updateTurn();
+    };
+
     window.addEventListener("pointerdown", handleDown);
     window.addEventListener("pointermove", handleMove);
     window.addEventListener("pointerup", handleUp);
     window.addEventListener("pointercancel", handleUp);
+    window.addEventListener("contextmenu", handleContextMenu);
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("blur", handleBlur);
     return () => {
       window.removeEventListener("pointerdown", handleDown);
       window.removeEventListener("pointermove", handleMove);
       window.removeEventListener("pointerup", handleUp);
       window.removeEventListener("pointercancel", handleUp);
+      window.removeEventListener("contextmenu", handleContextMenu);
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("blur", handleBlur);
     };
     // Handlers only read refs, so they are attached once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -427,6 +507,31 @@ export function MiniGolfGame() {
         </div>
         <div className={styles.holeName}>{hole.name}</div>
         <div className={styles.strokes}>Strokes {strokes}</div>
+        <div className={styles.orbit}>
+          {[-1, 1].map((direction) => (
+            <button
+              key={direction}
+              className={styles.orbitButton}
+              type="button"
+              aria-label={direction < 0 ? "Rotate camera left" : "Rotate camera right"}
+              onPointerDown={() => {
+                turn.current = direction;
+              }}
+              onPointerUp={() => {
+                turn.current = 0;
+              }}
+              onPointerLeave={() => {
+                turn.current = 0;
+              }}
+              onPointerCancel={() => {
+                turn.current = 0;
+              }}
+              onContextMenu={(event) => event.preventDefault()}
+            >
+              {direction < 0 ? "⟲" : "⟳"}
+            </button>
+          ))}
+        </div>
       </div>
     );
     return () => setHud(null);
@@ -435,7 +540,7 @@ export function MiniGolfGame() {
   return (
     <>
       {phase === "start" ? <GameHud score={0} best={best} playing={false} prompt="Golf" /> : null}
-      <GolfCamera phase={phase} hole={hole} />
+      <GolfCamera phase={phase} hole={hole} yawRef={yaw} turnRef={turn} />
       <SolidBox args={[60, 0.2, 60]} color="#eef3f8" position={[0, -0.2, 6]} castShadow={false} />
       <Course key={holeIndex} hole={hole} time={time} />
       <SolidBox

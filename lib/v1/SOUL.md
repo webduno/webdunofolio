@@ -26,7 +26,7 @@ Do not add a third-party library unless it is already part of the study stack or
 - Shared math, core, parts, catalog: `lib/v1/`
 - Sound: `public/v1/sfx/`
 
-Current categories are `arcade`, `runner`, `r3f`, and `complex`.
+Current categories are `arcade`, `runner`, `r3f`, `complex`, and `sim`.
 
 A playable R3F game keeps:
 

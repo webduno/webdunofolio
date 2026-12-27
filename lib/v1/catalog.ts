@@ -35,6 +35,11 @@ export const V1_CATEGORIES: V1Category[] = [
     title: "Complex",
     summary: "Larger studies with a game loop, short-term goals, rewards, and a long-term goal.",
   },
+  {
+    id: "sim",
+    title: "Sim",
+    summary: "Management games that run a small business day by day: stock, prices, customers, and rent.",
+  },
 ];
 
 export const V1_GAMES: V1Game[] = [
@@ -198,6 +203,15 @@ export const V1_GAMES: V1Game[] = [
     stack: "r3f",
     href: "/v1/games/arcade/bomb-maze",
     parts: ["r3f-stage", "keyboard", "solid-box", "pointer"],
+    status: "playable",
+  },
+  {
+    id: "corner-shop",
+    title: "Corner Shop",
+    category: "sim",
+    stack: "r3f",
+    href: "/v1/games/sim/corner-shop",
+    parts: ["r3f-stage", "solid-box", "pointer", "game-hud"],
     status: "playable",
   },
 ];

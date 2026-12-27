@@ -26,6 +26,7 @@ Then open:
 - Good Good Shot: `http://127.0.0.1:3000/v1/games/arcade/good-shot`
 - Cellar Watch: `http://127.0.0.1:3000/v1/games/complex/cellar-watch`
 - Bomb Maze: `http://127.0.0.1:3000/v1/games/arcade/bomb-maze`
+- Corner Shop: `http://127.0.0.1:3000/v1/games/sim/corner-shop`
 
 ## Layout
 
@@ -73,3 +74,4 @@ Keep game-only logic in that game folder. Put reused pieces in `components/v1` o
 | Good Good Shot | `app/v1/games/arcade/good-shot` | R3F |
 | Cellar Watch | `app/v1/games/complex/cellar-watch` | R3F |
 | Bomb Maze | `app/v1/games/arcade/bomb-maze` | R3F |
+| Corner Shop | `app/v1/games/sim/corner-shop` | R3F |
