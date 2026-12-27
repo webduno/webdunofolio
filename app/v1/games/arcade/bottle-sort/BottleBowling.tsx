@@ -9,6 +9,7 @@ import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import {
+  BACK_Z,
   BALL_R,
   DECK_END,
   FOUL_Z,
@@ -19,6 +20,7 @@ import {
   LANE_TOP,
   MAX_SIDE,
   PIN_COUNT,
+  WALL_X,
   downCount,
   isSettled,
   onLane,
@@ -37,9 +39,9 @@ import {
 } from "./bottleBowlingLogic";
 import styles from "./bottle-sort.module.css";
 
-const PIN_W = 0.34;
-const PIN_BODY = 0.62;
-const PIN_NECK = 0.2;
+const PIN_W = 0.38;
+const PIN_BODY = 0.8;
+const PIN_NECK = 0.24;
 const BALL = BALL_R * 2;
 const MAX_DRAG = 3;
 const MIN_POWER = 0.08;
@@ -78,9 +80,9 @@ function BowlCamera({ step }: { step: Step }) {
     const fov = mobile ? 62 : 50;
     const chest = step === "chest" || step === "open" || step === "done";
     const position = chest
-      ? [0, 2.6, CHEST_Z + 4.4]
-      : [0, mobile ? 3.4 : 2.6, FOUL_Z + (mobile ? 5.5 : 4.2)];
-    const target = chest ? [0, 1.3, CHEST_Z] : [0, 0, HEAD_Z + 1];
+      ? [0, 2.8, CHEST_Z + (mobile ? 6.4 : 5.2)]
+      : [0, mobile ? 4 : 3.2, FOUL_Z + (mobile ? 4 : 3.6)];
+    const target = chest ? [0, 1.5, CHEST_Z] : [0, 0, -2];
     // eslint-disable-next-line react-hooks/immutability
     camera.fov += (fov - camera.fov) * 0.08;
     // eslint-disable-next-line react-hooks/immutability
@@ -98,7 +100,7 @@ function BowlCamera({ step }: { step: Step }) {
 }
 
 function Lane() {
-  const railX = LANE_HALF + GUTTER_W + 0.06;
+  const railX = WALL_X + 0.06;
   const deckWidth = railX * 2 + 0.12;
 
   return (
@@ -135,17 +137,25 @@ function Lane() {
           key={x}
           args={[0.08, 0.01, 0.3]}
           color="#ff9900"
-          position={[x, LANE_TOP + 0.005, 0.6 - Math.abs(x) * 0.8]}
+          position={[x, LANE_TOP + 0.005, FOUL_Z - 2.6 - Math.abs(x) * 0.8]}
           castShadow={false}
         />
       ))}
       <SolidBox
-        args={[deckWidth, GUTTER_TOP, 1.6]}
+        args={[deckWidth, GUTTER_TOP, DECK_END - BACK_Z]}
         color="#1b1f24"
-        position={[0, GUTTER_TOP / 2, DECK_END - 0.8]}
+        position={[0, GUTTER_TOP / 2, (DECK_END + BACK_Z) / 2]}
         castShadow={false}
       />
-      <SolidBox args={[deckWidth, 1.4, 0.2]} color="#5b6470" position={[0, 0.7, DECK_END - 1.7]} />
+      {[-1, 1].map((side) => (
+        <SolidBox
+          key={side}
+          args={[0.12, 1.4, DECK_END - BACK_Z]}
+          color="#5b6470"
+          position={[side * railX, 0.7, (DECK_END + BACK_Z) / 2]}
+        />
+      ))}
+      <SolidBox args={[deckWidth, 1.4, 0.2]} color="#5b6470" position={[0, 0.7, BACK_Z - 0.1]} />
     </>
   );
 }
@@ -249,7 +259,7 @@ function Chest({ prize, open }: { prize: Prize; open: boolean }) {
     box.rotation.z = open ? damp(box.rotation.z, 0, 10, dt) : Math.sin(state.clock.elapsedTime * 9) * 0.05;
     cover.rotation.x = damp(cover.rotation.x, open ? LID_OPEN : 0, 8, dt);
     prizes.visible = open;
-    prizes.position.y = damp(prizes.position.y, open ? 1.2 : 0.4, 4, dt);
+    prizes.position.y = damp(prizes.position.y, open ? 1.25 : 0.4, 4, dt);
   });
 
   return (
@@ -266,11 +276,11 @@ function Chest({ prize, open }: { prize: Prize; open: boolean }) {
         <SolidBox args={[1.44, 0.26, 0.94]} color={color} position={[0, 0.13, 0.47]} />
         <SolidBox args={[0.22, 0.24, 0.06]} color={trim} position={[0, 0.06, 0.96]} />
       </group>
-      <group ref={loot} position={[0, 0.4, 0]} visible={false}>
+      <group ref={loot} position={[0, 0.4, 0.7]} visible={false}>
         <Text
           color="#ff9900"
-          fontSize={0.36}
-          position={[0, lines.length * 0.32 + 0.2, 0]}
+          fontSize={0.3}
+          position={[0, lines.length * 0.24 + 0.16, 0]}
           anchorX="center"
           outlineWidth={0.02}
           outlineColor="#ffffff"
@@ -281,8 +291,8 @@ function Chest({ prize, open }: { prize: Prize; open: boolean }) {
           <Text
             key={line}
             color="#123"
-            fontSize={0.26}
-            position={[0, (lines.length - 1 - index) * 0.32, 0]}
+            fontSize={0.19}
+            position={[0, (lines.length - 1 - index) * 0.24, 0]}
             anchorX="center"
             outlineWidth={0.015}
             outlineColor="#ffffff"

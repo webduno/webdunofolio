@@ -38,6 +38,23 @@
   font-weight: 600;
 }
 
+.viewToggle {
+  position: fixed;
+  top: 162px;
+  left: 16px;
+  z-index: 6;
+  pointer-events: auto;
+  border: 0;
+  background: #7dce82;
+  color: #123;
+  padding: 8px 14px;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 4px 4px 0 #b4c0ce;
+  -webkit-touch-callout: none;
+}
+
 .gameOver {
   position: fixed;
   inset: 0;

@@ -6,12 +6,14 @@ export const LANE_HALF = 1.3;
 export const GUTTER_W = 0.4;
 export const LANE_TOP = 0.16;
 export const GUTTER_TOP = 0.04;
-export const FOUL_Z = 5;
-export const HEAD_Z = -5.5;
-export const DECK_END = -8.2;
+export const FOUL_Z = 3;
+export const HEAD_Z = -4.5;
+export const DECK_END = -7.2;
 export const BALL_R = 0.28;
-export const PIN_R = 0.2;
+export const PIN_R = 0.21;
 export const MAX_SIDE = 0.16;
+export const WALL_X = LANE_HALF + GUTTER_W;
+export const BACK_Z = DECK_END - 1.6;
 
 const PIN_GAP = 0.62;
 const ROW_DEPTH = 0.54;
@@ -19,13 +21,14 @@ const MIN_SPEED = 7;
 const MAX_SPEED = 15;
 const BALL_DECEL = 0.4;
 const BALL_STOP = 0.3;
-const PIN_FRICTION = 4;
+const PIN_FRICTION = 10;
 const PIN_STILL = 0.05;
-const KNOCK = 0.85;
-const CARRY = 0.3;
-const CHAIN = 0.75;
-const CHAIN_REACH = 0.55;
-const CHAIN_SPEED = 1;
+const WALL_BOUNCE = 0.3;
+const KNOCK = 0.55;
+const CARRY = 0.25;
+const CHAIN = 0.5;
+const CHAIN_REACH = 0.43;
+const CHAIN_SPEED = 2.5;
 const SUB_STEP = 0.05;
 
 export type Pin = {
@@ -166,6 +169,14 @@ function movePins(pins: Pin[], step: number) {
       pin.vz *= slow;
       pin.x += pin.vx * step;
       pin.z += pin.vz * step;
+    }
+    if (Math.abs(pin.x) > WALL_X - PIN_R) {
+      pin.x = Math.sign(pin.x) * (WALL_X - PIN_R);
+      pin.vx = -pin.vx * WALL_BOUNCE;
+    }
+    if (pin.z < BACK_Z + PIN_R) {
+      pin.z = BACK_Z + PIN_R;
+      pin.vz = -pin.vz * WALL_BOUNCE;
     }
     if (speed < CHAIN_SPEED) continue;
 

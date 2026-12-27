@@ -241,33 +241,72 @@ export function PantryTable({ pantry }: { pantry: Pantry }) {
   );
 }
 
-export function Oven({ baking, barRef }: { baking: Pizza | null; barRef: (mesh: Mesh | null) => void }) {
+export type OvenSlot = { pizza: Pizza; ready: boolean } | null;
+
+const SLOT_GAP = 0.42;
+
+export function Oven({
+  slots,
+  barRef,
+}: {
+  slots: OvenSlot[];
+  barRef: (slot: number, mesh: Mesh | null) => void;
+}) {
+  const double = slots.length > 1;
+  const doorWidth = double ? 0.5 : 0.7;
+  const hot = slots.some((slot) => slot !== null);
+
   return (
     <group position={[OVEN_X, 0, KITCHEN_Z]}>
       <SolidBox args={[1.3, 1.1, 0.9]} color="#b5523b" position={[0, 0.55, 0]} />
       <SolidBox args={[1.1, 0.12, 0.8]} color="#8f3d2c" position={[0, 1.16, 0]} />
       <SolidBox args={[0.26, 0.7, 0.26]} color="#5c6770" position={[0.4, 1.55, 0.15]} />
-      <mesh position={[0, 0.62, -0.46]}>
-        <boxGeometry args={[0.7, 0.36, 0.04]} />
-        <meshStandardMaterial
-          color={baking ? "#ffb347" : "#2b1d14"}
-          emissive={baking ? "#ff7a1a" : "#000000"}
-          emissiveIntensity={baking ? 2 : 0}
-        />
-      </mesh>
-      {baking && (
-        <>
-          <pointLight position={[0, 0.9, -0.8]} color="#ff9a3c" intensity={3} distance={4} />
-          <Text color="#123" fontSize={0.14} position={[0, 1.72, 0.55]} rotation={TILT} anchorX="center" anchorY="middle">
-            {`Baking ${baking.name}`}
-          </Text>
-          <group position={[0, 1.5, 0.55]} rotation={TILT}>
-            <SolidBox args={[0.9, 0.08, 0.04]} color="#d9dde3" castShadow={false} />
-            <SolidBox ref={barRef} args={[0.9, 0.08, 0.05]} color="#ff9900" position={[0, 0, 0.01]} castShadow={false} />
-          </group>
-        </>
+      {slots.map((item, slot) => (
+        <mesh key={slot} position={[double ? (slot - 0.5) * 0.6 : 0, 0.62, -0.46]}>
+          <boxGeometry args={[doorWidth, 0.36, 0.04]} />
+          <meshStandardMaterial
+            color={item ? "#ffb347" : "#2b1d14"}
+            emissive={item ? "#ff7a1a" : "#000000"}
+            emissiveIntensity={item ? 2 : 0}
+          />
+        </mesh>
+      ))}
+      {hot && <pointLight position={[0, 0.9, -0.8]} color="#ff9a3c" intensity={3} distance={4} />}
+      {slots.map(
+        (item, slot) =>
+          item && (
+            <group key={slot} position={[0, slot * SLOT_GAP, 0]}>
+              <Text color="#123" fontSize={0.14} position={[0, 1.72, 0.55]} rotation={TILT} anchorX="center" anchorY="middle">
+                {item.ready ? `${item.pizza.name} ready` : `Baking ${item.pizza.name}`}
+              </Text>
+              <group position={[0, 1.5, 0.55]} rotation={TILT}>
+                <SolidBox args={[0.9, 0.08, 0.04]} color="#d9dde3" castShadow={false} />
+                <SolidBox
+                  ref={(mesh) => barRef(slot, mesh)}
+                  args={[0.9, 0.08, 0.05]}
+                  color="#ff9900"
+                  position={[0, 0, 0.01]}
+                  castShadow={false}
+                />
+              </group>
+            </group>
+          )
       )}
     </group>
+  );
+}
+
+export function OvenUpgrade({ cost, onBuy }: { cost: number; onBuy: () => void }) {
+  return (
+    <Button3D
+      args={[1.7, 0.42, 0.1]}
+      position={[-1.9, 0.72, BACK_WALL_Z + 0.16]}
+      color="#ff9900"
+      ink="#fff"
+      label={`2-PIZZA OVEN $${cost}`}
+      fontSize={0.15}
+      onPress={onBuy}
+    />
   );
 }
 
@@ -410,9 +449,9 @@ export function OpenSign({
 
   return (
     <group position={position}>
-      <SolidBox args={[1.7, 0.42, 0.1]} color={state === "open" ? "#7dce82" : "#d9dde3"} />
+      <SolidBox args={[1.7, 0.42, 0.1]} color="#d9dde3" />
       <Text color="#123" fontSize={0.16} position={[0, 0, 0.06]} anchorX="center" anchorY="middle">
-        {state === "open" ? "OPEN" : "CLOSED"}
+        CLOSED
       </Text>
     </group>
   );

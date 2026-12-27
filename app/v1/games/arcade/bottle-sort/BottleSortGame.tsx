@@ -299,7 +299,7 @@ export function BottleSortGame() {
     setScore(0);
     setResets(RESETS);
     setPowers(POWERUPS);
-    setBonus(true);
+    setBonus(false);
     setGameOver(false);
     setPlaying(true);
     showSnackbar("Tap a bottle, then tap where to pour");

@@ -21,6 +21,7 @@ import {
   OVEN_X,
   OpenSign,
   Oven,
+  OvenUpgrade,
   PANTRY_X,
   PLOT_SPOTS,
   PantryTable,
@@ -28,10 +29,13 @@ import {
   PizzaRoom,
   TutorialText,
   type Carry,
+  type OvenSlot,
   type TipSpot,
 } from "./PizzaGardenActors";
 import {
   BAKE_SECONDS,
+  BIG_OVEN_COST,
+  BIG_OVEN_SLOTS,
   DAY_SECONDS,
   DAYS,
   DRY_LIMIT,
@@ -125,13 +129,41 @@ type Customer = {
 };
 
 type Walker = { x: number; z: number; facing: number };
-type Errand = { pizza: PizzaId; customerId: number; stage: "pantry" | "oven" | "bake" | "deliver"; bake: number };
+// wait: toppings are reserved in the pantry. carry: the chef holds the toppings. bake and ready: in an oven slot.
+type Order = {
+  pizza: PizzaId;
+  customerId: number;
+  stage: "wait" | "carry" | "bake" | "ready" | "deliver";
+  bake: number;
+  slot: number;
+};
+type OvenItem = { slot: number; pizza: PizzaId; ready: boolean };
 
-type Shop = { day: number; cash: number; rep: number; score: number; pantry: Pantry; plots: Plot[] };
+type Shop = {
+  day: number;
+  cash: number;
+  rep: number;
+  score: number;
+  pantry: Pantry;
+  plots: Plot[];
+  ovenSlots: number;
+};
 type CrowdItem = { id: number; color: string; order: PizzaId | null; label: boolean };
 
 function freshShop(): Shop {
-  return { day: 1, cash: START_CASH, rep: START_REP, score: 0, pantry: startPantry(), plots: emptyPlots() };
+  return {
+    day: 1,
+    cash: START_CASH,
+    rep: START_REP,
+    score: 0,
+    pantry: startPantry(),
+    plots: emptyPlots(),
+    ovenSlots: 1,
+  };
+}
+
+function inOven(order: Order) {
+  return order.stage === "bake" || order.stage === "ready";
 }
 
 function emptyPlot(): Plot {
@@ -306,12 +338,13 @@ export function PizzaGardenGame() {
   const bodies = useRef(new Map<number, Group>());
   const bars = useRef(new Map<number, Mesh>());
   const chef = useRef<Walker>({ x: CHEF_HOME[0], z: CHEF_HOME[1], facing: FACE_FRONT });
-  const errand = useRef<Errand | null>(null);
+  const orders = useRef<Order[]>([]);
   const gardenSpot = useRef<[number, number] | null>(null);
   const chefBody = useRef<Group>(null);
-  const ovenBar = useRef<Mesh | null>(null);
+  const ovenBars = useRef(new Map<number, Mesh>());
   const [carrying, setCarrying] = useState<Carry>(null);
-  const [baking, setBaking] = useState<PizzaId | null>(null);
+  const [oven, setOven] = useState<OvenItem[]>([]);
+  const [gardenView, setGardenView] = useState(false);
   const [phase, setPhase] = useState<Phase>("start");
   const [view, setView] = useState<Shop>(() => freshShop());
   const [seconds, setSeconds] = useState(DAY_SECONDS);
@@ -340,16 +373,58 @@ export function PizzaGardenGame() {
 
   const inLine = () => customers.current.filter((customer) => !customer.leaving);
 
+  const canTend = () => phaseRef.current === "morning" || phaseRef.current === "open";
+
   const syncCrowd = () => {
-    const front = inLine()[0];
+    const line = inLine();
+    const labeled = line.slice(0, shop.current.ovenSlots);
     setCrowd(
       customers.current.map((customer) => ({
         id: customer.id,
         color: customer.color,
         order: customer.leaving ? null : customer.order,
-        label: customer === front,
+        label: labeled.includes(customer),
       }))
     );
+  };
+
+  const syncOven = () => {
+    setOven(
+      orders.current
+        .filter(inOven)
+        .map((order) => ({ slot: order.slot, pizza: order.pizza, ready: order.stage === "ready" }))
+    );
+  };
+
+  // The pantry minus toppings already promised to orders the chef has not picked up yet.
+  const freePantry = () => {
+    const pantry = { ...shop.current.pantry };
+    orders.current.forEach((order) => {
+      if (order.stage !== "wait") return;
+      pizzaById(order.pizza).needs.forEach((id) => {
+        pantry[id] -= 1;
+      });
+    });
+    return pantry;
+  };
+
+  // The first customer in line without an order yet. The front one must have reached the counter.
+  const nextToServe = () => {
+    const line = inLine();
+    const index = line.findIndex((customer) => !customer.served);
+    if (index < 0) return null;
+    const customer = line[index];
+    if (index === 0 && !customer.checked) return null;
+    if (index > 0 && customer.path.length > 0) return null;
+    return customer;
+  };
+
+  const freeSlot = () => {
+    const used = orders.current.filter(inOven).map((order) => order.slot);
+    for (let slot = 0; slot < shop.current.ovenSlots; slot += 1) {
+      if (!used.includes(slot)) return slot;
+    }
+    return 0;
   };
 
   const leave = (customer: Customer, repChange: number) => {
@@ -358,26 +433,26 @@ export function PizzaGardenGame() {
     shop.current.rep = clampRep(shop.current.rep + repChange);
   };
 
-  const dropErrand = () => {
-    const task = errand.current;
-    if (task?.stage === "oven") {
-      pizzaById(task.pizza).needs.forEach((id) => {
+  const dropOrders = () => {
+    orders.current.forEach((order) => {
+      if (order.stage !== "carry") return;
+      pizzaById(order.pizza).needs.forEach((id) => {
         shop.current.pantry[id] += 1;
       });
-    }
-    errand.current = null;
+    });
+    orders.current = [];
     setCarrying(null);
-    setBaking(null);
+    setOven([]);
   };
 
   const startGame = () => {
     shop.current = freshShop();
     customers.current = [];
     chef.current = { x: CHEF_HOME[0], z: CHEF_HOME[1], facing: FACE_FRONT };
-    errand.current = null;
+    orders.current = [];
     gardenSpot.current = null;
     setCarrying(null);
-    setBaking(null);
+    setOven([]);
     setPicking(null);
     shownSecond.current = DAY_SECONDS;
     syncShop();
@@ -424,7 +499,7 @@ export function PizzaGardenGame() {
   };
 
   const tapPlot = (index: number) => {
-    if (phaseRef.current !== "morning") return;
+    if (!canTend()) return;
     const plot = shop.current.plots[index];
     const [x, z] = PLOT_SPOTS[index];
     gardenSpot.current = [x, z - 0.85];
@@ -447,7 +522,7 @@ export function PizzaGardenGame() {
   };
 
   const plant = (index: number, crop: Crop) => {
-    if (phaseRef.current !== "morning") return;
+    if (!canTend()) return;
     const state = shop.current;
     if (state.plots[index].crop) return;
     if (state.cash < crop.seedCost) {
@@ -471,13 +546,30 @@ export function PizzaGardenGame() {
     gardenSpot.current = null;
     setSeconds(DAY_SECONDS);
     setPicking(null);
+    setGardenView(false);
     reachTip(TIP_SERVE);
     goTo("open");
     showSnackbar("Open! Customers are coming in", 2400);
   };
 
+  const buyOven = () => {
+    if (!canTend()) return;
+    const state = shop.current;
+    if (state.ovenSlots >= BIG_OVEN_SLOTS) return;
+    if (state.cash < BIG_OVEN_COST) {
+      playSoundEffect(BAD, 0.5);
+      showSnackbar("Not enough cash");
+      return;
+    }
+    state.cash -= BIG_OVEN_COST;
+    state.ovenSlots = BIG_OVEN_SLOTS;
+    showSnackbar(`Bigger oven. ${BIG_OVEN_SLOTS} pizzas can bake at once`, 1800);
+    syncShop();
+    syncCrowd();
+  };
+
   const closeDay = () => {
-    dropErrand();
+    dropOrders();
     customers.current = [];
     syncCrowd();
     const state = shop.current;
@@ -519,35 +611,37 @@ export function PizzaGardenGame() {
     if (phaseRef.current !== "open") return;
     const state = shop.current;
     const pizza = pizzaById(id);
-    if (errand.current) {
-      showSnackbar("The chef is busy. One pizza at a time", 1000);
+    if (orders.current.length >= state.ovenSlots) {
+      const limit = state.ovenSlots > 1 ? `${state.ovenSlots} pizzas` : "One pizza";
+      showSnackbar(`The chef is busy. ${limit} at a time`, 1000);
       return;
     }
-    const front = inLine()[0];
-    if (!front || !front.checked) {
+    const next = nextToServe();
+    if (!next) {
       showSnackbar("No one at the counter yet", 1000);
       return;
     }
-    if (front.order !== id) {
+    if (next.order !== id) {
       playSoundEffect(BAD, 0.5);
-      front.patience -= 2;
+      next.patience -= 2;
       state.rep = clampRep(state.rep - 1);
       syncShop();
-      showSnackbar(`They want ${pizzaById(front.order).name}`, 1200);
+      showSnackbar(`They want ${pizzaById(next.order).name}`, 1200);
       return;
     }
-    const missing = missingTopping(pizza, state.pantry);
+    const missing = missingTopping(pizza, freePantry());
     if (missing) {
       playSoundEffect(BAD, 0.5);
       showSnackbar(`Out of ${cropById(missing).name}`, 1200);
       return;
     }
-    front.served = true;
-    errand.current = { pizza: id, customerId: front.id, stage: "pantry", bake: 0 };
+    next.served = true;
+    gardenSpot.current = null;
+    orders.current.push({ pizza: id, customerId: next.id, stage: "wait", bake: 0, slot: 0 });
   };
 
-  const handOver = (task: Errand) => {
-    errand.current = null;
+  const handOver = (task: Order) => {
+    orders.current = orders.current.filter((order) => order !== task);
     setCarrying(null);
     const state = shop.current;
     const pizza = pizzaById(task.pizza);
@@ -567,54 +661,77 @@ export function PizzaGardenGame() {
     syncCrowd();
   };
 
+  const fillOvenBar = (bar: Mesh, bakeLeft: number) => {
+    const done = Math.min(1, Math.max(0.02, 1 - bakeLeft / BAKE_SECONDS));
+    bar.scale.x = done;
+    bar.position.x = -(1 - done) * OVEN_BAR * 0.5;
+  };
+
+  // Pizzas bake on their own, so the chef can prep the next one meanwhile.
+  const runOven = (dt: number) => {
+    orders.current.forEach((order) => {
+      if (order.stage !== "bake") return;
+      order.bake -= dt;
+      const bar = ovenBars.current.get(order.slot);
+      if (bar) fillOvenBar(bar, order.bake);
+      if (order.bake > 0) return;
+      order.stage = "ready";
+      syncOven();
+    });
+  };
+
+  // Priority: finish what the chef holds, take out ready pizzas, prep waiting orders, then watch the oven.
   const runChef = (dt: number) => {
     const walker = chef.current;
-    const task = errand.current;
-    if (!task) {
-      const spot = phaseRef.current === "morning" ? gardenSpot.current : null;
-      if (spot) moveChef(walker, spot, FACE_BACK, dt);
-      else moveChef(walker, CHEF_HOME, FACE_FRONT, dt);
+    const list = orders.current;
+    const held = list.find((order) => order.stage === "carry" || order.stage === "deliver");
+
+    if (held?.stage === "carry") {
+      if (!moveChef(walker, OVEN_SPOT, FACE_BACK, dt)) return;
+      held.stage = "bake";
+      held.bake = BAKE_SECONDS;
+      held.slot = freeSlot();
+      setCarrying(null);
+      syncOven();
       return;
     }
-    const pizza = pizzaById(task.pizza);
 
-    if (task.stage === "pantry") {
+    if (held) {
+      if (!moveChef(walker, [QUEUE[0][0], LANE], FACE_FRONT, dt)) return;
+      handOver(held);
+      return;
+    }
+
+    const ready = list.find((order) => order.stage === "ready");
+    if (ready) {
+      if (!moveChef(walker, OVEN_SPOT, FACE_BACK, dt)) return;
+      ready.stage = "deliver";
+      setCarrying({ kind: "pizza", pizza: pizzaById(ready.pizza) });
+      syncOven();
+      return;
+    }
+
+    const waiting = list.find((order) => order.stage === "wait");
+    if (waiting) {
       if (!moveChef(walker, PANTRY_SPOT, FACE_BACK, dt)) return;
+      const pizza = pizzaById(waiting.pizza);
       pizza.needs.forEach((id) => {
         shop.current.pantry[id] -= 1;
       });
-      task.stage = "oven";
+      waiting.stage = "carry";
       setCarrying({ kind: "toppings", colors: pizza.needs.map((id) => cropById(id).color) });
       syncShop();
       return;
     }
 
-    if (task.stage === "oven") {
-      if (!moveChef(walker, OVEN_SPOT, FACE_BACK, dt)) return;
-      task.stage = "bake";
-      task.bake = BAKE_SECONDS;
-      setCarrying(null);
-      setBaking(task.pizza);
+    if (list.length) {
+      moveChef(walker, OVEN_SPOT, FACE_BACK, dt);
       return;
     }
 
-    if (task.stage === "bake") {
-      task.bake -= dt;
-      const bar = ovenBar.current;
-      if (bar) {
-        const done = Math.max(0.02, 1 - task.bake / BAKE_SECONDS);
-        bar.scale.x = done;
-        bar.position.x = -(1 - done) * OVEN_BAR * 0.5;
-      }
-      if (task.bake > 0) return;
-      task.stage = "deliver";
-      setBaking(null);
-      setCarrying({ kind: "pizza", pizza });
-      return;
-    }
-
-    if (!moveChef(walker, [QUEUE[0][0], LANE], FACE_FRONT, dt)) return;
-    handOver(task);
+    const spot = canTend() ? gardenSpot.current : null;
+    if (spot) moveChef(walker, spot, FACE_BACK, dt);
+    else moveChef(walker, CHEF_HOME, FACE_FRONT, dt);
   };
 
   const spawnCustomer = () => {
@@ -675,7 +792,8 @@ export function PizzaGardenGame() {
       }
       if (index !== 0 || !arrived || customer.checked) return;
       customer.checked = true;
-      const missing = missingTopping(pizzaById(customer.order), state.pantry);
+      if (customer.served) return;
+      const missing = missingTopping(pizzaById(customer.order), freePantry());
       if (!missing) return;
       leave(customer, -3);
       playSoundEffect(BAD, 0.5);
@@ -702,6 +820,7 @@ export function PizzaGardenGame() {
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
     if (phaseRef.current === "open") runShop(dt);
+    runOven(dt);
     runChef(dt);
 
     const chefGroup = chefBody.current;
@@ -739,11 +858,14 @@ export function PizzaGardenGame() {
     bars.current.set(id, mesh);
   };
 
-  const attachOvenBar = (mesh: Mesh | null) => {
-    ovenBar.current = mesh;
-    if (!mesh) return;
-    mesh.scale.x = 0.02;
-    mesh.position.x = -OVEN_BAR * 0.49;
+  const attachOvenBar = (slot: number, mesh: Mesh | null) => {
+    if (!mesh) {
+      ovenBars.current.delete(slot);
+      return;
+    }
+    ovenBars.current.set(slot, mesh);
+    const order = orders.current.find((item) => inOven(item) && item.slot === slot);
+    fillOvenBar(mesh, order ? order.bake : BAKE_SECONDS);
   };
 
   useEffect(() => {
@@ -794,10 +916,19 @@ export function PizzaGardenGame() {
         <div className={styles.rep}>
           Reputation {toScore(view.rep)} · Rent tonight ${rentFor(view.day)}
         </div>
+        {phase === "open" && (
+          <button
+            className={styles.viewToggle}
+            type="button"
+            onClick={() => setGardenView((current) => !current)}
+          >
+            {gardenView ? "View shop" : "View garden"}
+          </button>
+        )}
       </div>
     );
     return () => setHud(null);
-  }, [best, ending, phase, seconds, setHud, view]);
+  }, [best, ending, gardenView, phase, seconds, setHud, view]);
 
   const dayTip = DAY_TIPS[view.day];
   const pickTutorial = () => {
@@ -807,15 +938,21 @@ export function PizzaGardenGame() {
     return null;
   };
   const tutorial = pickTutorial();
+  const tending = phase === "morning" || phase === "open";
+  const ovenSlots: OvenSlot[] = Array.from({ length: view.ovenSlots }, (_, slot) => {
+    const item = oven.find((entry) => entry.slot === slot);
+    return item ? { pizza: pizzaById(item.pizza), ready: item.ready } : null;
+  });
 
   return (
     <>
       {phase === "start" ? <GameHud score={0} best={best} playing={false} prompt="Pizza" /> : null}
-      <PizzaCamera phase={phase} />
+      <PizzaCamera phase={phase === "open" && gardenView ? "morning" : phase} />
       <PizzaLights />
       <PizzaRoom />
       <PantryTable pantry={view.pantry} />
-      <Oven baking={baking ? pizzaById(baking) : null} barRef={attachOvenBar} />
+      <Oven slots={ovenSlots} barRef={attachOvenBar} />
+      {tending && view.ovenSlots < BIG_OVEN_SLOTS && <OvenUpgrade cost={BIG_OVEN_COST} onBuy={buyOven} />}
       <Chef ref={chefBody} carrying={carrying} />
       {PIZZAS.map((pizza, index) => (
         <MenuPizza key={pizza.id} pizza={pizza} x={MENU_X[index]} onServe={() => serve(pizza.id)} />
@@ -825,7 +962,7 @@ export function PizzaGardenGame() {
           key={index}
           plot={plot}
           index={index}
-          picking={phase === "morning" && picking === index}
+          picking={tending && picking === index}
           onTap={() => tapPlot(index)}
           onPlant={(crop) => plant(index, crop)}
         />

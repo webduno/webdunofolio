@@ -38,6 +38,8 @@ export const START_REP = 50;
 export const MAX_PANTRY = 16;
 export const PATIENCE = 18;
 export const BAKE_SECONDS = 2;
+export const BIG_OVEN_COST = 30;
+export const BIG_OVEN_SLOTS = 2;
 export const PLOT_COUNT = 6;
 // Plants that go this many nights without water die.
 export const DRY_LIMIT = 2;
