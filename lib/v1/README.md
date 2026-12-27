@@ -28,6 +28,8 @@ Then open:
 - Bomb Maze: `http://127.0.0.1:3000/v1/games/arcade/bomb-maze`
 - Corner Shop: `http://127.0.0.1:3000/v1/games/sim/corner-shop`
 - Pizza Garden: `http://127.0.0.1:3000/v1/games/sim/pizza-garden`
+- Echo Room: `http://127.0.0.1:3000/v1/games/complex/echo-room`
+- Robot Queue: `http://127.0.0.1:3000/v1/games/complex/robot-queue`
 
 ## Layout
 
@@ -77,3 +79,5 @@ Keep game-only logic in that game folder. Put reused pieces in `components/v1` o
 | Bomb Maze | `app/v1/games/arcade/bomb-maze` | R3F |
 | Corner Shop | `app/v1/games/sim/corner-shop` | R3F |
 | Pizza Garden | `app/v1/games/sim/pizza-garden` | R3F |
+| Echo Room | `app/v1/games/complex/echo-room` | R3F |
+| Robot Queue | `app/v1/games/complex/robot-queue` | R3F |

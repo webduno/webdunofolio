@@ -223,6 +223,24 @@ export const V1_GAMES: V1Game[] = [
     parts: ["r3f-stage", "solid-box", "low-poly-person", "button-3d", "pointer", "game-hud"],
     status: "playable",
   },
+  {
+    id: "echo-room",
+    title: "Echo Room",
+    category: "complex",
+    stack: "r3f",
+    href: "/v1/games/complex/echo-room",
+    parts: ["r3f-stage", "capsule", "touch-joystick", "keyboard", "solid-box", "pointer", "game-hud"],
+    status: "playable",
+  },
+  {
+    id: "robot-queue",
+    title: "Robot Queue",
+    category: "complex",
+    stack: "r3f",
+    href: "/v1/games/complex/robot-queue",
+    parts: ["r3f-stage", "solid-box", "pointer", "game-hud"],
+    status: "playable",
+  },
 ];
 
 export const V1_PARTS = [
@@ -382,7 +400,7 @@ export const V1_SHARED_PARTS: V1SharedPart[] = [
     title: "CapsuleBody",
     group: "player",
     summary:
-      "A capsule character with a dark visor that shows which way it faces. Children ride on it, such as a carried package.",
+      "A capsule character with a dark visor that shows which way it faces. Children ride on it, such as a carried package. Opacity below 1 makes a see-through ghost or echo.",
     canBuild: "Third-person walkers, chasers, and any game that needs a simple person.",
   },
   {
