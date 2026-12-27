@@ -30,6 +30,7 @@ Then open:
 - Pizza Garden: `http://127.0.0.1:3000/v1/games/sim/pizza-garden`
 - Echo Room: `http://127.0.0.1:3000/v1/games/complex/echo-room`
 - Robot Queue: `http://127.0.0.1:3000/v1/games/complex/robot-queue`
+- Grapple Swing: `http://127.0.0.1:3000/v1/games/runner/grapple-swing`
 
 ## Layout
 
@@ -81,3 +82,4 @@ Keep game-only logic in that game folder. Put reused pieces in `components/v1` o
 | Pizza Garden | `app/v1/games/sim/pizza-garden` | R3F |
 | Echo Room | `app/v1/games/complex/echo-room` | R3F |
 | Robot Queue | `app/v1/games/complex/robot-queue` | R3F |
+| Grapple Swing | `app/v1/games/runner/grapple-swing` | R3F |

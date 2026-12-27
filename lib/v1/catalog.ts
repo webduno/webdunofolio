@@ -241,6 +241,15 @@ export const V1_GAMES: V1Game[] = [
     parts: ["r3f-stage", "solid-box", "pointer", "game-hud"],
     status: "playable",
   },
+  {
+    id: "grapple-swing",
+    title: "Grapple Swing",
+    category: "runner",
+    stack: "r3f",
+    href: "/v1/games/runner/grapple-swing",
+    parts: ["r3f-stage", "capsule", "spawner", "keyboard", "solid-box", "pointer", "game-hud"],
+    status: "playable",
+  },
 ];
 
 export const V1_PARTS = [
