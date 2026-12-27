@@ -137,6 +137,15 @@ export const V1_GAMES: V1Game[] = [
     parts: ["r3f-stage", "paddle", "ball", "arena", "keyboard", "solid-box", "pointer", "game-hud"],
     status: "playable",
   },
+  {
+    id: "stack-tower",
+    title: "Stack Tower",
+    category: "arcade",
+    stack: "r3f",
+    href: "/v1/games/arcade/stack-tower",
+    parts: ["r3f-stage", "keyboard", "solid-box", "pointer", "game-hud"],
+    status: "playable",
+  },
 ];
 
 export const V1_PARTS = [
