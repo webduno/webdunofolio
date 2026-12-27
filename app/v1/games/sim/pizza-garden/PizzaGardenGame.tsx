@@ -42,6 +42,7 @@ import {
   MAX_PANTRY,
   PATIENCE,
   PIZZAS,
+  PLOT_COUNT,
   START_CASH,
   START_REP,
   clampRep,
@@ -164,6 +165,45 @@ function freshShop(): Shop {
 
 function inOven(order: Order) {
   return order.stage === "bake" || order.stage === "ready";
+}
+
+const SAVE_KEY = "pizza-garden-save";
+const BEST_KEY = "pizza-garden-best";
+type Save = { shop: Shop; tip: number };
+
+// Only morning snapshots are saved, so a refresh mid-service restarts that day's morning.
+function loadSave(): Save | null {
+  try {
+    const raw = window.localStorage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const save = JSON.parse(raw) as Partial<Save>;
+    const saved = save.shop;
+    if (!saved || typeof saved.day !== "number") return null;
+    if (!Array.isArray(saved.plots) || saved.plots.length !== PLOT_COUNT) return null;
+    return {
+      tip: Number(save.tip) || 0,
+      shop: { ...freshShop(), ...saved, pantry: { ...startPantry(), ...saved.pantry } },
+    };
+  } catch {
+    return null;
+  }
+}
+
+function loadBest() {
+  try {
+    return Number(window.localStorage.getItem(BEST_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeStorage(key: string, value: string | null) {
+  try {
+    if (value === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, value);
+  } catch {
+    // Storage can be full or blocked. Progress just won't persist.
+  }
 }
 
 function emptyPlot(): Plot {
@@ -445,8 +485,8 @@ export function PizzaGardenGame() {
     setOven([]);
   };
 
-  const startGame = () => {
-    shop.current = freshShop();
+  const beginRun = (state: Shop, message: string) => {
+    shop.current = state;
     customers.current = [];
     chef.current = { x: CHEF_HOME[0], z: CHEF_HOME[1], facing: FACE_FRONT };
     orders.current = [];
@@ -459,7 +499,14 @@ export function PizzaGardenGame() {
     syncCrowd();
     setSeconds(DAY_SECONDS);
     goTo("morning");
-    showSnackbar("Day 1. Plant the garden", 2400);
+    showSnackbar(message, 2400);
+  };
+
+  const startGame = () => beginRun(freshShop(), "Day 1. Plant the garden");
+
+  const abandonRun = () => {
+    if (!window.confirm("Start a new game from day 1? Current progress will be lost.")) return;
+    startGame();
   };
 
   const handleStart = (event: { stopPropagation: () => void }) => {
@@ -880,6 +927,31 @@ export function PizzaGardenGame() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    const storedBest = loadBest();
+    if (storedBest > 0) setBest(storedBest);
+    const save = loadSave();
+    if (!save) return;
+    tipRef.current = save.tip;
+    setTip(save.tip);
+    beginRun(save.shop, `Welcome back. Day ${save.shop.day}`);
+    // Restores once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (phase === "over") {
+      writeStorage(SAVE_KEY, null);
+      return;
+    }
+    if (phase !== "morning") return;
+    writeStorage(SAVE_KEY, JSON.stringify({ shop: view, tip } satisfies Save));
+  }, [phase, tip, view]);
+
+  useEffect(() => {
+    if (best > 0) writeStorage(BEST_KEY, String(best));
+  }, [best]);
+
   useLayoutEffect(() => {
     if (phase === "over") {
       setHud(
@@ -925,6 +997,9 @@ export function PizzaGardenGame() {
             {gardenView ? "View shop" : "View garden"}
           </button>
         )}
+        <button className={styles.newGame} type="button" onClick={abandonRun}>
+          New game
+        </button>
       </div>
     );
     return () => setHud(null);
