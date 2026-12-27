@@ -11,10 +11,13 @@ import type { Product } from "./cornerShopEconomy";
 
 export const COUNTER_Z = 2;
 export const COUNTER_TOP = 1;
-export const CRATE_X = [-1.6, 0, 1.6];
+export const CRATE_X = [-2.3, -1.38, -0.46, 0.46, 1.38, 2.3];
 
-const CUBE = 0.18;
-const CUBE_GAP = 0.22;
+const CRATE_WIDTH = 0.84;
+const CUBE = 0.16;
+const CUBE_GAP = 0.19;
+const CUBE_COLS = 4;
+const CUBE_ROWS = 2;
 const SIGN_POSITION: [number, number, number] = [0, 1.95, -3.84];
 const SIGN_SIZE: [number, number, number] = [1.3, 0.42, 0.08];
 
@@ -151,34 +154,42 @@ export function Crate({
 
   return (
     <group position={[x, COUNTER_TOP, COUNTER_Z]}>
-      <SolidBox args={[1.3, 0.16, 0.66]} color="#e8d2b0" position={[0, 0.08, 0]} />
+      <SolidBox args={[CRATE_WIDTH, 0.16, 0.66]} color="#e8d2b0" position={[0, 0.08, 0]} />
       {Array.from({ length: stock }, (_, index) => {
-        const layer = Math.floor(index / 10);
-        const row = Math.floor((index % 10) / 5);
-        const col = index % 5;
+        const perLayer = CUBE_COLS * CUBE_ROWS;
+        const layer = Math.floor(index / perLayer);
+        const row = Math.floor((index % perLayer) / CUBE_COLS);
+        const col = index % CUBE_COLS;
         return (
           <SolidBox
             key={index}
             args={[CUBE, CUBE, CUBE]}
             color={product.color}
-            position={[(col - 2) * CUBE_GAP, 0.16 + CUBE / 2 + layer * CUBE_GAP, (row - 0.5) * CUBE_GAP]}
+            position={[
+              (col - (CUBE_COLS - 1) / 2) * CUBE_GAP,
+              0.16 + CUBE / 2 + layer * CUBE_GAP,
+              (row - (CUBE_ROWS - 1) / 2) * CUBE_GAP,
+            ]}
           />
         );
       })}
       <SolidBox
-        args={[1.4, 0.8, 0.8]}
+        args={[CRATE_WIDTH + 0.04, 0.8, 0.8]}
         position={[0, 0.4, 0]}
         opacity={0}
         castShadow={false}
         receiveShadow={false}
         onClick={serve}
       />
-      <Text color="#123" fontSize={0.16} position={[0, -0.3, 0.42]} anchorX="center" anchorY="middle">
-        {`${product.name} ${stock} · $${price}`}
+      <Text color="#123" fontSize={0.13} position={[0, -0.2, 0.42]} anchorX="center" anchorY="middle">
+        {product.name}
+      </Text>
+      <Text color="#123" fontSize={0.13} position={[0, -0.36, 0.42]} anchorX="center" anchorY="middle">
+        {`${stock} · $${price}`}
       </Text>
       <group position={[0, 0.62 - COUNTER_TOP, -0.48]} rotation={[0, Math.PI, 0]}>
-        <SolidBox args={[0.7, 0.5, 0.04]} color="#ffffff" castShadow={false} />
-        <SolidBox args={[0.7, 0.06, 0.05]} color={product.color} position={[0, 0.22, 0.005]} castShadow={false} />
+        <SolidBox args={[0.66, 0.5, 0.04]} color="#ffffff" castShadow={false} />
+        <SolidBox args={[0.66, 0.06, 0.05]} color={product.color} position={[0, 0.22, 0.005]} castShadow={false} />
         <Text color="#123" fontSize={0.26} position={[0, 0.04, 0.03]} anchorX="center" anchorY="middle">
           {`$${price}`}
         </Text>
@@ -187,27 +198,52 @@ export function Crate({
         </Text>
         {pricing && (
           <>
-            <Button3D args={[0.3, 0.3, 0.08]} position={[-0.56, 0, 0.02]} label="-" fontSize={0.24} onPress={() => onPrice(-1)} />
-            <Button3D args={[0.3, 0.3, 0.08]} position={[0.56, 0, 0.02]} label="+" fontSize={0.24} onPress={() => onPrice(1)} />
+            <Button3D args={[0.3, 0.24, 0.08]} position={[-0.17, -0.42, 0.02]} label="-" fontSize={0.2} onPress={() => onPrice(-1)} />
+            <Button3D args={[0.3, 0.24, 0.08]} position={[0.17, -0.42, 0.02]} label="+" fontSize={0.2} onPress={() => onPrice(1)} />
           </>
         )}
       </group>
       {buying && (
         <>
           <Button3D
-            args={[0.58, 0.3, 0.1]}
-            position={[-0.32, -0.62, 0.46]}
+            args={[0.74, 0.22, 0.1]}
+            position={[0, -0.56, 0.46]}
             label={`+1 $${product.unitCost}`}
+            fontSize={0.13}
             onPress={() => onBuy(1, product.unitCost)}
           />
           <Button3D
-            args={[0.58, 0.3, 0.1]}
-            position={[0.32, -0.62, 0.46]}
+            args={[0.74, 0.22, 0.1]}
+            position={[0, -0.8, 0.46]}
             label={`+${product.packSize} $${product.packCost}`}
+            fontSize={0.13}
             onPress={() => onBuy(product.packSize, product.packCost)}
           />
         </>
       )}
+    </group>
+  );
+}
+
+const LOCKED_INK = "#6b7785";
+const LOCKED_LABEL = "#f3efe6";
+
+export function LockedCrate({ product, x }: { product: Product; x: number }) {
+  return (
+    <group position={[x, COUNTER_TOP, COUNTER_Z]}>
+      <SolidBox args={[CRATE_WIDTH, 0.16, 0.66]} color="#d9dde3" position={[0, 0.08, 0]} />
+      <Text color={LOCKED_LABEL} fontSize={0.13} position={[0, -0.2, 0.42]} anchorX="center" anchorY="middle">
+        {product.name}
+      </Text>
+      <Text color={LOCKED_LABEL} fontSize={0.13} position={[0, -0.36, 0.42]} anchorX="center" anchorY="middle">
+        {`Day ${product.unlockDay}`}
+      </Text>
+      <group position={[0, 0.62 - COUNTER_TOP, -0.48]} rotation={[0, Math.PI, 0]}>
+        <SolidBox args={[0.66, 0.5, 0.04]} color="#d9dde3" castShadow={false} />
+        <Text color={LOCKED_INK} fontSize={0.14} position={[0, 0, 0.03]} anchorX="center" anchorY="middle">
+          Soon
+        </Text>
+      </group>
     </group>
   );
 }

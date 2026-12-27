@@ -18,6 +18,7 @@ import {
   DayRecap,
   DoorSign,
   KEEPER_HOME,
+  LockedCrate,
   Shopkeeper,
   Shopper,
   ShopLights,
@@ -38,6 +39,7 @@ import {
   clampRep,
   emptyStock,
   fairPrices,
+  isUnlocked,
   productById,
   randomWant,
   rentFor,
@@ -90,7 +92,7 @@ const TIPS: { text: string; spot: TipSpot }[] = [
   { text: "Customers see prices from the other side. Tap SET PRICES to look.", spot: "counter" },
   { text: "Customers read these tags. Use - and +, then tap DONE.\nToo pricey and they walk out.", spot: "pricing" },
   { text: "Ready? Tap the blue OPEN SHOP sign above the door.", spot: "door" },
-  { text: "Tap the crate the front customer wants to sell it. Keys 1, 2, 3 work too.", spot: "front" },
+  { text: "Tap the crate the front customer wants to sell it. Number keys work too.", spot: "front" },
 ];
 const TIP_PRICING = 2;
 const TIP_OPEN = 3;
@@ -133,6 +135,49 @@ function freshShop(): Shop {
   return { day: 1, cash: START_CASH, rep: START_REP, score: 0, stock: emptyStock(), prices: fairPrices() };
 }
 
+const SAVE_KEY = "corner-shop-save";
+const BEST_KEY = "corner-shop-best";
+type Save = { shop: Shop; tip: number };
+
+// Only morning snapshots are saved, so a refresh mid-day restarts that day's morning.
+function loadSave(): Save | null {
+  try {
+    const raw = window.localStorage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const save = JSON.parse(raw) as Partial<Save>;
+    const saved = save.shop;
+    if (!saved || typeof saved.day !== "number") return null;
+    return {
+      tip: Number(save.tip) || 0,
+      shop: {
+        ...freshShop(),
+        ...saved,
+        stock: { ...emptyStock(), ...saved.stock },
+        prices: { ...fairPrices(), ...saved.prices },
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+function loadBest() {
+  try {
+    return Number(window.localStorage.getItem(BEST_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeStorage(key: string, value: string | null) {
+  try {
+    if (value === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, value);
+  } catch {
+    // Storage can be full or blocked. Progress just won't persist.
+  }
+}
+
 function cameraView(phase: Phase, aspect: number): View {
   const mobile = aspect < 0.8;
   const fov = mobile ? 62 : 50;
@@ -161,7 +206,7 @@ function counterView(aspect: number, turn: number): View {
     ? { distance: 7.6, height: 6.2, ahead: 3, lookY: -0.2, fov: 62 }
     : { distance: 4.8, height: 3.6, ahead: 2.8, lookY: -0.2, fov: 50 };
   const front = mobile
-    ? { distance: 5.4, height: 2, ahead: -0.4, lookY: 0.2, fov: 88 }
+    ? { distance: 5.8, height: 2, ahead: -0.4, lookY: 0.2, fov: 100 }
     : { distance: 4, height: 1.1, ahead: -0.4, lookY: 0.3, fov: 50 };
   const t = (1 - Math.cos(turn)) / 2;
   const mix = (a: number, b: number) => a + (b - a) * t;
@@ -308,8 +353,8 @@ export function CornerShopGame() {
     setCarrying(null);
   };
 
-  const startGame = () => {
-    shop.current = freshShop();
+  const beginRun = (state: Shop, message: string) => {
+    shop.current = state;
     customers.current = [];
     keeper.current = { x: KEEPER_HOME[0], z: KEEPER_HOME[1], facing: Math.PI };
     errand.current = null;
@@ -323,7 +368,14 @@ export function CornerShopGame() {
     setPricing(false);
     goTo("morning");
     playSoundEffect(SFX.start, 0.5);
-    showSnackbar("Day 1. Get the shop ready", 2400);
+    showSnackbar(message, 2400);
+  };
+
+  const startGame = () => beginRun(freshShop(), "Day 1. Get the shop ready");
+
+  const abandonRun = () => {
+    if (!window.confirm("Start a new game from day 1? Current progress will be lost.")) return;
+    startGame();
   };
 
   const handleStart = (event: { stopPropagation: () => void }) => {
@@ -431,7 +483,14 @@ export function CornerShopGame() {
     syncShop();
     goTo("morning");
     playSoundEffect(SFX.start, 0.5);
-    showSnackbar(`Day ${state.day}. Get the shop ready`, 2400);
+    const learned = PRODUCTS.filter((product) => product.unlockDay === state.day);
+    if (!learned.length) {
+      showSnackbar(`Day ${state.day}. Get the shop ready`, 2400);
+      return;
+    }
+    const stale = learned.some((product) => product.spoils) ? ". It goes stale overnight" : "";
+    playSoundEffect(SFX.cheer, 0.4);
+    showSnackbar(`Day ${state.day}. New item: ${learned.map((product) => product.name).join(", ")}${stale}`, 3600);
   };
 
   const closeDay = () => {
@@ -508,6 +567,7 @@ export function CornerShopGame() {
     if (phaseRef.current !== "open") return;
     const state = shop.current;
     const product = productById(id);
+    if (!isUnlocked(product, state.day)) return;
     if (errand.current) {
       playSoundEffect(SFX.error, 0.3);
       showSnackbar("Hands full. One customer at a time", 1000);
@@ -587,7 +647,7 @@ export function CornerShopGame() {
   };
 
   const spawnCustomer = () => {
-    const want = randomWant();
+    const want = randomWant(shop.current.day);
     customers.current.push({
       id: nextId.current,
       color: pick(SHOPPER_COLORS),
@@ -733,6 +793,31 @@ export function CornerShopGame() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    const storedBest = loadBest();
+    if (storedBest > 0) setBest(storedBest);
+    const save = loadSave();
+    if (!save) return;
+    tipRef.current = save.tip;
+    setTip(save.tip);
+    beginRun(save.shop, `Welcome back. Day ${save.shop.day}`);
+    // Restores once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (phase === "over") {
+      writeStorage(SAVE_KEY, null);
+      return;
+    }
+    if (phase !== "morning") return;
+    writeStorage(SAVE_KEY, JSON.stringify({ shop: view, tip } satisfies Save));
+  }, [phase, tip, view]);
+
+  useEffect(() => {
+    if (best > 0) writeStorage(BEST_KEY, String(best));
+  }, [best]);
+
   useLayoutEffect(() => {
     if (phase === "over") {
       setHud(
@@ -769,6 +854,9 @@ export function CornerShopGame() {
         <div className={styles.rep}>
           Reputation {toScore(view.rep)} · Rent tonight ${rentFor(view.day)}
         </div>
+        <button className={styles.newGame} type="button" onClick={abandonRun}>
+          New game
+        </button>
       </div>
     );
     return () => setHud(null);
@@ -791,20 +879,24 @@ export function CornerShopGame() {
       <ShopLights />
       <ShopRoom />
       <Shopkeeper ref={keeperBody} carrying={carrying ? productById(carrying) : null} />
-      {PRODUCTS.map((product, index) => (
-        <Crate
-          key={product.id}
-          product={product}
-          x={CRATE_X[index]}
-          stock={view.stock[product.id]}
-          price={view.prices[product.id]}
-          buying={phase === "morning" && !pricing}
-          pricing={phase === "morning" && pricing}
-          onServe={() => serve(product.id)}
-          onBuy={(count, cost) => buy(product.id, count, cost)}
-          onPrice={(change) => changePrice(product.id, change)}
-        />
-      ))}
+      {PRODUCTS.map((product, index) =>
+        isUnlocked(product, view.day) ? (
+          <Crate
+            key={product.id}
+            product={product}
+            x={CRATE_X[index]}
+            stock={view.stock[product.id]}
+            price={view.prices[product.id]}
+            buying={phase === "morning" && !pricing}
+            pricing={phase === "morning" && pricing}
+            onServe={() => serve(product.id)}
+            onBuy={(count, cost) => buy(product.id, count, cost)}
+            onPrice={(change) => changePrice(product.id, change)}
+          />
+        ) : (
+          <LockedCrate key={product.id} product={product} x={CRATE_X[index]} />
+        )
+      )}
       <DoorSign
         state={phase === "morning" ? "ready" : phase === "open" ? "open" : "closed"}
         onPress={openShop}
