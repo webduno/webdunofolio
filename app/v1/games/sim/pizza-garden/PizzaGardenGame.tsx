@@ -84,6 +84,9 @@ const OVEN_SPOT: [number, number] = [OVEN_X, LANE];
 const FACE_BACK = 0;
 const FACE_FRONT = Math.PI;
 const OVEN_BAR = 0.9;
+const MIN_ZOOM = 0.45;
+const MAX_ZOOM = 1.6;
+const WHEEL_ZOOM = 0.0012;
 const TIPS: { text: string; spot: TipSpot }[] = [
   { text: "Grow toppings for your pizzas. Tap an empty plot, then pick a seed.", spot: "garden" },
   { text: "Seeds only grow overnight if watered. Tap the new plant to water it.", spot: "garden" },
@@ -162,21 +165,75 @@ function cameraView(phase: Phase, aspect: number): View {
     : { position: [0, 6, 9], look: [0, 0.6, 0.5], fov };
 }
 
+function clampZoom(value: number) {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+}
+
+function touchGap(touches: TouchList) {
+  return Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+}
+
 function PizzaCamera({ phase }: { phase: Phase }) {
   const camera = useThree((state) => state.camera) as PerspectiveCamera;
+  const element = useThree((state) => state.gl.domElement);
   const aspect = useThree((state) => state.size.width / state.size.height);
   const look = useRef(new Vector3(0, 1.2, -3));
+  const zoom = useRef(1);
+
+  // Zoom scales the camera's distance from the point it looks at, so every phase view keeps its framing.
+  useEffect(() => {
+    let pinch = 0;
+
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      zoom.current = clampZoom(zoom.current * Math.exp(event.deltaY * WHEEL_ZOOM));
+    };
+
+    const handleTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 2) return;
+      pinch = touchGap(event.touches);
+    };
+
+    const handleTouchMove = (event: TouchEvent) => {
+      if (event.touches.length !== 2 || !pinch) return;
+      event.preventDefault();
+      const gap = touchGap(event.touches);
+      zoom.current = clampZoom(zoom.current * (pinch / gap));
+      pinch = gap;
+    };
+
+    const handleTouchEnd = (event: TouchEvent) => {
+      if (event.touches.length < 2) pinch = 0;
+    };
+
+    element.addEventListener("wheel", handleWheel, { passive: false });
+    element.addEventListener("touchstart", handleTouchStart, { passive: true });
+    element.addEventListener("touchmove", handleTouchMove, { passive: false });
+    element.addEventListener("touchend", handleTouchEnd);
+    element.addEventListener("touchcancel", handleTouchEnd);
+    return () => {
+      element.removeEventListener("wheel", handleWheel);
+      element.removeEventListener("touchstart", handleTouchStart);
+      element.removeEventListener("touchmove", handleTouchMove);
+      element.removeEventListener("touchend", handleTouchEnd);
+      element.removeEventListener("touchcancel", handleTouchEnd);
+    };
+  }, [element]);
 
   // R3F cameras are updated in place inside useFrame.
   // eslint-disable-next-line react-hooks/immutability
   useFrame(() => {
     const view = cameraView(phase, aspect);
+    const scale = zoom.current;
+    const targetX = view.look[0] + (view.position[0] - view.look[0]) * scale;
+    const targetY = view.look[1] + (view.position[1] - view.look[1]) * scale;
+    const targetZ = view.look[2] + (view.position[2] - view.look[2]) * scale;
     // eslint-disable-next-line react-hooks/immutability
     camera.fov += (view.fov - camera.fov) * 0.08;
     // eslint-disable-next-line react-hooks/immutability
-    camera.position.x += (view.position[0] - camera.position.x) * 0.06;
-    camera.position.y += (view.position[1] - camera.position.y) * 0.06;
-    camera.position.z += (view.position[2] - camera.position.z) * 0.06;
+    camera.position.x += (targetX - camera.position.x) * 0.06;
+    camera.position.y += (targetY - camera.position.y) * 0.06;
+    camera.position.z += (targetZ - camera.position.z) * 0.06;
     look.current.x += (view.look[0] - look.current.x) * 0.06;
     look.current.y += (view.look[1] - look.current.y) * 0.06;
     look.current.z += (view.look[2] - look.current.z) * 0.06;
@@ -451,6 +508,11 @@ export function PizzaGardenGame() {
     syncShop();
     goTo("morning");
     showSnackbar(`Day ${state.day - 1} closed. Paid $${rent} rent.${diedNote}`, 3200);
+  };
+
+  const closeEarly = () => {
+    if (phaseRef.current !== "open") return;
+    closeDay();
   };
 
   const serve = (id: PizzaId) => {
@@ -771,6 +833,7 @@ export function PizzaGardenGame() {
       <OpenSign
         state={phase === "morning" ? "ready" : phase === "open" ? "open" : "closed"}
         onPress={openShop}
+        onClose={closeEarly}
       />
       {tutorial && <TutorialText text={tutorial.text} spot={tutorial.spot} />}
       {crowd.map((item) => (

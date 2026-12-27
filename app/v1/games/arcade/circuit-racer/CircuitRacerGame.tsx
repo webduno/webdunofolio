@@ -209,6 +209,7 @@ export function CircuitRacerGame() {
   const [label, setLabel] = useState<string | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [gasOn, setGasOn] = useState(false);
   const phase: Phase = result ? "over" : playing ? "play" : "start";
 
   const handleStart = (event: { stopPropagation: () => void }) => {
@@ -234,6 +235,7 @@ export function CircuitRacerGame() {
     camYaw.current = car.current.heading;
     rivals.current = startRivals();
     pedals.current = { left: false, right: false, gas: false, brake: false };
+    setGasOn(false);
     countdown.current = COUNTDOWN;
     goTimer.current = 0;
     shownLabel.current = String(COUNTDOWN);
@@ -280,6 +282,13 @@ export function CircuitRacerGame() {
     onPointerUp: () => holdPedal(pedal, false),
     onPointerCancel: () => holdPedal(pedal, false),
   });
+
+  const toggleGas = (event: PointerEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    const next = !pedals.current.gas;
+    holdPedal("gas", next);
+    setGasOn(next);
+  };
 
   const driveRivals = (dt: number) => {
     const mine = car.current.progress;
@@ -474,14 +483,21 @@ export function CircuitRacerGame() {
         <button className={styles.brake} type="button" aria-label="Brake" {...pedalProps("brake")}>
           Brake
         </button>
-        <button className={styles.gas} type="button" aria-label="Gas" {...pedalProps("gas")}>
-          Gas
+        <button
+          className={`${styles.gas} ${gasOn ? styles.gasOn : ""}`}
+          type="button"
+          role="checkbox"
+          aria-checked={gasOn}
+          aria-label="Gas"
+          onPointerDown={toggleGas}
+        >
+          {gasOn ? "✓ Gas" : "Gas"}
         </button>
       </div>
     );
 
     return () => setHud(null);
-  }, [best, label, lap, place, playing, result, seconds, setHud, trackIndex]);
+  }, [best, gasOn, label, lap, place, playing, result, seconds, setHud, trackIndex]);
 
   const startSpot = startCar(track);
 

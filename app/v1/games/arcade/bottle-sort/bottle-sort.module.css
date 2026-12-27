@@ -53,6 +53,72 @@
   cursor: default;
 }
 
+.powerups {
+  position: fixed;
+  left: 16px;
+  bottom: 18px;
+  z-index: 7;
+  display: flex;
+  flex-wrap: wrap-reverse;
+  gap: 10px;
+  max-width: calc(100% - 160px);
+  pointer-events: none;
+}
+
+.power {
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: #0099ff;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 4px 4px 0 #b4c0ce;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.power:disabled {
+  background: #9aa3ad;
+  cursor: default;
+}
+
+.bonusInfo {
+  position: fixed;
+  top: 88px;
+  left: 16px;
+  color: #456;
+  font-size: 18px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.collect {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  z-index: 7;
+  transform: translateX(-50%);
+  height: 56px;
+  padding: 0 28px;
+  border: 0;
+  background: #00cc44;
+  color: #fff;
+  font-size: 20px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 6px 6px 0 #b4c0ce;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
 .gameOver {
   position: fixed;
   inset: 0;

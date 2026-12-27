@@ -112,7 +112,8 @@ function stateKey(bottles: Bottle[]) {
     .join("|");
 }
 
-function isSolvable(start: Bottle[]) {
+// onLimit is the answer given when the search gives up before finishing.
+export function isSolvable(start: Bottle[], onLimit = false) {
   const seen = new Set<string>();
   const open = [start];
   while (open.length) {
@@ -121,7 +122,7 @@ function isSolvable(start: Bottle[]) {
     const key = stateKey(bottles);
     if (seen.has(key)) continue;
     seen.add(key);
-    if (seen.size > SOLVE_LIMIT) return false;
+    if (seen.size > SOLVE_LIMIT) return onLimit;
     for (let from = 0; from < bottles.length; from += 1) {
       for (let to = 0; to < bottles.length; to += 1) {
         if (!isUseful(bottles, from, to)) continue;
@@ -170,4 +171,22 @@ export function revealTop(hidden: number[], bottles: Bottle[], from: number) {
   return hidden.map((count, index) =>
     index === from ? Math.min(count, Math.max(0, bottles[index].length - 1)) : count
   );
+}
+
+// Shuffles the layers of every unsorted bottle between them. Each bottle keeps its fill height,
+// so hidden counts stay valid.
+export function mixBottles({ bottles, hidden }: Level): Level {
+  const loose = bottles.map((bottle) => bottle.length > 0 && !isSorted(bottle));
+  const units = bottles.flatMap((bottle, index) => (loose[index] ? bottle : []));
+  let next = bottles;
+  for (let attempt = 0; attempt < DEAL_TRIES; attempt += 1) {
+    const pool = shuffle([...units]);
+    next = bottles.map((bottle, index) => (loose[index] ? pool.splice(0, bottle.length) : bottle));
+    if (isSolvable(next, true)) break;
+  }
+  return { bottles: next, hidden };
+}
+
+export function addBottle({ bottles, hidden }: Level): Level {
+  return { bottles: [...bottles, []], hidden: [...hidden, 0] };
 }

@@ -370,8 +370,30 @@ export function GardenPlot({
   );
 }
 
-export function OpenSign({ state, onPress }: { state: "closed" | "ready" | "open"; onPress: () => void }) {
+export function OpenSign({
+  state,
+  onPress,
+  onClose,
+}: {
+  state: "closed" | "ready" | "open";
+  onPress: () => void;
+  onClose: () => void;
+}) {
   const position: [number, number, number] = [1.9, 0.72, BACK_WALL_Z + 0.16];
+  if (state === "open") {
+    return (
+      <Button3D
+        args={[1.7, 0.42, 0.1]}
+        position={position}
+        color="#7dce82"
+        ink="#123"
+        label="CLOSE FOR TODAY"
+        fontSize={0.15}
+        onPress={onClose}
+      />
+    );
+  }
+
   if (state === "ready") {
     return (
       <Button3D

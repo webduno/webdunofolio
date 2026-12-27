@@ -12,16 +12,21 @@ import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import {
   CAPACITY,
   LIQUIDS,
+  addBottle,
   canPour,
   hasMoves,
+  isSolvable,
   isSolved,
   makeLevel,
+  mixBottles,
   pour,
   revealTop,
   stageFor,
   type Bottle,
   type Level,
 } from "./bottleSortLogic";
+import { BottleBowling } from "./BottleBowling";
+import type { Prize } from "./bottleBowlingLogic";
 import styles from "./bottle-sort.module.css";
 
 const UNIT = 0.42;
@@ -40,10 +45,13 @@ const POUR_TIME = 0.75;
 const TRANSFER_AT = 0.4;
 const CLEAR_DELAY = 1.1;
 const RESETS = 3;
+const POWERUPS = { undo: 5, mix: 1, bottle: 1 };
+const BONUS_EVERY = 3;
 const GLASS = "#b4c0ce";
 const HIDDEN = "#1b1f24";
 
 type Phase = "start" | "play" | "over";
+type Powerups = typeof POWERUPS;
 type Pour = { from: number; to: number; timer: number; done: boolean };
 type Layout = { slots: [number, number][]; width: number; height: number; centerY: number };
 type View = {
@@ -208,6 +216,8 @@ export function BottleSortGame() {
   const clearTimer = useRef(0);
   const levelRef = useRef(1);
   const resetsRef = useRef(RESETS);
+  const powersRef = useRef<Powerups>(POWERUPS);
+  const historyRef = useRef<Level[]>([]);
   const scoreRef = useRef(0);
   const playingRef = useRef(false);
   const [board, setBoard] = useState<Level>(() => makeLevel(1));
@@ -215,6 +225,9 @@ export function BottleSortGame() {
   const [selected, setSelected] = useState<number | null>(null);
   const [level, setLevel] = useState(1);
   const [resets, setResets] = useState(RESETS);
+  const [powers, setPowers] = useState<Powerups>(POWERUPS);
+  const [canUndo, setCanUndo] = useState(false);
+  const [bonus, setBonus] = useState(false);
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -236,11 +249,28 @@ export function BottleSortGame() {
     setSelected(index);
   };
 
+  const setHistory = (next: Level[]) => {
+    historyRef.current = next;
+    setCanUndo(next.length > 0);
+  };
+
+  const spendPower = (kind: keyof Powerups) => {
+    powersRef.current = { ...powersRef.current, [kind]: powersRef.current[kind] - 1 };
+    setPowers(powersRef.current);
+  };
+
+  const canRecover = () => {
+    const power = powersRef.current;
+    if (resetsRef.current > 0 || power.mix > 0 || power.bottle > 0) return true;
+    return power.undo > 0 && historyRef.current.length > 0;
+  };
+
   const dealLevel = (nextLevel: number) => {
     const next = makeLevel(nextLevel);
     levelRef.current = nextLevel;
     levelStart.current = next;
     pourRef.current = null;
+    setHistory([]);
     select(null);
     setLevel(nextLevel);
     showBoard(next);
@@ -262,17 +292,20 @@ export function BottleSortGame() {
   const startGame = () => {
     scoreRef.current = 0;
     resetsRef.current = RESETS;
+    powersRef.current = POWERUPS;
     clearTimer.current = 0;
     playingRef.current = true;
     dealLevel(1);
     setScore(0);
     setResets(RESETS);
+    setPowers(POWERUPS);
+    setBonus(true);
     setGameOver(false);
     setPlaying(true);
     showSnackbar("Tap a bottle, then tap where to pour");
   };
 
-  const endGame = () => {
+  const endGame = (message = "No moves left") => {
     playingRef.current = false;
     pourRef.current = null;
     select(null);
@@ -280,7 +313,12 @@ export function BottleSortGame() {
     setPlaying(false);
     setGameOver(true);
     playSoundEffect("/v1/sfx/short/badbip.wav");
-    showSnackbar("No moves left");
+    showSnackbar(message);
+  };
+
+  const giveUp = () => {
+    if (!playingRef.current || pourRef.current || clearTimer.current > 0) return;
+    endGame("You gave up");
   };
 
   const resetLevel = () => {
@@ -288,9 +326,60 @@ export function BottleSortGame() {
     if (resetsRef.current <= 0) return;
     resetsRef.current -= 1;
     setResets(resetsRef.current);
+    setHistory([]);
     select(null);
     showBoard(levelStart.current);
     showSnackbar(`Level reset. ${resetsRef.current} left`);
+  };
+
+  const undoStep = () => {
+    if (!playingRef.current || pourRef.current || clearTimer.current > 0) return;
+    const previous = historyRef.current[historyRef.current.length - 1];
+    if (powersRef.current.undo <= 0 || !previous) return;
+    spendPower("undo");
+    setHistory(historyRef.current.slice(0, -1));
+    select(null);
+    showBoard(previous);
+    showSnackbar(`Undo. ${powersRef.current.undo} left`);
+  };
+
+  const mixColors = () => {
+    if (!playingRef.current || pourRef.current || clearTimer.current > 0) return;
+    if (powersRef.current.mix <= 0) return;
+    spendPower("mix");
+    setHistory([]);
+    select(null);
+    showBoard(mixBottles(boardRef.current));
+    showSnackbar("Colors mixed");
+    settlePour();
+  };
+
+  const addSpare = () => {
+    if (!playingRef.current || pourRef.current || clearTimer.current > 0) return;
+    if (powersRef.current.bottle <= 0) return;
+    spendPower("bottle");
+    setHistory(historyRef.current.map(addBottle));
+    levelStart.current = addBottle(levelStart.current);
+    select(null);
+    showBoard(addBottle(boardRef.current));
+    showSnackbar("Extra bottle added");
+  };
+
+  const finishBonus = (prize: Prize) => {
+    if (!playingRef.current) return;
+    const power = powersRef.current;
+    powersRef.current = {
+      undo: power.undo + prize.undo,
+      mix: power.mix + prize.mix,
+      bottle: power.bottle + prize.bottle,
+    };
+    setPowers(powersRef.current);
+    resetsRef.current += prize.reset;
+    setResets(resetsRef.current);
+    scoreRef.current += prize.score;
+    setScore(scoreRef.current);
+    setBonus(false);
+    dealLevel(levelRef.current + 1);
   };
 
   const tapBottle = (index: number) => {
@@ -314,6 +403,7 @@ export function BottleSortGame() {
     }
 
     select(null);
+    setHistory([...historyRef.current, boardRef.current]);
     pourRef.current = { from: picked, to: index, timer: 0, done: false };
   };
 
@@ -327,12 +417,17 @@ export function BottleSortGame() {
       return;
     }
 
-    if (hasMoves(current)) return;
-    if (resetsRef.current > 0) {
-      showSnackbar("Stuck. Tap Reset to try again", 2600);
+    if (canRecover()) {
+      if (hasMoves(current)) return;
+      showSnackbar("Stuck. Use Reset or a power-up", 2600);
       return;
     }
-    endGame();
+    if (!hasMoves(current)) {
+      endGame();
+      return;
+    }
+    if (isSolvable(current, true)) return;
+    endGame("No way to solve this board");
   };
 
   useFrame((_, delta) => {
@@ -341,7 +436,13 @@ export function BottleSortGame() {
 
     if (clearTimer.current > 0) {
       clearTimer.current -= dt;
-      if (clearTimer.current <= 0) dealLevel(levelRef.current + 1);
+      if (clearTimer.current > 0) return;
+      if (levelRef.current % BONUS_EVERY === 0) {
+        select(null);
+        setBonus(true);
+        return;
+      }
+      dealLevel(levelRef.current + 1);
       return;
     }
 
@@ -377,7 +478,7 @@ export function BottleSortGame() {
       return () => setHud(null);
     }
 
-    if (!playing) return;
+    if (!playing || bonus) return;
 
     const stage = stageFor(level);
     const levelTag = stage.mystery ? "Hidden" : stage.spare === 1 ? "1 spare" : null;
@@ -392,53 +493,81 @@ export function BottleSortGame() {
           Level {level}
           {levelTag && <span className={styles.levelTag}>{levelTag}</span>}
         </div>
-        <button
-          className={styles.reset}
-          type="button"
-          disabled={resets <= 0}
-          onClick={resetLevel}
-        >
-          Reset {resets}
-        </button>
+        <div className={styles.powerups}>
+          <button
+            className={styles.power}
+            type="button"
+            disabled={powers.undo <= 0 || !canUndo}
+            onClick={undoStep}
+          >
+            Undo {powers.undo}
+          </button>
+          <button className={styles.power} type="button" disabled={powers.mix <= 0} onClick={mixColors}>
+            Mix {powers.mix}
+          </button>
+          <button
+            className={styles.power}
+            type="button"
+            disabled={powers.bottle <= 0}
+            onClick={addSpare}
+          >
+            + Bottle {powers.bottle}
+          </button>
+        </div>
+        {resets > 0 ? (
+          <button className={styles.reset} type="button" onClick={resetLevel}>
+            Reset {resets}
+          </button>
+        ) : (
+          <button className={styles.reset} type="button" onClick={giveUp}>
+            Give up
+          </button>
+        )}
       </div>
     );
     return () => setHud(null);
-  }, [best, gameOver, level, playing, resets, score, setHud]);
+  }, [best, bonus, canUndo, gameOver, level, playing, powers, resets, score, setHud]);
 
   return (
     <>
       {phase === "start" ? <GameHud score={0} best={best} playing={false} prompt="Sort" /> : null}
-      <SortCamera phase={phase} layout={layout} />
       <SolidBox args={[floorWidth + 8, 0.2, 9]} color="#e8d2b0" position={[0, -0.1, 0.6]} />
-      {shelfRows.map((y) => (
-        <SolidBox
-          key={y}
-          args={[floorWidth, 0.16, 1.1]}
-          color="#9aa3ad"
-          position={[0, y - 0.08, 0]}
-        />
-      ))}
-      {shelfRows.length > 0 &&
-        [-1, 1].map((side) => (
-          <SolidBox
-            key={side}
-            args={[0.16, shelfRows[0], 0.16]}
-            color="#9aa3ad"
-            position={[side * (floorWidth / 2 - 0.08), shelfRows[0] / 2, -0.47]}
-          />
-        ))}
-      {bottles.map((bottle, index) => (
-        <BottleView
-          key={index}
-          index={index}
-          bottle={bottle}
-          hidden={board.hidden[index] ?? 0}
-          slots={layout.slots}
-          lifted={selected === index}
-          pourRef={pourRef}
-          onTap={tapBottle}
-        />
-      ))}
+      {bonus ? (
+        <BottleBowling score={score} best={best} onDone={finishBonus} />
+      ) : (
+        <>
+          <SortCamera phase={phase} layout={layout} />
+          {shelfRows.map((y) => (
+            <SolidBox
+              key={y}
+              args={[floorWidth, 0.16, 1.1]}
+              color="#9aa3ad"
+              position={[0, y - 0.08, 0]}
+            />
+          ))}
+          {shelfRows.length > 0 &&
+            [-1, 1].map((side) => (
+              <SolidBox
+                key={side}
+                args={[0.16, shelfRows[0], 0.16]}
+                color="#9aa3ad"
+                position={[side * (floorWidth / 2 - 0.08), shelfRows[0] / 2, -0.47]}
+              />
+            ))}
+          {bottles.map((bottle, index) => (
+            <BottleView
+              key={index}
+              index={index}
+              bottle={bottle}
+              hidden={board.hidden[index] ?? 0}
+              slots={layout.slots}
+              lifted={selected === index}
+              pourRef={pourRef}
+              onTap={tapBottle}
+            />
+          ))}
+        </>
+      )}
       {phase === "start" && (
         <>
           <SolidBox
