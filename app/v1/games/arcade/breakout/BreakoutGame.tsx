@@ -10,6 +10,9 @@ import { Cabinet } from "@/components/v1/Cabinet";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
+import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
+
+const GAME_ID = "breakout";
 
 const TABLE = { minX: -1, maxX: 1, minY: -0.7, maxY: 0.7 };
 const PADDLE = { w: 0.42, h: 0.1, y: 0.75, speed: 0.05 };
@@ -91,7 +94,7 @@ export function BreakoutGame() {
   const drag = useRef<{ startX: number; startPaddle: number } | null>(null);
   const bricksRef = useRef<Brick[]>(makeBricks());
   const [score, setScore] = useState(0);
-  const [best, setBest] = useState(0);
+  const [best, setBest] = useState(() => readGameRecord(GAME_ID)?.best || 0);
   const [lives, setLives] = useState(3);
   const [level, setLevel] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -163,7 +166,11 @@ export function BreakoutGame() {
   const endGame = (message: string) => {
     playingRef.current = false;
     setOrbitLocked(false);
-    setBest((current) => keepBest(current, scoreRef.current));
+    const record = readGameRecord(GAME_ID);
+    const nextBest = keepBest(record?.best || 0, scoreRef.current);
+    const nextProgress = Math.max(record?.progress || 0, levelRef.current + 1);
+    writeGameRecord(GAME_ID, { best: nextBest, progress: nextProgress });
+    setBest(nextBest);
     setPlaying(false);
     playSoundEffect("/v1/sfx/short/badbip.wav");
     showSnackbar(message);

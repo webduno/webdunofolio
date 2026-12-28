@@ -259,6 +259,15 @@ export const V1_GAMES: V1Game[] = [
     parts: ["r3f-stage", "capsule", "spawner", "keyboard", "solid-box", "pointer", "game-hud"],
     status: "playable",
   },
+  {
+    id: "ball-serpent",
+    title: "Ball Serpent",
+    category: "arcade",
+    stack: "r3f",
+    href: "/v1/games/arcade/ball-serpent",
+    parts: ["r3f-stage", "ball", "pointer", "game-hud", "storage"],
+    status: "playable",
+  },
 ];
 
 export const V1_PARTS = [

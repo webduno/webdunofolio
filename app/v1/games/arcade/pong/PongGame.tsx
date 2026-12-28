@@ -1,18 +1,40 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Plane, Vector3, type Mesh } from "three";
-import { clamp, keepBest } from "@/lib/v1/math/scalar.js";
+import { clamp, keepBest, randRange } from "@/lib/v1/math/scalar.js";
 import { overlaps2 } from "@/lib/v1/math/aabb.js";
 import { Cabinet } from "@/components/v1/Cabinet";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
+import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
+import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
+import styles from "./pong.module.css";
+
+const GAME_ID = "pong";
 
 const TABLE = { minX: -1, maxX: 1, minY: -0.7, maxY: 0.7 };
 const PADDLE = { w: 0.3, h: 0.1, y: 0.75, speed: 0.05 };
 const BALL = { size: 0.1, speed: 0.005 };
+
+type Difficulty = "easy" | "medium" | "hard";
+type DifficultySettings = {
+  label: string;
+  ballSpeed: number;
+  rivalWidth: number;
+  rivalSpeed: number;
+  rivalError: number;
+};
+
+const DIFFICULTIES: Record<Difficulty, DifficultySettings> = {
+  easy: { label: "Easy", ballSpeed: 0.0036, rivalWidth: 0.2, rivalSpeed: 0.012, rivalError: 0.55 },
+  medium: { label: "Medium", ballSpeed: 0.005, rivalWidth: 0.3, rivalSpeed: 0.03, rivalError: 0.3 },
+  hard: { label: "Hard", ballSpeed: 0.0075, rivalWidth: 0.38, rivalSpeed: 0.055, rivalError: 0.12 },
+};
+const DIFFICULTY_ORDER: Difficulty[] = ["easy", "medium", "hard"];
+
 const MIN_VX = 0.012;
 const MAX_FLATNESS = 2;
 const PLAY_PLANE = new Plane(new Vector3(0, 0, 1), 1);
@@ -36,31 +58,32 @@ function keepPlayableAngle(ball: BallState, fallbackVxSign = 1) {
   ball.vy = vySign * minVy;
 }
 
-function serveBall(): BallState {
+function serveBall(settings: DifficultySettings): BallState {
   const ball = {
     x: 0,
     y: 0,
     vx: withMinVx((Math.random() - 0.5) / 10, Math.random() < 0.5 ? -1 : 1),
-    vy: BALL.speed,
+    vy: settings.ballSpeed,
   };
   keepPlayableAngle(ball);
   return ball;
 }
 
-function hitPaddle(ball: BallState, x: number, y: number) {
+function hitPaddle(ball: BallState, x: number, y: number, width = PADDLE.w) {
   return overlaps2(
     { x: ball.x - BALL.size * 0.5, y: ball.y - BALL.size * 0.5, w: BALL.size, h: BALL.size },
-    { x: x - PADDLE.w * 0.5, y: y - PADDLE.h * 0.5, w: PADDLE.w, h: PADDLE.h }
+    { x: x - width * 0.5, y: y - PADDLE.h * 0.5, w: width, h: PADDLE.h }
   );
 }
 
 export function PongGame() {
   const { playSoundEffect, showSnackbar, setOrbitLocked } = useGameCore();
+  const setHud = useGameHudSetter();
   const { moveLeft, moveRight } = useKeyboardControls();
   const ballMesh = useRef<Mesh>(null);
   const playerMesh = useRef<Mesh>(null);
   const computerMesh = useRef<Mesh>(null);
-  const ball = useRef<BallState>(serveBall());
+  const ball = useRef<BallState>(serveBall(DIFFICULTIES.medium));
   const playerX = useRef(0);
   const computerX = useRef(0);
   const scoreRef = useRef(0);
@@ -70,8 +93,10 @@ export function PongGame() {
   const lastPointer = useRef({ x: 0, y: 0 });
   const drag = useRef<{ startX: number; startPaddle: number } | null>(null);
   const [score, setScore] = useState(0);
-  const [best, setBest] = useState(0);
+  const [best, setBest] = useState(() => readGameRecord(GAME_ID)?.best || 0);
   const [playing, setPlaying] = useState(false);
+  const [difficulty, setDifficulty] = useState<Difficulty>("medium");
+  const difficultyRef = useRef<Difficulty>("medium");
 
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent) => {
@@ -103,7 +128,7 @@ export function PongGame() {
   }, [setOrbitLocked]);
 
   const startGame = () => {
-    ball.current = serveBall();
+    ball.current = serveBall(DIFFICULTIES[difficultyRef.current]);
     playerX.current = 0;
     computerX.current = 0;
     scoreRef.current = 0;
@@ -117,11 +142,45 @@ export function PongGame() {
   const endGame = () => {
     playingRef.current = false;
     setOrbitLocked(false);
-    setBest((current) => keepBest(current, scoreRef.current));
+    const nextBest = keepBest(readGameRecord(GAME_ID)?.best || 0, scoreRef.current);
+    writeGameRecord(GAME_ID, { best: nextBest, progress: nextBest });
+    setBest(nextBest);
     setPlaying(false);
     playSoundEffect("/v1/sfx/short/badbip.wav");
     showSnackbar("Game over");
   };
+
+  useLayoutEffect(() => {
+    if (playing) {
+      setHud(
+        <div className={styles.difficultyTag}>{DIFFICULTIES[difficulty].label}</div>
+      );
+      return () => setHud(null);
+    }
+
+    setHud(
+      <div className={styles.difficultyPicker} aria-label="Difficulty">
+        <span className={styles.difficultyLabel}>Difficulty</span>
+        {DIFFICULTY_ORDER.map((option) => (
+          <button
+            key={option}
+            type="button"
+            aria-pressed={option === difficulty}
+            className={`${styles.difficultyButton} ${
+              option === difficulty ? styles.difficultyButtonSelected : ""
+            }`}
+            onClick={() => {
+              difficultyRef.current = option;
+              setDifficulty(option);
+            }}
+          >
+            {DIFFICULTIES[option].label}
+          </button>
+        ))}
+      </div>
+    );
+    return () => setHud(null);
+  }, [difficulty, playing, setHud]);
 
   useFrame((state, delta) => {
     const step = Math.min(delta, 1 / 30) * 60;
@@ -157,6 +216,22 @@ export function PongGame() {
       }
 
       const next = ball.current;
+      const settings = DIFFICULTIES[difficultyRef.current];
+      const rivalHalfWidth = settings.rivalWidth * 0.5;
+      const rivalMinX = TABLE.minX + rivalHalfWidth;
+      const rivalMaxX = TABLE.maxX - rivalHalfWidth;
+      const rivalTargetX = clamp(
+        next.x + randRange(-settings.rivalError, settings.rivalError),
+        rivalMinX,
+        rivalMaxX
+      );
+      const rivalDelta = clamp(
+        rivalTargetX - computerX.current,
+        -settings.rivalSpeed * step,
+        settings.rivalSpeed * step
+      );
+      computerX.current = clamp(computerX.current + rivalDelta, rivalMinX, rivalMaxX);
+
       next.x += next.vx * step;
       next.y += next.vy * step;
 
@@ -168,7 +243,11 @@ export function PongGame() {
       if (next.y > TABLE.maxY) {
         next.y = TABLE.maxY;
         next.vy = -Math.abs(next.vy);
-        computerX.current = clamp(next.x, TABLE.minX, TABLE.maxX);
+      }
+
+      if (next.vy > 0 && hitPaddle(next, computerX.current, PADDLE.y, settings.rivalWidth)) {
+        next.y = PADDLE.y - PADDLE.h * 0.5 - BALL.size * 0.5;
+        next.vy = -Math.abs(next.vy);
       }
 
       if (next.vy < 0 && hitPaddle(next, playerX.current, -PADDLE.y)) {
@@ -194,7 +273,12 @@ export function PongGame() {
     <Cabinet score={score} best={best} playing={playing} onStart={startGame}>
       <SolidBox ref={ballMesh} args={[BALL.size, BALL.size, BALL.size]} color="#00ff00" scale={0.9} />
       <SolidBox ref={playerMesh} args={[PADDLE.w, PADDLE.h, 0.1]} color="#ff9900" position={[0, -PADDLE.y, 0]} />
-      <SolidBox ref={computerMesh} args={[PADDLE.w, PADDLE.h, 0.1]} color="#ff0000" position={[0, PADDLE.y, 0]} />
+      <SolidBox
+        ref={computerMesh}
+        args={[DIFFICULTIES[difficulty].rivalWidth, PADDLE.h, 0.1]}
+        color="#ff0000"
+        position={[0, PADDLE.y, 0]}
+      />
     </Cabinet>
   );
 }
