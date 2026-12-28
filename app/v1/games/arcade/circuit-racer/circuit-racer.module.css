@@ -206,3 +206,80 @@
   box-shadow: 6px 6px 0 #b4c0ce;
   -webkit-touch-callout: none;
 }
+
+.modeHud {
+  position: fixed;
+  z-index: 7;
+  display: flex;
+  gap: 8px;
+  font-family: "Segoe UI", sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.modeTop {
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.modeBottom {
+  left: 50%;
+  bottom: 148px;
+  transform: translateX(-50%);
+}
+
+.modeButton {
+  pointer-events: auto;
+  border: 0;
+  background: rgba(255, 255, 255, 0.85);
+  color: #123;
+  padding: 8px 14px;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 3px 3px 0 #b4c0ce;
+  -webkit-touch-callout: none;
+}
+
+.modeButtonOn {
+  background: #0099ff;
+  color: #fff;
+}
+
+.modePractice {
+  position: fixed;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #00b300;
+  font-size: 18px;
+  font-family: "Segoe UI", sans-serif;
+  font-weight: 700;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.lore {
+  margin-top: 6px;
+  max-width: 340px;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.85);
+  color: #456;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.chapterTag {
+  top: 52px;
+  left: 16px;
+  color: #123;
+  font-family: "Segoe UI", sans-serif;
+  font-size: 14px;
+  font-weight: 700;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}

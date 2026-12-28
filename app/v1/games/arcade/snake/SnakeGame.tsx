@@ -6,6 +6,7 @@ import { Text } from "@react-three/drei";
 import type { PerspectiveCamera, Vector3 } from "three";
 import { keepBest, pick, toScore } from "@/lib/v1/math/scalar.js";
 import { overlaps2 } from "@/lib/v1/math/aabb.js";
+import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
@@ -21,6 +22,7 @@ const VIEW_HALF_WIDTH = 4.2;
 const PORTRAIT_ASPECT = 0.8;
 const PORTRAIT_SHIFT = 2.6;
 const SCORE_SIDE_X = 2.1;
+const GAME_ID = "snake";
 
 type Cell = { x: number; z: number };
 type Dir = { x: number; z: number };
@@ -56,6 +58,60 @@ const LEVELS: Cell[][] = [
     ...rect(2, 8, 2, 10),
     ...rect(11, 3, 11, 5),
     ...rect(11, 8, 11, 10),
+  ],
+  [
+    ...rect(1, 1, 3, 1),
+    ...rect(1, 2, 1, 4),
+    ...rect(10, 1, 12, 1),
+    ...rect(12, 2, 12, 4),
+    ...rect(1, 12, 3, 12),
+    ...rect(1, 9, 1, 11),
+    ...rect(10, 12, 12, 12),
+    ...rect(12, 9, 12, 11),
+    ...rect(6, 3, 7, 4),
+    ...rect(6, 9, 7, 10),
+  ],
+  [
+    ...rect(2, 3, 5, 3),
+    ...rect(8, 5, 11, 5),
+    ...rect(2, 8, 5, 8),
+    ...rect(8, 10, 11, 10),
+    ...rect(6, 1, 7, 1),
+    ...rect(6, 12, 7, 12),
+  ],
+  [
+    ...rect(6, 2, 7, 2),
+    ...rect(4, 4, 5, 4),
+    ...rect(8, 4, 9, 4),
+    ...rect(2, 5, 2, 8),
+    ...rect(11, 5, 11, 8),
+    ...rect(4, 9, 5, 9),
+    ...rect(8, 9, 9, 9),
+    ...rect(6, 11, 7, 11),
+  ],
+  [
+    ...rect(2, 2, 3, 2),
+    ...rect(6, 2, 7, 2),
+    ...rect(10, 2, 11, 2),
+    ...rect(4, 5, 5, 5),
+    ...rect(8, 5, 9, 5),
+    ...rect(4, 8, 5, 8),
+    ...rect(8, 8, 9, 8),
+    ...rect(2, 11, 3, 11),
+    ...rect(6, 11, 7, 11),
+    ...rect(10, 11, 11, 11),
+  ],
+  [
+    ...rect(2, 2, 5, 2),
+    ...rect(8, 2, 11, 2),
+    ...rect(6, 4, 7, 5),
+    ...rect(2, 5, 2, 6),
+    ...rect(11, 5, 11, 6),
+    ...rect(2, 8, 2, 9),
+    ...rect(11, 8, 11, 9),
+    ...rect(6, 8, 7, 9),
+    ...rect(2, 11, 5, 11),
+    ...rect(8, 11, 11, 11),
   ],
 ];
 
@@ -136,10 +192,10 @@ type ScoreLabelProps = { label: string; value: number; color: string; x: number;
 function ScoreLabel({ label, value, color, x, z }: ScoreLabelProps) {
   return (
     <group position={[x, 0.08, z]}>
-      <Text color={color} fontSize={0.2} position={[0, 0, -0.32]} rotation={[-Math.PI / 2, 0, 0]}>
+      <Text color={color} fontSize={0.2} anchorX="center" position={[0, 0, -0.34]} rotation={[-Math.PI / 2, 0, 0]}>
         {label}
       </Text>
-      <Text color={color} fontSize={0.42} position={[0, 0, 0.08]} rotation={[-Math.PI / 2, 0, 0]}>
+      <Text color={color} fontSize={0.42} anchorX="center" position={[0, 0, 0.1]} rotation={[-Math.PI / 2, 0, 0]}>
         {String(value)}
       </Text>
     </group>
@@ -215,7 +271,9 @@ export function SnakeGame() {
     playingRef.current = false;
     scoreRef.current = finalScore;
     setScore(finalScore);
-    setBest((current) => keepBest(current, finalScore));
+    const nextBest = keepBest(readGameRecord(GAME_ID)?.best || 0, finalScore);
+    writeGameRecord(GAME_ID, { best: nextBest, progress: finalScore });
+    setBest(nextBest);
     setPlaying(false);
     setGameOver(true);
     playSoundEffect("/v1/sfx/short/badbip.wav");
@@ -289,7 +347,30 @@ export function SnakeGame() {
     </button>
   );
 
+  useEffect(() => {
+    const record = readGameRecord(GAME_ID);
+    if (record?.best) setBest(record.best);
+  }, []);
+
   useLayoutEffect(() => {
+    if (gameOver) {
+      setHud(
+        <div
+          className={styles.gameOver}
+          style={{ backdropFilter: "blur(2px)", WebkitBackdropFilter: "blur(2px)" }}
+        >
+          <p className={styles.gameOverTitle}>Game over</p>
+          <p className={styles.gameOverFinalLabel}>Final score</p>
+          <p className={styles.gameOverScore}>{toScore(score)}</p>
+          {best > 0 && <p className={styles.gameOverBest}>Best {toScore(best)}</p>}
+          <button className={styles.restart} type="button" onClick={startGame}>
+            Restart
+          </button>
+        </div>
+      );
+      return () => setHud(null);
+    }
+
     if (!playing) {
       setHud(null);
       return;
@@ -305,7 +386,7 @@ export function SnakeGame() {
     );
 
     return () => setHud(null);
-  }, [playing, setHud]);
+  }, [best, gameOver, playing, score, setHud]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
@@ -389,30 +470,32 @@ export function SnakeGame() {
         position={[0, 0.28, board / 2 + 1.15]}
         onClick={handleStart}
       />
-      {!playing && (
+      {!playing && !gameOver && (
         <Text
           color="#0099ff"
           fontSize={0.24}
+          anchorX="center"
           position={[0, 0.08, board / 2 + 1.95]}
           rotation={[-Math.PI / 2, 0, 0]}
           onClick={handleStart}
         >
-          {gameOver ? "Click the BLUE Button to Play Again" : "Click the BLUE Button to Play"}
+          Click the BLUE Button to Play
         </Text>
       )}
       {playing && (
         <Text
           color="#9aa3ad"
           fontSize={0.24}
+          anchorX="center"
           position={[0, 0.08, board / 2 + 1.95]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
           {`LEVEL ${level + 1}`}
         </Text>
       )}
-      {(playing || gameOver) && (
+      {playing && (
         <ScoreLabel
-          label={gameOver ? "FINAL" : "SCORE"}
+          label="SCORE"
           value={toScore(score)}
           color="#0099ff"
           x={-SCORE_SIDE_X}

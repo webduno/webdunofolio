@@ -5,6 +5,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
 import { Vector3, type Group, type Mesh, type PerspectiveCamera } from "three";
 import { clamp, damp, keepBest, pick, toScore } from "@/lib/v1/math/scalar.js";
+import { migrateLegacyGame, readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { GameHud } from "@/components/v1/GameHud";
 import { Button3D } from "@/components/v1/Button3D";
 import { SolidBox } from "@/components/v1/SolidBox";
@@ -135,47 +136,34 @@ function freshShop(): Shop {
   return { day: 1, cash: START_CASH, rep: START_REP, score: 0, stock: emptyStock(), prices: fairPrices() };
 }
 
-const SAVE_KEY = "corner-shop-save";
-const BEST_KEY = "corner-shop-best";
+const GAME_ID = "corner-shop";
 type Save = { shop: Shop; tip: number };
+
+function prepareStorage() {
+  migrateLegacyGame(GAME_ID, { saveKey: "corner-shop-save", bestKey: "corner-shop-best" });
+}
 
 // Only morning snapshots are saved, so a refresh mid-day restarts that day's morning.
 function loadSave(): Save | null {
-  try {
-    const raw = window.localStorage.getItem(SAVE_KEY);
-    if (!raw) return null;
-    const save = JSON.parse(raw) as Partial<Save>;
-    const saved = save.shop;
-    if (!saved || typeof saved.day !== "number") return null;
-    return {
-      tip: Number(save.tip) || 0,
-      shop: {
-        ...freshShop(),
-        ...saved,
-        stock: { ...emptyStock(), ...saved.stock },
-        prices: { ...fairPrices(), ...saved.prices },
-      },
-    };
-  } catch {
-    return null;
-  }
+  prepareStorage();
+  const save = readGameRecord<Save>(GAME_ID)?.save;
+  if (!save) return null;
+  const saved = save.shop;
+  if (!saved || typeof saved.day !== "number") return null;
+  return {
+    tip: Number(save.tip) || 0,
+    shop: {
+      ...freshShop(),
+      ...saved,
+      stock: { ...emptyStock(), ...saved.stock },
+      prices: { ...fairPrices(), ...saved.prices },
+    },
+  };
 }
 
 function loadBest() {
-  try {
-    return Number(window.localStorage.getItem(BEST_KEY)) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-function writeStorage(key: string, value: string | null) {
-  try {
-    if (value === null) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, value);
-  } catch {
-    // Storage can be full or blocked. Progress just won't persist.
-  }
+  prepareStorage();
+  return readGameRecord(GAME_ID)?.best || 0;
 }
 
 function cameraView(phase: Phase, aspect: number): View {
@@ -807,15 +795,15 @@ export function CornerShopGame() {
 
   useEffect(() => {
     if (phase === "over") {
-      writeStorage(SAVE_KEY, null);
+      writeGameRecord(GAME_ID, { save: null, progress: view.day });
       return;
     }
     if (phase !== "morning") return;
-    writeStorage(SAVE_KEY, JSON.stringify({ shop: view, tip } satisfies Save));
+    writeGameRecord(GAME_ID, { save: { shop: view, tip } satisfies Save, progress: view.day });
   }, [phase, tip, view]);
 
   useEffect(() => {
-    if (best > 0) writeStorage(BEST_KEY, String(best));
+    if (best > 0) writeGameRecord(GAME_ID, { best });
   }, [best]);
 
   useLayoutEffect(() => {

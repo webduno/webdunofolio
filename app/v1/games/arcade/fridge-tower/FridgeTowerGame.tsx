@@ -5,6 +5,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
 import type { Group, PerspectiveCamera } from "three";
 import { clamp, keepBest, lerp, toScore } from "@/lib/v1/math/scalar.js";
+import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
@@ -44,6 +45,33 @@ type Enemy = {
   path: Cell[];
   index: number;
 };
+
+const GAME_ID = "fridge-tower";
+const SAVE_EVERY = 1;
+
+type FridgeSave = {
+  score: number;
+  wave: number;
+  iceCount: number;
+  shrimps: Shrimp[];
+  ice: IceCube[];
+  enemies: Enemy[];
+  nextId: number;
+  fastTimer: number;
+  slowTimer: number;
+  waveTimer: number;
+  spawnQueue: number[];
+  freezing: boolean;
+  freezeAge: number;
+  freezeDuration: number;
+  heat: number;
+};
+
+function isFridgeSave(value: unknown): value is FridgeSave {
+  if (!value || typeof value !== "object") return false;
+  const save = value as Partial<FridgeSave>;
+  return Array.isArray(save.shrimps) && Array.isArray(save.ice) && Array.isArray(save.enemies);
+}
 
 function cellPos(x: number, y: number): [number, number, number] {
   return [(x - 6) * CELL, 0.08, (y - 6) * CELL];
@@ -339,6 +367,7 @@ export function FridgeTowerGame() {
   const freezeAgeRef = useRef(0);
   const freezeDurationRef = useRef(FREEZE_MIN);
   const heatRef = useRef(0);
+  const saveAgeRef = useRef(0);
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -365,6 +394,32 @@ export function FridgeTowerGame() {
     setHeat(heatRef.current);
   };
 
+  const persistRun = () => {
+    if (!playingRef.current) return;
+    const score = toScore(scoreRef.current);
+    const reached = Math.max(readGameRecord(GAME_ID)?.progress || 0, score);
+    writeGameRecord<FridgeSave>(GAME_ID, {
+      progress: reached,
+      save: {
+        score: scoreRef.current,
+        wave: waveRef.current,
+        iceCount: iceCountRef.current,
+        shrimps: shrimpsRef.current,
+        ice: iceRef.current,
+        enemies: enemiesRef.current,
+        nextId: nextId.current,
+        fastTimer: fastTimer.current,
+        slowTimer: slowTimer.current,
+        waveTimer: waveTimer.current,
+        spawnQueue: spawnQueue.current,
+        freezing: freezingRef.current,
+        freezeAge: freezeAgeRef.current,
+        freezeDuration: freezeDurationRef.current,
+        heat: heatRef.current,
+      },
+    });
+  };
+
   const spawnEnemy = () => {
     const path = generatePath();
     enemiesRef.current.push({
@@ -377,7 +432,9 @@ export function FridgeTowerGame() {
 
   const endGame = (message: string) => {
     playingRef.current = false;
-    setBest((current) => keepBest(current, scoreRef.current));
+    const nextBest = keepBest(readGameRecord(GAME_ID)?.best || 0, scoreRef.current);
+    writeGameRecord(GAME_ID, { best: nextBest, progress: nextBest, save: null });
+    setBest(nextBest);
     setPlaying(false);
     setGameOver(true);
     playSoundEffect("/v1/sfx/short/badbip.wav");
@@ -411,9 +468,11 @@ export function FridgeTowerGame() {
     freezeDurationRef.current = FREEZE_MIN;
     heatRef.current = 0;
     playingRef.current = true;
+    saveAgeRef.current = 0;
     setPlaying(true);
     setGameOver(false);
     syncView();
+    persistRun();
     showSnackbar("Ice melts. The maker heats up if you spam it.", 2800);
   };
 
@@ -540,7 +599,43 @@ export function FridgeTowerGame() {
     }
 
     syncView();
+    saveAgeRef.current += dt;
+    if (saveAgeRef.current >= SAVE_EVERY) {
+      saveAgeRef.current = 0;
+      persistRun();
+    }
   });
+
+  useEffect(() => {
+    const record = readGameRecord<FridgeSave>(GAME_ID);
+    if (record?.best) setBest(record.best);
+    const save = record?.save;
+    if (!isFridgeSave(save)) return;
+
+    shrimpsRef.current = save.shrimps;
+    enemiesRef.current = save.enemies;
+    iceRef.current = save.ice;
+    iceCountRef.current = save.iceCount;
+    scoreRef.current = save.score;
+    waveRef.current = save.wave;
+    nextId.current = save.nextId;
+    fastTimer.current = save.fastTimer;
+    slowTimer.current = save.slowTimer;
+    waveTimer.current = save.waveTimer;
+    spawnQueue.current = save.spawnQueue;
+    freezingRef.current = save.freezing;
+    freezeAgeRef.current = save.freezeAge;
+    freezeDurationRef.current = save.freezeDuration;
+    heatRef.current = save.heat;
+    playingRef.current = true;
+    saveAgeRef.current = 0;
+    setPlaying(true);
+    setGameOver(false);
+    syncView();
+    showSnackbar("Welcome back");
+    // Restores once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useLayoutEffect(() => {
     if (gameOver) {

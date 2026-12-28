@@ -5,6 +5,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
 import { Vector3, type Group, type Mesh, type PerspectiveCamera } from "three";
 import { keepBest, pick, toScore } from "@/lib/v1/math/scalar.js";
+import { migrateLegacyGame, readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
@@ -167,43 +168,30 @@ function inOven(order: Order) {
   return order.stage === "bake" || order.stage === "ready";
 }
 
-const SAVE_KEY = "pizza-garden-save";
-const BEST_KEY = "pizza-garden-best";
+const GAME_ID = "pizza-garden";
 type Save = { shop: Shop; tip: number };
+
+function prepareStorage() {
+  migrateLegacyGame(GAME_ID, { saveKey: "pizza-garden-save", bestKey: "pizza-garden-best" });
+}
 
 // Only morning snapshots are saved, so a refresh mid-service restarts that day's morning.
 function loadSave(): Save | null {
-  try {
-    const raw = window.localStorage.getItem(SAVE_KEY);
-    if (!raw) return null;
-    const save = JSON.parse(raw) as Partial<Save>;
-    const saved = save.shop;
-    if (!saved || typeof saved.day !== "number") return null;
-    if (!Array.isArray(saved.plots) || saved.plots.length !== PLOT_COUNT) return null;
-    return {
-      tip: Number(save.tip) || 0,
-      shop: { ...freshShop(), ...saved, pantry: { ...startPantry(), ...saved.pantry } },
-    };
-  } catch {
-    return null;
-  }
+  prepareStorage();
+  const save = readGameRecord<Save>(GAME_ID)?.save;
+  if (!save) return null;
+  const saved = save.shop;
+  if (!saved || typeof saved.day !== "number") return null;
+  if (!Array.isArray(saved.plots) || saved.plots.length !== PLOT_COUNT) return null;
+  return {
+    tip: Number(save.tip) || 0,
+    shop: { ...freshShop(), ...saved, pantry: { ...startPantry(), ...saved.pantry } },
+  };
 }
 
 function loadBest() {
-  try {
-    return Number(window.localStorage.getItem(BEST_KEY)) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-function writeStorage(key: string, value: string | null) {
-  try {
-    if (value === null) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, value);
-  } catch {
-    // Storage can be full or blocked. Progress just won't persist.
-  }
+  prepareStorage();
+  return readGameRecord(GAME_ID)?.best || 0;
 }
 
 function emptyPlot(): Plot {
@@ -941,15 +929,15 @@ export function PizzaGardenGame() {
 
   useEffect(() => {
     if (phase === "over") {
-      writeStorage(SAVE_KEY, null);
+      writeGameRecord(GAME_ID, { save: null, progress: view.day });
       return;
     }
     if (phase !== "morning") return;
-    writeStorage(SAVE_KEY, JSON.stringify({ shop: view, tip } satisfies Save));
+    writeGameRecord(GAME_ID, { save: { shop: view, tip } satisfies Save, progress: view.day });
   }, [phase, tip, view]);
 
   useEffect(() => {
-    if (best > 0) writeStorage(BEST_KEY, String(best));
+    if (best > 0) writeGameRecord(GAME_ID, { best });
   }, [best]);
 
   useLayoutEffect(() => {

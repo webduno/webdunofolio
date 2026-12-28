@@ -1,10 +1,11 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
 import { Vector3, type Group, type PerspectiveCamera } from "three";
 import { clamp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
+import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { ThirdPersonCamera } from "@/components/v1/ThirdPersonCamera";
 import { useGameCore } from "@/components/v1/GameCore";
@@ -22,6 +23,13 @@ import {
   type RaceTrack,
   type TrackPoint,
 } from "./circuitRacerTrack";
+import {
+  HISTORY_CHAPTERS,
+  HISTORY_EPILOGUE,
+  HISTORY_QUALIFY_PLACE,
+  historyRivalScale,
+  type RacerSave,
+} from "./circuitRacerHistory";
 import styles from "./circuit-racer.module.css";
 
 const ACCEL = 14;
@@ -42,12 +50,15 @@ const RIVALS = [
   { slot: GRID_SLOTS[1], speed: 16.2, color: "#00ff00" },
   { slot: GRID_SLOTS[2], speed: 15.4, color: "#7ad7ff" },
 ];
+const GAME_ID = "circuit-racer";
+const DEFAULT_SAVE: RacerSave = { historyUnlocked: 0, historyPlaces: [], historyDone: [] };
 
+type RaceMode = "practice" | "history";
 type Phase = "start" | "play" | "over";
 type PlayerCar = { x: number; z: number; heading: number; speed: number; progress: number; index: number };
 type RivalCar = { progress: number; offset: number; speed: number };
 type Pedals = { left: boolean; right: boolean; gas: boolean; brake: boolean };
-type Result = { place: number; time: number; points: number };
+type Result = { place: number; time: number; points: number; qualified: boolean; chapter: number };
 type View = {
   position: [number, number, number];
   look: [number, number, number];
@@ -119,11 +130,11 @@ function startCar(track: RaceTrack): PlayerCar {
   };
 }
 
-function startRivals(): RivalCar[] {
+function startRivals(scale = 1): RivalCar[] {
   return RIVALS.map((rival) => ({
     progress: rival.slot.progress,
     offset: rival.slot.offset,
-    speed: rival.speed,
+    speed: rival.speed * scale,
   }));
 }
 
@@ -184,6 +195,11 @@ export function CircuitRacerGame() {
   const { playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
+  const [save, setSave] = useState<RacerSave>(DEFAULT_SAVE);
+  const [mode, setMode] = useState<RaceMode>("practice");
+  const [chapter, setChapter] = useState(0);
+  const modeRef = useRef<RaceMode>("practice");
+  const chapterRef = useRef(0);
   const [trackIndex, setTrackIndex] = useState(0);
   const track = TRACKS[trackIndex];
   const scene = SCENES[trackIndex];
@@ -203,6 +219,7 @@ export function CircuitRacerGame() {
   const bumpTimer = useRef(0);
   const playingRef = useRef(false);
   const [best, setBest] = useState(0);
+  const [lore, setLore] = useState<string | null>(null);
   const [lap, setLap] = useState(1);
   const [place, setPlace] = useState(4);
   const [seconds, setSeconds] = useState(0);
@@ -211,6 +228,84 @@ export function CircuitRacerGame() {
   const [playing, setPlaying] = useState(false);
   const [gasOn, setGasOn] = useState(false);
   const phase: Phase = result ? "over" : playing ? "play" : "start";
+  const activeChapter = HISTORY_CHAPTERS[chapter];
+  const allHistoryDone = save.historyDone.every(Boolean) && save.historyDone.length === HISTORY_CHAPTERS.length;
+
+  useEffect(() => {
+    const record = readGameRecord<RacerSave>(GAME_ID);
+    if (!record) return;
+    if (record.best) setBest(record.best);
+    const saved = record.save;
+    if (!saved) return;
+    const places = Array.isArray(saved.historyPlaces) ? saved.historyPlaces : [];
+    const done = Array.isArray(saved.historyDone) ? saved.historyDone : [];
+    const unlocked = Math.min(
+      Math.max(Number(saved.historyUnlocked) || 0, 0),
+      HISTORY_CHAPTERS.length - 1
+    );
+    setSave({ historyUnlocked: unlocked, historyPlaces: places, historyDone: done });
+    setChapter(unlocked);
+    chapterRef.current = unlocked;
+    if (TRACKS[HISTORY_CHAPTERS[unlocked].trackIndex]) {
+      const nextTrack = HISTORY_CHAPTERS[unlocked].trackIndex;
+      car.current = startCar(TRACKS[nextTrack]);
+      camYaw.current = car.current.heading;
+      rivals.current = startRivals(historyRivalScale(unlocked));
+      setTrackIndex(nextTrack);
+    }
+  }, []);
+
+  const placeOnGrid = (trackToPark: RaceTrack, scale: number) => {
+    car.current = startCar(trackToPark);
+    camYaw.current = car.current.heading;
+    rivals.current = startRivals(scale);
+  };
+
+  const commitSave = (next: RacerSave, nextBest?: number) => {
+    const previous = readGameRecord<RacerSave>(GAME_ID);
+    const mergedBest = nextBest !== undefined ? Math.max(nextBest, previous?.best || 0) : previous?.best;
+    writeGameRecord<RacerSave>(GAME_ID, {
+      best: mergedBest,
+      progress: next.historyUnlocked,
+      save: next,
+    });
+    setSave(next);
+    if (mergedBest !== undefined) setBest(mergedBest);
+  };
+
+  const switchMode = (next: RaceMode) => {
+    if (playing) {
+      playSoundEffect("/v1/sfx/short/badbip.wav");
+      showSnackbar("Finish the race first!");
+      return;
+    }
+    modeRef.current = next;
+    setMode(next);
+    setResult(null);
+    setLore(null);
+    if (next === "history") {
+      const target = HISTORY_CHAPTERS[chapterRef.current];
+      placeOnGrid(TRACKS[target.trackIndex], historyRivalScale(chapterRef.current));
+      setTrackIndex(target.trackIndex);
+      showSnackbar(target.title);
+    } else {
+      placeOnGrid(track, 1);
+    }
+  };
+
+  const selectChapter = (step: number) => {
+    if (playing) return;
+    const unlocked = save.historyUnlocked;
+    const next = Math.min(Math.max(chapterRef.current + step, 0), unlocked);
+    if (next === chapterRef.current) return;
+    chapterRef.current = next;
+    setChapter(next);
+    const target = HISTORY_CHAPTERS[next];
+    placeOnGrid(TRACKS[target.trackIndex], historyRivalScale(next));
+    setTrackIndex(target.trackIndex);
+    setResult(null);
+    setLore(null);
+  };
 
   const handleStart = (event: { stopPropagation: () => void }) => {
     event.stopPropagation();
@@ -223,17 +318,16 @@ export function CircuitRacerGame() {
   };
 
   const selectTrack = (step: number) => {
+    if (playing || modeRef.current !== "practice") return;
     const next = (trackIndex + step + TRACKS.length) % TRACKS.length;
-    car.current = startCar(TRACKS[next]);
-    camYaw.current = car.current.heading;
-    rivals.current = startRivals();
+    placeOnGrid(TRACKS[next], 1);
     setTrackIndex(next);
   };
 
   const startGame = () => {
-    car.current = startCar(track);
-    camYaw.current = car.current.heading;
-    rivals.current = startRivals();
+    const scale = modeRef.current === "history" ? historyRivalScale(chapterRef.current) : 1;
+    placeOnGrid(track, scale);
+    if (modeRef.current === "history") setLore(HISTORY_CHAPTERS[chapterRef.current].lore);
     pedals.current = { left: false, right: false, gas: false, brake: false };
     setGasOn(false);
     countdown.current = COUNTDOWN;
@@ -254,13 +348,57 @@ export function CircuitRacerGame() {
   };
 
   const finishRace = (finalPlace: number) => {
+    const raceMode = modeRef.current;
+    const raceChapter = chapterRef.current;
     const points = POINTS[finalPlace - 1] ?? 0;
     playingRef.current = false;
-    setBest((current) => keepBest(current, points));
-    setResult({ place: finalPlace, time: toScore(raceTime.current), points });
     setPlaying(false);
+    setLore(null);
+
+    if (raceMode === "practice") {
+      const storedBest = readGameRecord<RacerSave>(GAME_ID)?.best || best;
+      const nextBest = keepBest(storedBest, points);
+      commitSave(save, nextBest);
+      setResult({ place: finalPlace, time: toScore(raceTime.current), points, qualified: false, chapter: raceChapter });
+      playSoundEffect("/v1/sfx/short/badbip.wav");
+      showSnackbar(finalPlace === 1 ? "You won the race" : `Finished P${finalPlace}`);
+      return;
+    }
+
+    const qualified = finalPlace <= HISTORY_QUALIFY_PLACE;
+    const places = [...save.historyPlaces];
+    places[raceChapter] = finalPlace;
+    const done = [...save.historyDone];
+    done[raceChapter] = qualified || done[raceChapter] === true;
+    const nextUnlocked = qualified
+      ? Math.min(raceChapter + 1, HISTORY_CHAPTERS.length - 1)
+      : save.historyUnlocked;
+    const finishedAll = done.length === HISTORY_CHAPTERS.length && done.every(Boolean);
+    const nextSave: RacerSave = {
+      historyUnlocked: nextUnlocked,
+      historyPlaces: places,
+      historyDone: done,
+    };
+    commitSave(nextSave);
+
+    if (qualified && raceChapter + 1 < HISTORY_CHAPTERS.length && nextUnlocked === raceChapter + 1) {
+      chapterRef.current = raceChapter + 1;
+      setChapter(raceChapter + 1);
+      const nextChapter = HISTORY_CHAPTERS[raceChapter + 1];
+      placeOnGrid(TRACKS[nextChapter.trackIndex], historyRivalScale(raceChapter + 1));
+      setTrackIndex(nextChapter.trackIndex);
+      setLore(nextChapter.lore);
+      showSnackbar(`${nextChapter.title} unlocked!`);
+    } else if (finishedAll) {
+      showSnackbar(HISTORY_EPILOGUE);
+    } else if (qualified) {
+      showSnackbar("Chapter complete — replay to chase P1!");
+    } else {
+      showSnackbar(`P${finalPlace} — finish top ${HISTORY_QUALIFY_PLACE} to unlock the next chapter`);
+    }
+
+    setResult({ place: finalPlace, time: toScore(raceTime.current), points, qualified, chapter: raceChapter });
     playSoundEffect("/v1/sfx/short/badbip.wav");
-    showSnackbar(finalPlace === 1 ? "You won the race" : `Finished P${finalPlace}`);
   };
 
   const showLabel = (next: string | null) => {
@@ -431,7 +569,58 @@ export function CircuitRacerGame() {
       </div>
     );
 
+    const chapterPicker = (
+      <div className={styles.trackPicker}>
+        <button
+          className={styles.trackArrow}
+          type="button"
+          aria-label="Previous chapter"
+          onClick={() => selectChapter(-1)}
+        >
+          ◀
+        </button>
+        <div className={styles.trackName}>{activeChapter.title}</div>
+        <button
+          className={styles.trackArrow}
+          type="button"
+          aria-label="Next chapter"
+          onClick={() => selectChapter(1)}
+        >
+          ▶
+        </button>
+      </div>
+    );
+
+    const modePicker = (
+      <div className={`${styles.modeHud} ${styles.modeTop}`}>
+        <button
+          className={`${styles.modeButton} ${mode === "practice" ? styles.modeButtonOn : ""}`}
+          type="button"
+          onClick={() => switchMode("practice")}
+        >
+          Practice
+        </button>
+        <button
+          className={`${styles.modeButton} ${mode === "history" ? styles.modeButtonOn : ""}`}
+          type="button"
+          onClick={() => switchMode("history")}
+        >
+          History{allHistoryDone ? " ✓" : ""}
+        </button>
+      </div>
+    );
+
+    const bottomPicker =
+      mode === "history" ? (
+        <>
+          <div className={`${styles.modeHud} ${styles.modeBottom}`}>{chapterPicker}</div>
+        </>
+      ) : (
+        trackPicker
+      );
+
     if (result) {
+      const finishedChapter = HISTORY_CHAPTERS[result.chapter];
       setHud(
         <>
           <div
@@ -446,7 +635,14 @@ export function CircuitRacerGame() {
               Restart
             </button>
           </div>
-          {trackPicker}
+          {modePicker}
+          {mode === "history" && (
+            <div className={styles.chapterTag}>
+              {finishedChapter.title}
+              {result.qualified ? " · ✓" : ""}
+            </div>
+          )}
+          {bottomPicker}
         </>
       );
       return () => setHud(null);
@@ -456,10 +652,18 @@ export function CircuitRacerGame() {
       setHud(
         <>
           <div className="game-hud">
-            <div className="game-hud-score">Race</div>
+            <div className="game-hud-score">{mode === "history" ? activeChapter.title : "Practice"}</div>
             {best > 0 && <div className="game-hud-best">{toScore(best)}</div>}
           </div>
-          {trackPicker}
+          {modePicker}
+          {mode === "history" && (
+            <div className={styles.chapterTag}>
+              {activeChapter.title}
+              {save.historyDone[chapter] ? " · ✓" : ""}
+              {save.historyPlaces[chapter] ? ` · Best P${save.historyPlaces[chapter]}` : ""}
+            </div>
+          )}
+          {bottomPicker}
         </>
       );
       return () => setHud(null);
@@ -472,6 +676,13 @@ export function CircuitRacerGame() {
         </div>
         <div className={styles.time}>{toScore(seconds)}s</div>
         <div className={styles.place}>P{place}</div>
+        {mode === "practice" && <div className={styles.modePractice}>Practice</div>}
+        {mode === "history" && (
+          <div className={styles.chapterTag}>
+            {activeChapter.title}
+            {lore && <div className={styles.lore}>{lore}</div>}
+          </div>
+        )}
         {best > 0 && <div className={styles.best}>{toScore(best)}</div>}
         {label && <div className={styles.countdown}>{label}</div>}
         <button className={styles.left} type="button" aria-label="Steer left" {...pedalProps("left")}>
@@ -497,7 +708,24 @@ export function CircuitRacerGame() {
     );
 
     return () => setHud(null);
-  }, [best, gasOn, label, lap, place, playing, result, seconds, setHud, trackIndex]);
+  }, [
+    activeChapter,
+    best,
+    chapter,
+    gasOn,
+    label,
+    lap,
+    lore,
+    mode,
+    place,
+    playing,
+    result,
+    save,
+    seconds,
+    setHud,
+    trackIndex,
+    allHistoryDone,
+  ]);
 
   const startSpot = startCar(track);
 

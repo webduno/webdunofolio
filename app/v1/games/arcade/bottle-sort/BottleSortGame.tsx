@@ -1,10 +1,11 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
 import { Vector3, type Group, type PerspectiveCamera } from "three";
 import { damp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
+import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
@@ -45,10 +46,34 @@ const POUR_TIME = 0.75;
 const TRANSFER_AT = 0.4;
 const CLEAR_DELAY = 1.1;
 const RESETS = 3;
-const POWERUPS = { undo: 5, mix: 1, bottle: 1 };
+const POWERUPS = { undo: 0, mix: 0, bottle: 0 };
 const BONUS_EVERY = 3;
 const GLASS = "#b4c0ce";
 const HIDDEN = "#1b1f24";
+const GAME_ID = "bottle-sort";
+
+type BottleSave = {
+  level: number;
+  score: number;
+  board: Level;
+  levelStart: Level;
+  resets: number;
+  powers: Powerups;
+  bonus: boolean;
+};
+
+function isBottleSave(value: unknown): value is BottleSave {
+  if (!value || typeof value !== "object") return false;
+  const save = value as Partial<BottleSave>;
+  return (
+    typeof save.level === "number" &&
+    typeof save.score === "number" &&
+    !!save.board &&
+    Array.isArray(save.board.bottles) &&
+    !!save.levelStart &&
+    Array.isArray(save.levelStart.bottles)
+  );
+}
 
 type Phase = "start" | "play" | "over";
 type Powerups = typeof POWERUPS;
@@ -239,9 +264,27 @@ export function BottleSortGame() {
     .map(([, y]) => y)
     .filter((y, index, rows) => y > 0 && rows.indexOf(y) === index);
 
-  const showBoard = (next: Level) => {
+  const persistRun = (bonusNow: boolean) => {
+    if (!playingRef.current) return;
+    const reached = Math.max(readGameRecord(GAME_ID)?.progress || 0, levelRef.current);
+    writeGameRecord<BottleSave>(GAME_ID, {
+      progress: reached,
+      save: {
+        level: levelRef.current,
+        score: scoreRef.current,
+        board: boardRef.current,
+        levelStart: levelStart.current,
+        resets: resetsRef.current,
+        powers: powersRef.current,
+        bonus: bonusNow,
+      },
+    });
+  };
+
+  const showBoard = (next: Level, bonusNow = false) => {
     boardRef.current = next;
     setBoard(next);
+    persistRun(bonusNow);
   };
 
   const select = (index: number | null) => {
@@ -277,6 +320,7 @@ export function BottleSortGame() {
     const stage = stageFor(nextLevel);
     if (stage.mystery) showSnackbar(`Level ${nextLevel}: hidden colors`, 2400);
     else if (stage.spare === 1) showSnackbar(`Level ${nextLevel}: one spare bottle`, 2400);
+    persistRun(false);
   };
 
   const handleStart = (event: { stopPropagation: () => void }) => {
@@ -309,7 +353,10 @@ export function BottleSortGame() {
     playingRef.current = false;
     pourRef.current = null;
     select(null);
-    setBest((current) => keepBest(current, scoreRef.current));
+    const nextBest = keepBest(readGameRecord(GAME_ID)?.best || 0, scoreRef.current);
+    const reached = Math.max(readGameRecord(GAME_ID)?.progress || 0, levelRef.current);
+    writeGameRecord(GAME_ID, { best: nextBest, progress: reached, save: null });
+    setBest(nextBest);
     setPlaying(false);
     setGameOver(true);
     playSoundEffect("/v1/sfx/short/badbip.wav");
@@ -382,6 +429,35 @@ export function BottleSortGame() {
     dealLevel(levelRef.current + 1);
   };
 
+  useEffect(() => {
+    const record = readGameRecord<BottleSave>(GAME_ID);
+    if (record?.best) setBest(record.best);
+    const save = record?.save;
+    if (!isBottleSave(save)) return;
+
+    levelRef.current = save.level;
+    levelStart.current = save.levelStart;
+    scoreRef.current = save.score;
+    resetsRef.current = save.resets;
+    powersRef.current = { ...POWERUPS, ...save.powers };
+    pourRef.current = null;
+    clearTimer.current = 0;
+    playingRef.current = true;
+    setLevel(save.level);
+    setScore(save.score);
+    setResets(save.resets);
+    setPowers(powersRef.current);
+    setBonus(!!save.bonus);
+    setGameOver(false);
+    setPlaying(true);
+    setHistory([]);
+    select(null);
+    showBoard(save.board, !!save.bonus);
+    showSnackbar(`Welcome back. Level ${save.level}`);
+    // Restores once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const tapBottle = (index: number) => {
     if (!playingRef.current || pourRef.current || clearTimer.current > 0) return;
     const current = boardRef.current.bottles;
@@ -440,6 +516,7 @@ export function BottleSortGame() {
       if (levelRef.current % BONUS_EVERY === 0) {
         select(null);
         setBonus(true);
+        persistRun(true);
         return;
       }
       dealLevel(levelRef.current + 1);

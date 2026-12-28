@@ -67,7 +67,7 @@ export const V1_GAMES: V1Game[] = [
     category: "arcade",
     stack: "r3f",
     href: "/v1/games/arcade/fridge-tower",
-    parts: ["r3f-stage"],
+    parts: ["r3f-stage", "storage"],
     status: "playable",
   },
   {
@@ -94,7 +94,7 @@ export const V1_GAMES: V1Game[] = [
     category: "arcade",
     stack: "r3f",
     href: "/v1/games/arcade/snake",
-    parts: ["r3f-stage", "keyboard", "solid-box", "look-at"],
+    parts: ["r3f-stage", "keyboard", "solid-box", "look-at", "storage"],
     status: "playable",
   },
   {
@@ -121,7 +121,7 @@ export const V1_GAMES: V1Game[] = [
     category: "arcade",
     stack: "r3f",
     href: "/v1/games/arcade/good-shot",
-    parts: ["r3f-stage", "keyboard", "solid-box", "pointer"],
+    parts: ["r3f-stage", "keyboard", "solid-box", "pointer", "low-poly-person"],
     status: "playable",
   },
   {
@@ -184,7 +184,16 @@ export const V1_GAMES: V1Game[] = [
     category: "arcade",
     stack: "r3f",
     href: "/v1/games/arcade/bottle-sort",
-    parts: ["r3f-stage", "solid-box", "pointer", "game-hud"],
+    parts: ["r3f-stage", "solid-box", "pointer", "game-hud", "storage"],
+    status: "playable",
+  },
+  {
+    id: "bowling",
+    title: "Bowling",
+    category: "arcade",
+    stack: "r3f",
+    href: "/v1/games/arcade/bowling",
+    parts: ["r3f-stage", "solid-box", "pointer", "game-hud", "storage"],
     status: "playable",
   },
   {
@@ -211,7 +220,7 @@ export const V1_GAMES: V1Game[] = [
     category: "sim",
     stack: "r3f",
     href: "/v1/games/sim/corner-shop",
-    parts: ["r3f-stage", "solid-box", "low-poly-person", "button-3d", "pointer", "game-hud"],
+    parts: ["r3f-stage", "solid-box", "low-poly-person", "button-3d", "pointer", "game-hud", "storage"],
     status: "playable",
   },
   {
@@ -220,7 +229,7 @@ export const V1_GAMES: V1Game[] = [
     category: "sim",
     stack: "r3f",
     href: "/v1/games/sim/pizza-garden",
-    parts: ["r3f-stage", "solid-box", "low-poly-person", "button-3d", "pointer", "game-hud"],
+    parts: ["r3f-stage", "solid-box", "low-poly-person", "button-3d", "pointer", "game-hud", "storage"],
     status: "playable",
   },
   {
@@ -450,6 +459,14 @@ export const V1_SHARED_PARTS: V1SharedPart[] = [
     summary:
       "Scalar helpers for clamp, lerp, damp, random, pick, score, and best. AABB helpers cover 2D and 3D overlap.",
     canBuild: "Movement, collision, spawning, and camera follow without new math copies.",
+  },
+  {
+    id: "storage",
+    title: "Shared progress",
+    group: "goal",
+    summary:
+      "localStorage records live under the v1: prefix, one key per game. Each record keeps best, progress, and an optional save, and listGameProgress reads every game for the same player.",
+    canBuild: "Saved runs and cross-game progress checks, such as Pizza Garden reading Fridge Tower or bottle progress.",
   },
 ];
 

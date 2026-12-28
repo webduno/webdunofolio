@@ -1,14 +1,21 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { useFrame } from "@react-three/fiber";
-import { Text } from "@react-three/drei";
 import { keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
-import { BombBody, EnemyBody, MazeCamera, PickupBody, PlayerBody, type Phase } from "./BombMazeActors";
+import {
+  BombBody,
+  EnemyBody,
+  MazeCamera,
+  PickupBody,
+  PlayerBody,
+  StartSign,
+  type Phase,
+} from "./BombMazeActors";
 import {
   CELL,
   COLS,
@@ -57,6 +64,72 @@ function enemySpeed(stage: number) {
   return Math.min(3, 1.5 + stage * 0.15);
 }
 
+type StageTheme = {
+  name: string;
+  floorA: string;
+  floorB: string;
+  wall: string;
+  crate: string;
+  base: string;
+};
+
+// One palette per environment; later stages cycle back through them.
+const STAGE_THEMES: StageTheme[] = [
+  {
+    name: "Meadow",
+    floorA: "#def2bc",
+    floorB: "#c9e29b",
+    wall: "#8fa382",
+    crate: "#e0a458",
+    base: "#a9c97f",
+  },
+  {
+    name: "Desert",
+    floorA: "#f7e3ac",
+    floorB: "#f0d28a",
+    wall: "#c19a5b",
+    crate: "#b0622f",
+    base: "#dfb96e",
+  },
+  {
+    name: "Frost",
+    floorA: "#e8f6fb",
+    floorB: "#d2ecf6",
+    wall: "#8fc3d9",
+    crate: "#5f9fc4",
+    base: "#b5ddef",
+  },
+  {
+    name: "Canyon",
+    floorA: "#f9dcc0",
+    floorB: "#f3c9a0",
+    wall: "#a97c5f",
+    crate: "#c65b32",
+    base: "#e29a68",
+  },
+  {
+    name: "Crystal",
+    floorA: "#b0b6e2",
+    floorB: "#9ea5d8",
+    wall: "#5a609e",
+    crate: "#cfbdf2",
+    base: "#8389c2",
+  },
+  {
+    name: "Magma",
+    floorA: "#e8b09a",
+    floorB: "#dda088",
+    wall: "#96604c",
+    crate: "#4a3226",
+    base: "#bb7f63",
+  },
+];
+
+function themeForStage(stage: number): StageTheme {
+  const index = (((stage - 1) % STAGE_THEMES.length) + STAGE_THEMES.length) % STAGE_THEMES.length;
+  return STAGE_THEMES[index];
+}
+
 export function BombMazeGame() {
   const { playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
@@ -81,6 +154,8 @@ export function BombMazeGame() {
   const touchDir = useRef<Dir>(IDLE);
   const bombQueued = useRef(false);
   const jumpHeld = useRef(false);
+  const enterHeld = useRef(false);
+  const startGameRef = useRef(() => {});
   const exitHint = useRef(-1);
   const [tiles, setTiles] = useState<Tile[]>(firstStage.tiles);
   const [enemies, setEnemies] = useState<Enemy[]>(firstStage.enemies);
@@ -151,6 +226,10 @@ export function BombMazeGame() {
     setPlaying(true);
     showSnackbar("Blast the crates and find the exit");
   };
+
+  useEffect(() => {
+    startGameRef.current = startGame;
+  });
 
   const endGame = (copy: string) => {
     syncView();
@@ -296,9 +375,27 @@ export function BombMazeGame() {
     scoreRef.current += STAGE_POINTS;
     const next = stageRef.current + 1;
     loadStage(next);
-    showSnackbar(`Stage ${next}`);
+    showSnackbar(`Stage ${next} · ${themeForStage(next).name}`);
     return true;
   };
+
+  // Enter joins Space as a start key; useKeyboardControls only tracks Space.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "Enter" || event.repeat || enterHeld.current) return;
+      enterHeld.current = true;
+      if (!playingRef.current && !gameOver) startGameRef.current();
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === "Enter") enterHeld.current = false;
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [gameOver]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
@@ -306,7 +403,12 @@ export function BombMazeGame() {
     jumpHeld.current = keys.jump;
 
     if (!playingRef.current) {
-      bombQueued.current = false;
+      // A fresh Space press on the sign starts the game (startGame re-arms
+      // jumpHeld, so the same press can't also drop a bomb).
+      if (!gameOver && bombQueued.current) {
+        bombQueued.current = false;
+        startGame();
+      }
       return;
     }
 
@@ -400,7 +502,7 @@ export function BombMazeGame() {
 
     setHud(
       <div className={styles.hud}>
-        <div className={styles.stage}>Stage {stage}</div>
+        <div className={styles.stage}>{`Stage ${stage} · ${themeForStage(stage).name}`}</div>
         <div className={styles.stats}>
           {`Creeps ${enemies.length} · Bombs ${power.bombs} · Blast ${power.range}`}
         </div>
@@ -432,11 +534,12 @@ export function BombMazeGame() {
   const enemiesLeft = enemies.length;
   const boardW = COLS * CELL;
   const boardD = ROWS * CELL;
+  const theme = themeForStage(stage);
 
   return (
     <>
       <MazeCamera phase={phase} />
-      <SolidBox args={[boardW + 0.3, 0.2, boardD + 0.3]} color="#ffffff" position={[0, -0.1, 0]} />
+      <SolidBox args={[boardW + 0.3, 0.2, boardD + 0.3]} color={theme.base} position={[0, -0.1, 0]} />
       {tiles.map((tile, cell) => {
         const x = cellX(cell);
         const z = cellZ(cell);
@@ -445,7 +548,7 @@ export function BombMazeGame() {
             <SolidBox
               key={`wall-${cell}`}
               args={[CELL, 0.6, CELL]}
-              color="#9aa3ad"
+              color={theme.wall}
               position={cellPos(x, z, 0.3)}
             />
           );
@@ -455,7 +558,7 @@ export function BombMazeGame() {
             <SolidBox
               key={`crate-${cell}`}
               args={[CELL * 0.86, 0.5, CELL * 0.86]}
-              color="#f2c48d"
+              color={theme.crate}
               position={cellPos(x, z, 0.25)}
             />
           );
@@ -464,7 +567,7 @@ export function BombMazeGame() {
           <SolidBox
             key={`floor-${cell}`}
             args={[CELL * 0.94, 0.04, CELL * 0.94]}
-            color={(x + z) % 2 === 0 ? "#e8e8e8" : "#f4f4f4"}
+            color={(x + z) % 2 === 0 ? theme.floorA : theme.floorB}
             position={cellPos(x, z, 0.02)}
           />
         );
@@ -498,37 +601,7 @@ export function BombMazeGame() {
         <EnemyBody key={enemy.id} enemy={enemy} />
       ))}
       <PlayerBody actor={playerRef} />
-      {phase === "start" && (
-        <>
-          <SolidBox
-            args={[1.7, 0.32, 0.7]}
-            color="#0099ff"
-            position={[0, 0.16, boardD / 2 + 1.1]}
-            onClick={handleStart}
-          />
-          <Text
-            color="#0099ff"
-            fontSize={0.24}
-            position={[0, 0.02, boardD / 2 + 1.85]}
-            rotation={[-Math.PI / 2, 0, 0]}
-            anchorX="center"
-            onClick={handleStart}
-          >
-            Click the BLUE Button to Play
-          </Text>
-          <Text
-            color="#456"
-            fontSize={0.17}
-            maxWidth={5}
-            textAlign="center"
-            position={[0, 0.02, boardD / 2 + 2.45]}
-            rotation={[-Math.PI / 2, 0, 0]}
-            anchorX="center"
-          >
-            {"Move with arrows or WASD. Space drops a bomb.\nBeat the creeps, then find the exit under a crate."}
-          </Text>
-        </>
-      )}
+      {phase === "start" && <StartSign onStart={handleStart} />}
     </>
   );
 }

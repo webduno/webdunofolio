@@ -1,9 +1,9 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
-import { Plane, Vector3, type Mesh, type PerspectiveCamera } from "three";
+import { Plane, Vector2, Vector3, type Mesh, type PerspectiveCamera } from "three";
 import { clamp, keepBest, randRange, toScore } from "@/lib/v1/math/scalar.js";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
@@ -32,6 +32,7 @@ const pointerHit = new Vector3();
 type Body = { x: number; z: number; vx: number; vz: number };
 type Phase = "start" | "play" | "over";
 type Scorer = "player" | "rival";
+type Mode = "normal" | "easy" | "versus";
 type View = {
   position: [number, number, number];
   look: [number, number, number];
@@ -165,6 +166,7 @@ export function AirHockeyGame() {
   const { playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
+  const { camera, gl, raycaster } = useThree();
   const puckMesh = useRef<Mesh>(null);
   const playerMesh = useRef<Mesh>(null);
   const rivalMesh = useRef<Mesh>(null);
@@ -172,28 +174,34 @@ export function AirHockeyGame() {
   const player = useRef<Body>(body(PLAYER_HOME_Z));
   const rival = useRef<Body>(body(RIVAL_HOME_Z));
   const playerTarget = useRef<{ x: number; z: number } | null>(null);
+  const rivalTarget = useRef<{ x: number; z: number } | null>(null);
   const lastPointer = useRef({ x: 0, y: 0 });
+  const p2Keys = useRef({ up: false, down: false, left: false, right: false });
+  const activePointers = useRef(new Map<number, Scorer>());
   const fingerOffset = useRef(0);
   const serveTimer = useRef(0);
   const serveDirection = useRef(1);
   const scoreRef = useRef(0);
   const rivalGoalsRef = useRef(0);
   const playingRef = useRef(false);
+  const modeRef = useRef<Mode>("normal");
+  const goalsToWinRef = useRef(RIVAL_GOALS_TO_LOSE);
+  const [mode, setMode] = useState<Mode>("normal");
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [rivalGoals, setRivalGoals] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [gameOver, setGameOver] = useState(false);
+  const [winner, setWinner] = useState<Scorer | null>(null);
   const phase: Phase = gameOver ? "over" : playing ? "play" : "start";
 
-  const handleStart = (event: { stopPropagation: () => void }) => {
-    event.stopPropagation();
+  const handleStart = (next: Mode = mode) => {
     if (playing) {
       playSoundEffect("/v1/sfx/short/badbip.wav");
       showSnackbar("Game is already in progress!");
       return;
     }
-    startGame();
+    startGame(next);
   };
 
   const resetPuck = (direction: number) => {
@@ -202,47 +210,60 @@ export function AirHockeyGame() {
     serveDirection.current = direction;
   };
 
-  const startGame = () => {
+  const startGame = (next: Mode = mode) => {
+    modeRef.current = next;
+    setMode(next);
+    goalsToWinRef.current = next === "easy" ? 3 : next === "versus" ? 5 : RIVAL_GOALS_TO_LOSE;
     player.current = body(PLAYER_HOME_Z);
     rival.current = body(RIVAL_HOME_Z);
     resetPuck(1);
     playerTarget.current = null;
+    rivalTarget.current = null;
     fingerOffset.current = isMobilePlay() ? FINGER_OFFSET : 0;
     scoreRef.current = 0;
     rivalGoalsRef.current = 0;
     playingRef.current = true;
     setScore(0);
     setRivalGoals(0);
+    setWinner(null);
     setGameOver(false);
     setPlaying(true);
   };
 
-  const endGame = () => {
+  const endGame = (who: Scorer) => {
     playingRef.current = false;
-    setBest((current) => keepBest(current, scoreRef.current));
+    if (modeRef.current !== "versus") {
+      setBest((current) => keepBest(current, scoreRef.current));
+    }
+    setWinner(who);
     setPlaying(false);
     setGameOver(true);
     playSoundEffect("/v1/sfx/short/badbip.wav");
-    showSnackbar("Rival wins");
+    showSnackbar(modeRef.current === "versus" ? (who === "player" ? "Player 1 wins" : "Player 2 wins") : "Rival wins");
   };
 
   const scoreGoal = (scorer: Scorer) => {
+    const limit = goalsToWinRef.current;
     if (scorer === "player") {
       scoreRef.current += 1;
       setScore(scoreRef.current);
-      showSnackbar("Goal");
+      if (scoreRef.current >= limit) {
+        endGame("player");
+        return;
+      }
+      showSnackbar(modeRef.current === "versus" ? "Player 1 scores" : "Goal");
       resetPuck(-1);
       return;
     }
 
     rivalGoalsRef.current += 1;
     setRivalGoals(rivalGoalsRef.current);
-    if (rivalGoalsRef.current >= RIVAL_GOALS_TO_LOSE) {
-      endGame();
+    if (rivalGoalsRef.current >= limit) {
+      endGame("rival");
       return;
     }
     playSoundEffect("/v1/sfx/short/badbip.wav");
-    showSnackbar("Rival scores");
+    showSnackbar(modeRef.current === "versus" ? "Player 2 scores" : "Rival scores");
     resetPuck(1);
   };
 
@@ -254,13 +275,16 @@ export function AirHockeyGame() {
     if (!puckBox || !playerBox || !rivalBox) return;
 
     if (playingRef.current) {
-      const { camera, pointer, raycaster } = state;
-      if (pointer.x !== lastPointer.current.x || pointer.y !== lastPointer.current.y) {
-        lastPointer.current.x = pointer.x;
-        lastPointer.current.y = pointer.y;
-        raycaster.setFromCamera(pointer, camera);
-        if (raycaster.ray.intersectPlane(PLAY_PLANE, pointerHit)) {
-          playerTarget.current = { x: pointerHit.x, z: pointerHit.z - fingerOffset.current };
+      // Solo/Normal & Easy: Player 1 follows the mouse pointer (single pointer).
+      if (modeRef.current !== "versus") {
+        const { pointer } = state;
+        if (pointer.x !== lastPointer.current.x || pointer.y !== lastPointer.current.y) {
+          lastPointer.current.x = pointer.x;
+          lastPointer.current.y = pointer.y;
+          raycaster.setFromCamera(pointer, camera);
+          if (raycaster.ray.intersectPlane(PLAY_PLANE, pointerHit)) {
+            playerTarget.current = { x: pointerHit.x, z: pointerHit.z - fingerOffset.current };
+          }
         }
       }
 
@@ -286,16 +310,41 @@ export function AirHockeyGame() {
       );
 
       const them = rival.current;
-      const aim =
-        serveTimer.current > 0 ? { x: 0, z: RIVAL_HOME_Z } : rivalAim(puck.current, them);
-      const rivalSpeed = 3 + Math.min(3, scoreRef.current * 0.4);
-      moveToward(
-        them,
-        clamp(aim.x, MALLET_MIN_X, MALLET_MAX_X),
-        clamp(aim.z, -TABLE.halfL + MALLET.r, 0),
-        rivalSpeed,
-        dt
-      );
+      if (modeRef.current === "versus") {
+        const up = p2Keys.current.up;
+        const down = p2Keys.current.down;
+        const left = p2Keys.current.left;
+        const right = p2Keys.current.right;
+        let tx = them.x;
+        let tz = them.z;
+        if (up || down || left || right) {
+          rivalTarget.current = null;
+          tx = them.x + ((right ? 1 : 0) - (left ? 1 : 0)) * MALLET.keySpeed * dt;
+          tz = them.z + ((down ? 1 : 0) - (up ? 1 : 0)) * MALLET.keySpeed * dt;
+        } else if (rivalTarget.current) {
+          tx = rivalTarget.current.x;
+          tz = rivalTarget.current.z;
+        }
+        moveToward(
+          them,
+          clamp(tx, MALLET_MIN_X, MALLET_MAX_X),
+          clamp(tz, -TABLE.halfL + MALLET.r, 0),
+          MALLET.maxSpeed,
+          dt
+        );
+      } else {
+        const aim =
+          serveTimer.current > 0 ? { x: 0, z: RIVAL_HOME_Z } : rivalAim(puck.current, them);
+        const rivalSpeed =
+          modeRef.current === "easy" ? 1.9 : 3 + Math.min(3, scoreRef.current * 0.4);
+        moveToward(
+          them,
+          clamp(aim.x, MALLET_MIN_X, MALLET_MAX_X),
+          clamp(aim.z, -TABLE.halfL + MALLET.r, 0),
+          rivalSpeed,
+          dt
+        );
+      }
 
       const disc = puck.current;
       if (serveTimer.current > 0) {
@@ -327,18 +376,104 @@ export function AirHockeyGame() {
     rivalBox.position.set(rival.current.x, MALLET.h * 0.5, rival.current.z);
   });
 
+  // 2-player keyboard: Player 2 uses IJKL (separate from WASD/arrows).
+  useEffect(() => {
+    if (mode !== "versus" || !playing) return;
+    const onKey = (event: KeyboardEvent, pressed: boolean) => {
+      if (event.code === "KeyI") p2Keys.current.up = pressed;
+      if (event.code === "KeyK") p2Keys.current.down = pressed;
+      if (event.code === "KeyJ") p2Keys.current.left = pressed;
+      if (event.code === "KeyL") p2Keys.current.right = pressed;
+    };
+    const onDown = (event: KeyboardEvent) => onKey(event, true);
+    const onUp = (event: KeyboardEvent) => onKey(event, false);
+    const onBlur = () => {
+      p2Keys.current = { up: false, down: false, left: false, right: false };
+    };
+    window.addEventListener("keydown", onDown);
+    window.addEventListener("keyup", onUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onDown);
+      window.removeEventListener("keyup", onUp);
+      window.removeEventListener("blur", onBlur);
+      onBlur();
+    };
+  }, [mode, playing]);
+
+  // 2-player touch/mouse: each pointer claims the half it touches first.
+  useEffect(() => {
+    if (mode !== "versus" || !playing) return;
+    const el = gl.domElement;
+    const ndc = new Vector2();
+    const toTable = (event: PointerEvent) => {
+      const rect = el.getBoundingClientRect();
+      ndc.set(
+        ((event.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+        -(((event.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1)
+      );
+      raycaster.setFromCamera(ndc, camera);
+      return raycaster.ray.intersectPlane(PLAY_PLANE, pointerHit)
+        ? { x: pointerHit.x, z: pointerHit.z - fingerOffset.current }
+        : null;
+    };
+    const onDown = (event: PointerEvent) => {
+      const hit = toTable(event);
+      if (!hit) return;
+      const who: Scorer = hit.z < 0 ? "rival" : "player";
+      activePointers.current.set(event.pointerId, who);
+      if (who === "player") playerTarget.current = hit;
+      if (who === "rival") rivalTarget.current = hit;
+    };
+    const onMove = (event: PointerEvent) => {
+      const who = activePointers.current.get(event.pointerId);
+      if (!who) return;
+      const hit = toTable(event);
+      if (!hit) return;
+      if (who === "player") playerTarget.current = hit;
+      if (who === "rival") rivalTarget.current = hit;
+    };
+    const onUp = (event: PointerEvent) => {
+      activePointers.current.delete(event.pointerId);
+    };
+    el.addEventListener("pointerdown", onDown);
+    el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerup", onUp);
+    el.addEventListener("pointercancel", onUp);
+    return () => {
+      el.removeEventListener("pointerdown", onDown);
+      el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerup", onUp);
+      el.removeEventListener("pointercancel", onUp);
+      activePointers.current.clear();
+    };
+  }, [camera, gl, mode, playing, raycaster]);
+
   useLayoutEffect(() => {
     if (gameOver) {
+      const limit = goalsToWinRef.current;
       setHud(
         <div
           className={styles.gameOver}
           style={{ backdropFilter: "blur(2px)", WebkitBackdropFilter: "blur(2px)" }}
         >
           <p className={styles.gameOverTitle}>Game over</p>
-          <p className={styles.gameOverCopy}>Rival scored {RIVAL_GOALS_TO_LOSE}</p>
-          <p className={styles.gameOverScore}>{toScore(score)}</p>
-          {best > 0 && <p className={styles.gameOverBest}>{toScore(best)}</p>}
-          <button className={styles.restart} type="button" onClick={startGame}>
+          <p className={styles.gameOverCopy}>
+            {mode === "versus"
+              ? winner === "player"
+                ? "Player 1 wins"
+                : "Player 2 wins"
+              : winner === "player"
+                ? "You win"
+                : `Rival scored ${limit}`}
+          </p>
+          <p className={styles.gameOverScore}>
+            {toScore(score)} — {toScore(rivalGoals)}
+          </p>
+          {mode !== "versus" && best > 0 && (
+            <p className={styles.gameOverBest}>{toScore(best)}</p>
+          )}
+          <button className={styles.restart} type="button" onClick={() => startGame(mode)}>
             Restart
           </button>
         </div>
@@ -348,18 +483,19 @@ export function AirHockeyGame() {
 
     if (!playing) return;
 
+    const limit = goalsToWinRef.current;
     setHud(
       <div className="game-hud">
         <div className="game-hud-score">{toScore(score)}</div>
-        {best > 0 && <div className="game-hud-best">{toScore(best)}</div>}
-        <div className={styles.rival}>
-          Rival {rivalGoals} / {RIVAL_GOALS_TO_LOSE}
+        {mode !== "versus" && best > 0 && <div className="game-hud-best">{toScore(best)}</div>}
+        <div className={mode === "versus" ? styles.rivalVersus : styles.rival}>
+          {mode === "versus" ? `P2 ${rivalGoals} / ${limit}` : `Rival ${rivalGoals} / ${limit}`}
         </div>
       </div>
     );
 
     return () => setHud(null);
-  }, [best, gameOver, playing, rivalGoals, score, setHud]);
+  }, [best, gameOver, mode, playing, rivalGoals, score, setHud, winner]);
 
   const railLength = TABLE.halfL * 2 + 0.4;
   const endRail = TABLE.halfW + 0.2 - GOAL_HALF;
@@ -371,22 +507,75 @@ export function AirHockeyGame() {
         <GameHud score={score} best={best} playing={playing} prompt="Play" />
       ) : null}
       <AirHockeyCamera phase={phase} />
+      {phase === "play" && mode === "versus" && (
+        <div className={styles.controlsHint}>
+          P1 bottom: WASD / touch &nbsp;·&nbsp; P2 top: IJKL / touch
+        </div>
+      )}
       {phase === "start" && (
         <>
           <SolidBox
             args={[1.4, 0.28, 0.7]}
-            color="#0099ff"
-            position={[0, 0.2, TABLE.halfL + 0.9]}
-            onClick={handleStart}
+            color={mode === "normal" ? "#0099ff" : "#b9d9f2"}
+            position={[-1.6, 0.2, TABLE.halfL + 0.9]}
+            onClick={(event) => {
+              event.stopPropagation();
+              handleStart("normal");
+            }}
           />
           <Text
             color="#123"
-            fontSize={0.22}
+            fontSize={0.18}
+            position={[-1.6, 0.75, TABLE.halfL + 0.9]}
+            anchorX="center"
+            onClick={(event) => {
+              event.stopPropagation();
+              handleStart("normal");
+            }}
+          >
+            Normal
+          </Text>
+          <SolidBox
+            args={[1.4, 0.28, 0.7]}
+            color={mode === "easy" ? "#0099ff" : "#b9d9f2"}
+            position={[0, 0.2, TABLE.halfL + 0.9]}
+            onClick={(event) => {
+              event.stopPropagation();
+              handleStart("easy");
+            }}
+          />
+          <Text
+            color="#123"
+            fontSize={0.18}
             position={[0, 0.75, TABLE.halfL + 0.9]}
             anchorX="center"
-            onClick={handleStart}
+            onClick={(event) => {
+              event.stopPropagation();
+              handleStart("easy");
+            }}
           >
-            Click the BLUE Button to Play
+            Easy
+          </Text>
+          <SolidBox
+            args={[1.4, 0.28, 0.7]}
+            color={mode === "versus" ? "#0099ff" : "#b9d9f2"}
+            position={[1.6, 0.2, TABLE.halfL + 0.9]}
+            onClick={(event) => {
+              event.stopPropagation();
+              handleStart("versus");
+            }}
+          />
+          <Text
+            color="#123"
+            fontSize={0.18}
+            position={[1.6, 0.75, TABLE.halfL + 0.9]}
+            anchorX="center"
+            onClick={(event) => {
+              event.stopPropagation();
+              handleStart("versus");
+            }}
+          >
+            2P
           </Text>
         </>
       )}

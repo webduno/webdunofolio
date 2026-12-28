@@ -4,6 +4,33 @@
   font-weight: 700;
 }
 
+.rivalVersus {
+  color: #ff0000;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.controlsHint {
+  position: fixed;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  z-index: 5;
+  pointer-events: none;
+  color: #456;
+  font-family: "Segoe UI", sans-serif;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  .controlsHint {
+    white-space: normal;
+    text-align: center;
+    width: 90vw;
+  }
+}
+
 .gameOver {
   position: fixed;
   inset: 0;

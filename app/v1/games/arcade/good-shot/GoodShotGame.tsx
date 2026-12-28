@@ -10,7 +10,7 @@ import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
-import { Ball, Goal, Guideline, Tank } from "./GoodShotActors";
+import { Ball, Bumper, Goal, Guideline, Tank, Tree } from "./GoodShotActors";
 import { holeMap, type HoleMap } from "./goodShotHoles";
 import styles from "./good-shot.module.css";
 
@@ -27,6 +27,8 @@ const MIN_SPEED = 7.2;
 const MAX_SPEED = 14.5;
 const CHARGE_TIME = 1.25;
 const BOUNCE = 0.48;
+const SAND_DECEL = 18;
+const BUMPER_BOUNCE = 1.15;
 const ROLL_DECEL = 7;
 const ROLL_STOP = 0.35;
 const GOAL_SIZE = 1.15;
@@ -60,9 +62,32 @@ function restBall(): BallState {
 }
 
 function makeWind(map: HoleMap): Wind {
-  const angle = Math.random() * Math.PI * 2;
   const mag = randRange(map.wind[0], map.wind[1]);
+  const mode = map.windMode ?? "calm";
+  if (mode === "calm") {
+    const angle = Math.random() * Math.PI * 2;
+    return { x: Math.cos(angle) * mag * 0.5, z: Math.sin(angle) * mag * 0.5 };
+  }
+  if (mode === "headwind") return { x: 0, z: -mag };
+  if (mode === "tailwind") return { x: 0, z: mag };
+  if (mode === "sideways") return { x: mag * (Math.random() > 0.5 ? 1 : -1), z: 0 };
+  if (mode === "gusty") {
+    const angle = Math.random() * Math.PI * 2;
+    return { x: Math.cos(angle) * mag, z: Math.sin(angle) * mag };
+  }
+  const angle = Math.random() * Math.PI * 2;
   return { x: Math.cos(angle) * mag, z: Math.sin(angle) * mag };
+}
+
+function shotsForHole(hole: number) {
+  const cycle = Math.floor(hole / 16);
+  return Math.max(3, (holeMap(hole).shots ?? SHOTS) - cycle);
+}
+
+function goalSizeForHole(hole: number) {
+  const base = holeMap(hole).goalSize ?? GOAL_SIZE;
+  const cycle = Math.floor(hole / 16);
+  return Math.max(0.6, base - cycle * 0.1);
 }
 
 function makeGoal(hole: number): GoalSpot {
@@ -79,6 +104,30 @@ function inPond(x: number, z: number, map: HoleMap) {
   return map.ponds.some(
     (pond) => Math.abs(x - pond.x) <= pond.w * 0.5 && Math.abs(z - pond.z) <= pond.d * 0.5
   );
+}
+
+function inSand(x: number, z: number, map: HoleMap) {
+  return (map.sands ?? []).some(
+    (sand) => Math.abs(x - sand.x) <= sand.w * 0.5 && Math.abs(z - sand.z) <= sand.d * 0.5
+  );
+}
+
+function overlapsXY(ball: BallState, cx: number, cz: number, half: number) {
+  return Math.abs(ball.x - cx) <= BALL_HALF + half && Math.abs(ball.z - cz) <= BALL_HALF + half;
+}
+
+function hitTree(ball: BallState, map: HoleMap) {
+  if (ball.y > 1.95) return false;
+  return (map.trees ?? []).some((tree) => overlapsXY(ball, tree.x, tree.z, 0.55));
+}
+
+function hitWallOrTree(ball: BallState, map: HoleMap) {
+  return hitWall(ball, map) || hitTree(ball, map);
+}
+
+function hitBumper(ball: BallState, map: HoleMap) {
+  if (ball.y > 1.05) return false;
+  return (map.bumpers ?? []).some((bumper) => overlapsXY(ball, bumper.x, bumper.z, 0.28));
 }
 
 function hitWall(ball: BallState, map: HoleMap) {
@@ -105,14 +154,14 @@ function ballBox(ball: BallState) {
   };
 }
 
-function goalBox(goal: GoalSpot) {
+function goalBox(goal: GoalSpot, size: number) {
   return {
-    x: goal.x - GOAL_SIZE * 0.5,
+    x: goal.x - size * 0.5,
     y: 0,
-    z: goal.z - GOAL_SIZE * 0.5,
-    w: GOAL_SIZE,
-    h: GOAL_SIZE,
-    d: GOAL_SIZE,
+    z: goal.z - size * 0.5,
+    w: size,
+    h: size,
+    d: size,
   };
 }
 
@@ -296,10 +345,11 @@ export function GoodShotGame() {
     if (hit) {
       scoreRef.current += 1;
       hole.current += 1;
+      const nextShots = shotsForHole(hole.current);
       setScore(scoreRef.current);
       setHoleNumber(hole.current);
-      shotsLeft.current = SHOTS;
-      setShots(SHOTS);
+      shotsLeft.current = nextShots;
+      setShots(nextShots);
       goal.current = makeGoal(hole.current);
       playSoundEffect("/v1/sfx/short/badbip.wav");
       showSnackbar(`Hole ${scoreRef.current} cleared. Next: ${holeMap(hole.current).name}`);
@@ -358,7 +408,7 @@ export function GoodShotGame() {
 
     const canAim = !ball.current.flying && !ball.current.rolling;
     if (canAim) {
-      const axisX = clamp((keys.moveRight ? 1 : 0) - (keys.moveLeft ? 1 : 0) + aim.current.x, -1, 1);
+      const axisX = clamp((keys.moveLeft ? 1 : 0) - (keys.moveRight ? 1 : 0) - aim.current.x, -1, 1);
       const axisY = clamp((keys.moveForward ? 1 : 0) - (keys.moveBackward ? 1 : 0) + aim.current.y, -1, 1);
       yaw.current = clamp(yaw.current + axisX * AIM_SPEED * dt, -YAW_MAX, YAW_MAX);
       pitch.current = clamp(pitch.current + axisY * AIM_SPEED * dt, -PITCH_MAX, PITCH_MAX);
@@ -382,13 +432,23 @@ export function GoodShotGame() {
         next.z += next.vz * dt;
 
         const map = holeMap(hole.current);
-        if (overlaps3(ballBox(next), goalBox(goal.current))) {
+        const goalSize = goalSizeForHole(hole.current);
+        if (overlaps3(ballBox(next), goalBox(goal.current, goalSize))) {
           finishShot(true);
           return;
         }
-        if (hitWall(next, map)) {
+        if (hitWallOrTree(next, map)) {
           finishShot(false, "Hit the wall");
           return;
+        }
+        if (hitBumper(next, map)) {
+          next.vx = -next.vx * BUMPER_BOUNCE;
+          next.vz = -next.vz * BUMPER_BOUNCE;
+          next.vy = Math.max(next.vy, 2);
+          const gust = map.windMode === "gusty" ? 2.2 : 1;
+          next.vx += wind.current.x * gust * 0.2;
+          next.vz += wind.current.z * gust * 0.2;
+          playSoundEffect("/v1/sfx/short/bop.mp3");
         }
 
         if (next.y <= FLOOR_Y) {
@@ -401,7 +461,13 @@ export function GoodShotGame() {
             finishShot(false, "Splash");
             return;
           }
-          if (!next.bounced && next.vy < -1.2) {
+          if (inSand(next.x, next.z, map)) {
+            next.flying = false;
+            next.rolling = true;
+            next.vy = 0;
+            next.vx *= 0.35;
+            next.vz *= 0.35;
+          } else if (!next.bounced && next.vy < -1.2) {
             next.vy = -next.vy * BOUNCE;
             next.bounced = true;
           } else {
@@ -411,9 +477,12 @@ export function GoodShotGame() {
           }
         }
       } else {
+        const map = holeMap(hole.current);
+        const inSandNow = inSand(next.x, next.z, map);
         const speed = Math.hypot(next.vx, next.vz);
         if (speed > 0) {
-          const drop = Math.min(speed, ROLL_DECEL * dt);
+          const decel = inSandNow ? SAND_DECEL : ROLL_DECEL;
+          const drop = Math.min(speed, decel * dt);
           next.vx -= (next.vx / speed) * drop;
           next.vz -= (next.vz / speed) * drop;
         }
@@ -423,14 +492,19 @@ export function GoodShotGame() {
         next.z += next.vz * dt;
         next.y = FLOOR_Y;
 
-        const map = holeMap(hole.current);
-        if (overlaps3(ballBox(next), goalBox(goal.current))) {
+        const goalSize = goalSizeForHole(hole.current);
+        if (overlaps3(ballBox(next), goalBox(goal.current, goalSize))) {
           finishShot(true);
           return;
         }
-        if (hitWall(next, map)) {
+        if (hitWallOrTree(next, map)) {
           finishShot(false, "Hit the wall");
           return;
+        }
+        if (hitBumper(next, map)) {
+          next.vx = -next.vx * BUMPER_BOUNCE;
+          next.vz = -next.vz * BUMPER_BOUNCE;
+          playSoundEffect("/v1/sfx/short/bop.mp3");
         }
         if (inPond(next.x, next.z, map)) {
           finishShot(false, "Splash");
@@ -587,8 +661,22 @@ export function GoodShotGame() {
           position={[wall.x, wall.h / 2, wall.z]}
         />
       ))}
+      {(mapDraw.sands ?? []).map((sand, index) => (
+        <SolidBox
+          key={`sand-${index}`}
+          args={[sand.w, 0.06, sand.d]}
+          color="#ecd27a"
+          position={[sand.x, 0.02, sand.z]}
+        />
+      ))}
+      {(mapDraw.trees ?? []).map((tree, index) => (
+        <Tree key={`tree-${index}`} x={tree.x} z={tree.z} />
+      ))}
+      {(mapDraw.bumpers ?? []).map((bumper, index) => (
+        <Bumper key={`bumper-${index}`} x={bumper.x} z={bumper.z} />
+      ))}
       <Tank yaw={aimDraw.yaw} pitch={BASE_PITCH + aimDraw.pitch} />
-      <Goal x={goalDraw.x} z={goalDraw.z} />
+      <Goal x={goalDraw.x} z={goalDraw.z} size={goalSizeForHole(holeNumber)} />
       <Ball x={ballDraw.x} y={ballDraw.y} z={ballDraw.z} />
       {phase === "play" && <Guideline points={arc} />}
       {phase === "start" && (

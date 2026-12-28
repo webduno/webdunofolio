@@ -1,10 +1,11 @@
 "use client";
 
 import { useRef, type RefObject } from "react";
-import { useFrame, useThree } from "@react-three/fiber";
+import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { Text } from "@react-three/drei";
 import { Vector3, type Group, type PerspectiveCamera } from "three";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { CELL, cellPos, moverPos, type Mover, type Power } from "./bombMazeLogic";
+import { CELL, ROWS, cellPos, moverPos, type Mover, type Power } from "./bombMazeLogic";
 
 export type Phase = "start" | "play" | "over";
 
@@ -117,6 +118,70 @@ export function BombBody({ x, z }: { x: number; z: number }) {
     <group ref={group} position={cellPos(x, z)}>
       <SolidBox args={[CELL * 0.6, CELL * 0.6, CELL * 0.6]} color="#222831" position={[0, CELL * 0.32, 0]} />
       <SolidBox args={[0.06, 0.16, 0.06]} color="#ff9900" position={[0, CELL * 0.7, 0]} />
+    </group>
+  );
+}
+
+export function StartSign({ onStart }: { onStart: (event: ThreeEvent<MouseEvent>) => void }) {
+  const button = useRef<Group>(null);
+
+  useFrame(({ clock }) => {
+    const press = button.current;
+    if (!press) return;
+    // Gentle pulse so the button reads as the way in.
+    press.scale.setScalar(1 + Math.sin(clock.elapsedTime * 3) * 0.05);
+  });
+
+  const z = (ROWS * CELL) / 2 + 2.35;
+
+  return (
+    <group position={[0, 0, z]}>
+      {/* Two posts and a dark board, standing upright facing the camera. */}
+      <SolidBox args={[0.14, 1.9, 0.14]} color="#456" position={[-2.2, 0.95, -0.16]} />
+      <SolidBox args={[0.14, 1.9, 0.14]} color="#456" position={[2.2, 0.95, -0.16]} />
+      <SolidBox args={[5, 2.5, 0.18]} color="#123" position={[0, 1.75, 0]} />
+      <SolidBox args={[5.24, 0.14, 0.26]} color="#0099ff" position={[0, 3.06, 0]} />
+      <SolidBox args={[5.24, 0.14, 0.26]} color="#0099ff" position={[0, 0.44, 0]} />
+      <Text
+        color="#ffffff"
+        fontSize={0.62}
+        anchorX="center"
+        anchorY="middle"
+        position={[0, 2.62, 0.12]}
+      >
+        BOMB MAZE
+      </Text>
+      <Text
+        color="#9fd8ff"
+        fontSize={0.2}
+        anchorX="center"
+        anchorY="middle"
+        position={[0, 2.14, 0.12]}
+      >
+        {"Blast the crates. Find the exit."}
+      </Text>
+      <group ref={button} position={[0, 1.35, 0.12]}>
+        <SolidBox args={[2.5, 0.62, 0.14]} color="#0099ff" onClick={onStart} />
+        <Text
+          color="#ffffff"
+          fontSize={0.38}
+          anchorX="center"
+          anchorY="middle"
+          position={[0, 0, 0.09]}
+          onClick={onStart}
+        >
+          PLAY
+        </Text>
+      </group>
+      <Text
+        color="#bcd3e8"
+        fontSize={0.17}
+        anchorX="center"
+        anchorY="middle"
+        position={[0, 0.82, 0.12]}
+      >
+        {"WASD / arrows to move · Space or Enter to start"}
+      </Text>
     </group>
   );
 }
