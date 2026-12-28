@@ -14,8 +14,22 @@ import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 const TABLE = { minX: -1, maxX: 1, minY: -0.7, maxY: 0.7 };
 const PADDLE = { w: 0.42, h: 0.1, y: 0.75, speed: 0.05 };
 const BALL = { size: 0.1, speed: 0.006 };
-const BRICK = { w: 0.28, h: 0.1, gap: 0.04, cols: 6, rows: 3 };
-const COLORS = ["#ff8a65", "#ffd166", "#7ad7ff"];
+const BRICK = { w: 0.28, h: 0.1, gap: 0.04, cols: 6 };
+const COLORS = ["#ff8a65", "#ffd166", "#7ad7ff", "#b388ff", "#7dff9a"];
+/** Each level is a grid of rows; `#` is a brick, `.` is empty. Rows must be `BRICK.cols` wide. */
+const LEVELS: string[][] = [
+  ["######", "######", "######"],
+  ["..##..", ".####.", "######"],
+  ["#.#.#.", ".#.#.#", "#.#.#.", ".#.#.#"],
+  ["######", "#....#", "#.##.#", "#....#", "######"],
+  ["######", "######", "######", "######", "######"],
+  ["#....#", "##..##", "######", "##..##", "#....#"],
+  ["######", ".####.", "..##..", ".####.", "######"],
+  ["##..##", "##..##", "......", "##..##", "##..##", "######"],
+  ["#.##.#", "######", ".#..#.", "######", "#.##.#", "######"],
+  ["######", "######", "######", "######", "######", "######"],
+];
+const LEVEL_SPEEDUP = 0.15;
 const PLAY_PLANE = new Plane(new Vector3(0, 0, 1), 1);
 const pointerHit = new Vector3();
 const PADDLE_MIN_X = TABLE.minX + PADDLE.w * 0.5;
@@ -25,11 +39,13 @@ const LIFE = { size: 0.13, gap: 0.17, x: -1.78, y: -0.42, z: 0.22 };
 type BallState = { x: number; y: number; vx: number; vy: number };
 type Brick = { id: number; x: number; y: number; color: string; alive: boolean };
 
-function makeBricks(): Brick[] {
+function makeBricks(level = 0): Brick[] {
+  const layout = LEVELS[level] ?? LEVELS[0];
   const bricks: Brick[] = [];
   let id = 0;
-  for (let row = 0; row < BRICK.rows; row += 1) {
+  for (let row = 0; row < layout.length; row += 1) {
     for (let col = 0; col < BRICK.cols; col += 1) {
+      if (layout[row][col] !== "#") continue;
       bricks.push({
         id: id++,
         x: (col - (BRICK.cols - 1) / 2) * (BRICK.w + BRICK.gap),
@@ -42,12 +58,12 @@ function makeBricks(): Brick[] {
   return bricks;
 }
 
-function serveBall(): BallState {
+function serveBall(level = 0): BallState {
   return {
     x: 0,
     y: -0.45,
     vx: (Math.random() - 0.5) / 12,
-    vy: BALL.speed,
+    vy: BALL.speed * (1 + level * LEVEL_SPEEDUP),
   };
 }
 
@@ -67,6 +83,7 @@ export function BreakoutGame() {
   const paddleX = useRef(0);
   const scoreRef = useRef(0);
   const livesRef = useRef(3);
+  const levelRef = useRef(0);
   const playingRef = useRef(false);
   const pointerFollow = useRef(false);
   const pointerTargetX = useRef<number | null>(null);
@@ -76,6 +93,7 @@ export function BreakoutGame() {
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [lives, setLives] = useState(3);
+  const [level, setLevel] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [bricks, setBricks] = useState<Brick[]>(() => makeBricks());
   const liveBricks = useMemo(() => bricks.filter((brick) => brick.alive), [bricks]);
@@ -117,8 +135,21 @@ export function BreakoutGame() {
     paddleX.current = 0;
     scoreRef.current = 0;
     livesRef.current = 3;
+    levelRef.current = 0;
     setLives(3);
+    setLevel(0);
     setScore(0);
+  };
+
+  const advanceLevel = () => {
+    const nextLevel = levelRef.current + 1;
+    const nextBricks = makeBricks(nextLevel);
+    levelRef.current = nextLevel;
+    setLevel(nextLevel);
+    bricksRef.current = nextBricks;
+    setBricks(nextBricks);
+    ball.current = serveBall(nextLevel);
+    showSnackbar(`Level ${nextLevel + 1}`);
   };
 
   const startGame = () => {
@@ -204,14 +235,15 @@ export function BreakoutGame() {
       if (changed) setBricks([...bricksRef.current]);
 
       if (bricksRef.current.every((brick) => !brick.alive)) {
-        endGame("Cleared");
+        if (levelRef.current >= LEVELS.length - 1) endGame("All levels cleared");
+        else advanceLevel();
       } else if (next.y < TABLE.minY) {
         livesRef.current -= 1;
         setLives(livesRef.current);
         if (livesRef.current <= 0) {
           endGame("Game over");
         } else {
-          ball.current = serveBall();
+          ball.current = serveBall(levelRef.current);
           showSnackbar(`Lives ${livesRef.current}`);
         }
       }
@@ -244,6 +276,15 @@ export function BreakoutGame() {
               position={[LIFE.x + (index - 1) * LIFE.gap, LIFE.y, LIFE.z]}
             />
           ))}
+          <Text
+            color="#ff9900"
+            fontSize={0.12}
+            position={[LIFE.x, LIFE.y - 0.24, LIFE.z]}
+            anchorX="center"
+            anchorY="middle"
+          >
+            {`LEVEL ${level + 1}`}
+          </Text>
         </group>
       )}
       {liveBricks.map((brick) => (

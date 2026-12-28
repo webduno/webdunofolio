@@ -20,6 +20,7 @@ const SWIPE_MIN = 24;
 const VIEW_HALF_WIDTH = 4.2;
 const PORTRAIT_ASPECT = 0.8;
 const PORTRAIT_SHIFT = 2.6;
+const SCORE_SIDE_X = 2.1;
 
 type Cell = { x: number; z: number };
 type Dir = { x: number; z: number };
@@ -29,6 +30,33 @@ const START_SNAKE: Cell[] = [
   { x: 6, z: 7 },
   { x: 5, z: 7 },
   { x: 4, z: 7 },
+];
+
+function rect(x0: number, z0: number, x1: number, z1: number): Cell[] {
+  const cells: Cell[] = [];
+  for (let z = z0; z <= z1; z += 1) {
+    for (let x = x0; x <= x1; x += 1) cells.push({ x, z });
+  }
+  return cells;
+}
+
+const FOOD_PER_LEVEL = 5;
+/** Obstacle cells per level. Keep row z=7 near the start clear so the snake never spawns into a wall. */
+const LEVELS: Cell[][] = [
+  [],
+  [...rect(2, 2, 3, 3), ...rect(10, 2, 11, 3), ...rect(2, 10, 3, 11), ...rect(10, 10, 11, 11)],
+  [...rect(3, 3, 10, 3), ...rect(3, 10, 10, 10)],
+  [...rect(3, 1, 3, 5), ...rect(3, 9, 3, 12), ...rect(10, 1, 10, 5), ...rect(10, 9, 10, 12)],
+  [
+    ...rect(2, 2, 5, 2),
+    ...rect(8, 2, 11, 2),
+    ...rect(2, 11, 5, 11),
+    ...rect(8, 11, 11, 11),
+    ...rect(2, 3, 2, 5),
+    ...rect(2, 8, 2, 10),
+    ...rect(11, 3, 11, 5),
+    ...rect(11, 8, 11, 10),
+  ],
 ];
 
 function cellPos(x: number, z: number): [number, number, number] {
@@ -52,20 +80,21 @@ function startSnake() {
   return START_SNAKE.map((cell) => ({ ...cell }));
 }
 
-function emptyCells(snake: Cell[]) {
+function emptyCells(snake: Cell[], blocked: Cell[] = []) {
   const cells: Cell[] = [];
   for (let z = 0; z < GRID; z += 1) {
     for (let x = 0; x < GRID; x += 1) {
       const cell = { x, z };
       if (snake.some((part) => sameCell(part, cell))) continue;
+      if (blocked.some((part) => sameCell(part, cell))) continue;
       cells.push(cell);
     }
   }
   return cells;
 }
 
-function spawnFood(snake: Cell[]) {
-  const cells = emptyCells(snake);
+function spawnFood(snake: Cell[], blocked: Cell[] = []) {
+  const cells = emptyCells(snake, blocked);
   if (!cells.length) return null;
   return pick(cells) as Cell;
 }
@@ -102,6 +131,21 @@ function SnakeCamera() {
   return null;
 }
 
+type ScoreLabelProps = { label: string; value: number; color: string; x: number; z: number };
+
+function ScoreLabel({ label, value, color, x, z }: ScoreLabelProps) {
+  return (
+    <group position={[x, 0.08, z]}>
+      <Text color={color} fontSize={0.2} position={[0, 0, -0.32]} rotation={[-Math.PI / 2, 0, 0]}>
+        {label}
+      </Text>
+      <Text color={color} fontSize={0.42} position={[0, 0, 0.08]} rotation={[-Math.PI / 2, 0, 0]}>
+        {String(value)}
+      </Text>
+    </group>
+  );
+}
+
 export function SnakeGame() {
   const { playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
@@ -110,13 +154,14 @@ export function SnakeGame() {
   const startBoard = useRef<{ snake: Cell[]; food: Cell | null } | null>(null);
   if (!startBoard.current) {
     const snake = startSnake();
-    startBoard.current = { snake, food: spawnFood(snake) };
+    startBoard.current = { snake, food: spawnFood(snake, LEVELS[0]) };
   }
   const snakeRef = useRef<Cell[]>(startBoard.current.snake);
   const foodRef = useRef<Cell | null>(startBoard.current.food);
   const dirRef = useRef<Dir>({ ...START_DIR });
   const queuedDir = useRef<Dir | null>(null);
   const scoreRef = useRef(0);
+  const levelRef = useRef(0);
   const stepTimer = useRef(0);
   const upHeld = useRef(false);
   const downHeld = useRef(false);
@@ -125,6 +170,8 @@ export function SnakeGame() {
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [gameOver, setGameOver] = useState(false);
+  const [level, setLevel] = useState(0);
   const [snake, setSnake] = useState<Cell[]>(startBoard.current.snake);
   const [food, setFood] = useState<Cell | null>(startBoard.current.food);
 
@@ -146,10 +193,12 @@ export function SnakeGame() {
 
   const startGame = () => {
     snakeRef.current = startSnake();
-    foodRef.current = spawnFood(snakeRef.current);
+    foodRef.current = spawnFood(snakeRef.current, LEVELS[0]);
     dirRef.current = { ...START_DIR };
     queuedDir.current = null;
     scoreRef.current = 0;
+    levelRef.current = 0;
+    setLevel(0);
     stepTimer.current = 0;
     upHeld.current = keys.moveForward;
     downHeld.current = keys.moveBackward;
@@ -157,6 +206,7 @@ export function SnakeGame() {
     rightHeld.current = keys.moveRight;
     playingRef.current = true;
     setPlaying(true);
+    setGameOver(false);
     syncView();
   };
 
@@ -167,8 +217,22 @@ export function SnakeGame() {
     setScore(finalScore);
     setBest((current) => keepBest(current, finalScore));
     setPlaying(false);
+    setGameOver(true);
     playSoundEffect("/v1/sfx/short/badbip.wav");
     showSnackbar(message);
+  };
+
+  const advanceLevel = () => {
+    const nextLevel = levelRef.current + 1;
+    levelRef.current = nextLevel;
+    setLevel(nextLevel);
+    snakeRef.current = startSnake();
+    foodRef.current = spawnFood(snakeRef.current, LEVELS[nextLevel]);
+    dirRef.current = { ...START_DIR };
+    queuedDir.current = null;
+    stepTimer.current = 0;
+    playSoundEffect("/v1/sfx/short/goodbip.wav");
+    showSnackbar(`Level ${nextLevel + 1}`);
   };
 
   const queueTurn = (next: Dir) => {
@@ -279,6 +343,11 @@ export function SnakeGame() {
       endGame("Hit the wall");
       return;
     }
+    const obstacles = LEVELS[levelRef.current];
+    if (obstacles.some((cell) => sameCell(cell, next))) {
+      endGame("Hit the wall");
+      return;
+    }
 
     const foodCell = foodRef.current;
     const ate = Boolean(foodCell && sameCell(next, foodCell));
@@ -291,7 +360,13 @@ export function SnakeGame() {
     snakeRef.current = [next, ...body];
     if (ate) {
       scoreRef.current += 1;
-      foodRef.current = spawnFood(snakeRef.current);
+      const lastLevel = levelRef.current >= LEVELS.length - 1;
+      if (!lastLevel && scoreRef.current % FOOD_PER_LEVEL === 0) {
+        advanceLevel();
+        syncView();
+        return;
+      }
+      foodRef.current = spawnFood(snakeRef.current, obstacles);
       if (!foodRef.current) {
         syncView();
         endGame("Board filled");
@@ -314,24 +389,38 @@ export function SnakeGame() {
         position={[0, 0.28, board / 2 + 1.15]}
         onClick={handleStart}
       />
-      <Text
-        color="#0099ff"
-        fontSize={playing ? 0.42 : 0.24}
-        position={[0, 0.08, board / 2 + 1.85]}
-        rotation={[-Math.PI / 2, 0, 0]}
-        onClick={handleStart}
-      >
-        {playing ? String(toScore(score)) : "Click the BLUE Button to Play"}
-      </Text>
-      {best > 0 && (
+      {!playing && (
         <Text
-          color="#ff9900"
+          color="#0099ff"
           fontSize={0.24}
-          position={[1.7, 0.08, board / 2 + 1.9]}
+          position={[0, 0.08, board / 2 + 1.95]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          onClick={handleStart}
+        >
+          {gameOver ? "Click the BLUE Button to Play Again" : "Click the BLUE Button to Play"}
+        </Text>
+      )}
+      {playing && (
+        <Text
+          color="#9aa3ad"
+          fontSize={0.24}
+          position={[0, 0.08, board / 2 + 1.95]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
-          {toScore(best)}
+          {`LEVEL ${level + 1}`}
         </Text>
+      )}
+      {(playing || gameOver) && (
+        <ScoreLabel
+          label={gameOver ? "FINAL" : "SCORE"}
+          value={toScore(score)}
+          color="#0099ff"
+          x={-SCORE_SIDE_X}
+          z={board / 2 + 1.15}
+        />
+      )}
+      {best > 0 && (
+        <ScoreLabel label="BEST" value={toScore(best)} color="#ff9900" x={SCORE_SIDE_X} z={board / 2 + 1.15} />
       )}
       <SolidBox args={[board + 0.7, 0.28, 0.16]} color="#9aa3ad" position={[0, 0.1, -(board + 0.4) / 2]} />
       <SolidBox args={[board + 0.7, 0.28, 0.16]} color="#9aa3ad" position={[0, 0.1, (board + 0.4) / 2]} />
@@ -349,6 +438,14 @@ export function SnakeGame() {
           />
         );
       })}
+      {LEVELS[level].map((cell) => (
+        <SolidBox
+          key={`obstacle-${cell.x}-${cell.z}`}
+          args={[CELL * 0.9, 0.28, CELL * 0.9]}
+          color="#9aa3ad"
+          position={[cellPos(cell.x, cell.z)[0], 0.18, cellPos(cell.x, cell.z)[2]]}
+        />
+      ))}
       {snake.map((part, index) => (
         <SolidBox
           key={`snake-${index}`}

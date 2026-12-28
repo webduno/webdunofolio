@@ -8,6 +8,7 @@
 
 .score,
 .best,
+.hole,
 .shots,
 .wind {
   position: fixed;
@@ -28,6 +29,13 @@
   right: 16px;
   color: #ff9900;
   font-size: 22px;
+}
+
+.hole {
+  top: 18px;
+  left: 16px;
+  color: #0099ff;
+  font-size: 16px;
 }
 
 .shots {

@@ -7,7 +7,7 @@ export const metadata = {
 
 export default function PongPage() {
   return (
-    <V1PlayShell>
+    <V1PlayShell fog={false}>
       <PongGame />
     </V1PlayShell>
   );

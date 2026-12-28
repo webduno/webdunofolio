@@ -11,6 +11,7 @@ import { useGameCore } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import { Ball, Goal, Guideline, Tank } from "./GoodShotActors";
+import { holeMap, type HoleMap } from "./goodShotHoles";
 import styles from "./good-shot.module.css";
 
 const SHOTS = 5;
@@ -28,7 +29,6 @@ const CHARGE_TIME = 1.25;
 const BOUNCE = 0.48;
 const ROLL_DECEL = 7;
 const ROLL_STOP = 0.35;
-const FAIRWAY = { minX: -3.1, maxX: 3.1, minZ: -1.5, maxZ: 18 };
 const GOAL_SIZE = 1.15;
 const START_CAMERA: [number, number, number] = [4.8, 5.2, -5.4];
 const START_LOOK: [number, number, number] = [0, 0.4, 5.2];
@@ -59,19 +59,39 @@ function restBall(): BallState {
   return { x: 0, y: FLOOR_Y, z: 0.85, vx: 0, vy: 0, vz: 0, flying: false, rolling: false, bounced: false };
 }
 
-function makeWind(): Wind {
+function makeWind(map: HoleMap): Wind {
   const angle = Math.random() * Math.PI * 2;
-  const mag = randRange(0.15, 1.15);
+  const mag = randRange(map.wind[0], map.wind[1]);
   return { x: Math.cos(angle) * mag, z: Math.sin(angle) * mag };
 }
 
 function makeGoal(hole: number): GoalSpot {
-  const z = 9.2 + Math.min(3.2, hole * 0.45) + randRange(0, 0.8);
-  return { x: randRange(-1.7, 1.7), z };
+  const map = holeMap(hole);
+  return { x: randRange(map.goalX[0], map.goalX[1]), z: randRange(map.goalZ[0], map.goalZ[1]) };
 }
 
-function onFairway(x: number, z: number) {
-  return x >= FAIRWAY.minX && x <= FAIRWAY.maxX && z >= FAIRWAY.minZ && z <= FAIRWAY.maxZ;
+function onFairway(x: number, z: number, map: HoleMap) {
+  const { fairway } = map;
+  return x >= fairway.minX && x <= fairway.maxX && z >= fairway.minZ && z <= fairway.maxZ;
+}
+
+function inPond(x: number, z: number, map: HoleMap) {
+  return map.ponds.some(
+    (pond) => Math.abs(x - pond.x) <= pond.w * 0.5 && Math.abs(z - pond.z) <= pond.d * 0.5
+  );
+}
+
+function hitWall(ball: BallState, map: HoleMap) {
+  return map.walls.some((wall) =>
+    overlaps3(ballBox(ball), {
+      x: wall.x - wall.w * 0.5,
+      y: 0,
+      z: wall.z - wall.d * 0.5,
+      w: wall.w,
+      h: wall.h,
+      d: wall.d,
+    })
+  );
 }
 
 function ballBox(ball: BallState) {
@@ -188,7 +208,7 @@ export function GoodShotGame() {
   const shotsLeft = useRef(SHOTS);
   const scoreRef = useRef(0);
   const hole = useRef(0);
-  const wind = useRef<Wind>(makeWind());
+  const wind = useRef<Wind>(makeWind(holeMap(0)));
   const goal = useRef<GoalSpot>(makeGoal(0));
   const ball = useRef<BallState>(restBall());
   const shownPower = useRef(20);
@@ -200,6 +220,8 @@ export function GoodShotGame() {
   const [powerPct, setPowerPct] = useState(20);
   const [windText, setWindText] = useState(windLabel(wind.current));
   const [goalDraw, setGoalDraw] = useState(goal.current);
+  const [holeNumber, setHoleNumber] = useState(0);
+  const mapDraw = holeMap(holeNumber);
   const [aimDraw, setAimDraw] = useState({ yaw: 0, pitch: 0 });
   const [ballDraw, setBallDraw] = useState(restBall());
   const [arc, setArc] = useState<[number, number, number][]>([]);
@@ -227,7 +249,7 @@ export function GoodShotGame() {
     power.current = 0.2;
     charging.current = false;
     fireHeld.current = false;
-    wind.current = makeWind();
+    wind.current = makeWind(holeMap(hole.current));
     syncView();
   };
 
@@ -239,6 +261,7 @@ export function GoodShotGame() {
     hole.current = 0;
     goal.current = makeGoal(0);
     playingRef.current = true;
+    setHoleNumber(0);
     setScore(0);
     setShots(SHOTS);
     setOver(false);
@@ -267,18 +290,19 @@ export function GoodShotGame() {
     showSnackbar(`Out of shots. Holes cleared ${scoreRef.current}`);
   };
 
-  const finishShot = (hit: boolean) => {
+  const finishShot = (hit: boolean, reason = "Miss") => {
     ball.current.flying = false;
     ball.current.rolling = false;
     if (hit) {
       scoreRef.current += 1;
       hole.current += 1;
       setScore(scoreRef.current);
+      setHoleNumber(hole.current);
       shotsLeft.current = SHOTS;
       setShots(SHOTS);
       goal.current = makeGoal(hole.current);
       playSoundEffect("/v1/sfx/short/badbip.wav");
-      showSnackbar(`Goal hit. Hole ${scoreRef.current} cleared`);
+      showSnackbar(`Hole ${scoreRef.current} cleared. Next: ${holeMap(hole.current).name}`);
       resetShot();
       return;
     }
@@ -288,7 +312,7 @@ export function GoodShotGame() {
       endGame();
       return;
     }
-    showSnackbar(`Miss. Shots left ${shotsLeft.current}`);
+    showSnackbar(`${reason}. Shots left ${shotsLeft.current}`);
     resetShot();
   };
 
@@ -357,15 +381,24 @@ export function GoodShotGame() {
         next.y += next.vy * dt;
         next.z += next.vz * dt;
 
+        const map = holeMap(hole.current);
         if (overlaps3(ballBox(next), goalBox(goal.current))) {
           finishShot(true);
+          return;
+        }
+        if (hitWall(next, map)) {
+          finishShot(false, "Hit the wall");
           return;
         }
 
         if (next.y <= FLOOR_Y) {
           next.y = FLOOR_Y;
-          if (!onFairway(next.x, next.z)) {
+          if (!onFairway(next.x, next.z, map)) {
             finishShot(false);
+            return;
+          }
+          if (inPond(next.x, next.z, map)) {
+            finishShot(false, "Splash");
             return;
           }
           if (!next.bounced && next.vy < -1.2) {
@@ -390,11 +423,20 @@ export function GoodShotGame() {
         next.z += next.vz * dt;
         next.y = FLOOR_Y;
 
+        const map = holeMap(hole.current);
         if (overlaps3(ballBox(next), goalBox(goal.current))) {
           finishShot(true);
           return;
         }
-        if (!onFairway(next.x, next.z) || Math.hypot(next.vx, next.vz) < ROLL_STOP) {
+        if (hitWall(next, map)) {
+          finishShot(false, "Hit the wall");
+          return;
+        }
+        if (inPond(next.x, next.z, map)) {
+          finishShot(false, "Splash");
+          return;
+        }
+        if (!onFairway(next.x, next.z, map) || Math.hypot(next.vx, next.vz) < ROLL_STOP) {
           finishShot(false);
           return;
         }
@@ -430,6 +472,7 @@ export function GoodShotGame() {
 
     setHud(
       <div className={styles.hud}>
+        <div className={styles.hole}>Hole {holeNumber + 1} · {mapDraw.name}</div>
         <div className={styles.shots}>Shots {toScore(shots)}</div>
         <div className={styles.wind}>{windText}</div>
         <div className={styles.power}>
@@ -508,14 +551,42 @@ export function GoodShotGame() {
     );
 
     return () => setHud(null);
-  }, [best, over, playing, powerPct, score, setHud, shots, windText]);
+  }, [best, holeNumber, mapDraw.name, over, playing, powerPct, score, setHud, shots, windText]);
 
   return (
     <>
       <GoodShotCamera phase={phase} goal={goalDraw} />
       <SolidBox args={[7.2, 0.16, 20.2]} color="#d9dde3" position={[0, -0.16, 8.2]} />
-      <SolidBox args={[6.2, 0.08, 19.5]} color="#f3efe6" position={[0, -0.04, 8.2]} />
+      <SolidBox
+        args={[
+          mapDraw.fairway.maxX - mapDraw.fairway.minX,
+          0.08,
+          mapDraw.fairway.maxZ - mapDraw.fairway.minZ,
+        ]}
+        color={mapDraw.fairwayColor}
+        position={[
+          (mapDraw.fairway.minX + mapDraw.fairway.maxX) / 2,
+          -0.04,
+          (mapDraw.fairway.minZ + mapDraw.fairway.maxZ) / 2,
+        ]}
+      />
       <SolidBox args={[3.4, 0.08, 2.4]} color="#7dce82" position={[0, 0.02, 0]} />
+      {mapDraw.ponds.map((pond, index) => (
+        <SolidBox
+          key={`pond-${index}`}
+          args={[pond.w, 0.06, pond.d]}
+          color="#4fc3f7"
+          position={[pond.x, 0.02, pond.z]}
+        />
+      ))}
+      {mapDraw.walls.map((wall, index) => (
+        <SolidBox
+          key={`wall-${index}`}
+          args={[wall.w, wall.h, wall.d]}
+          color="#9aa3ad"
+          position={[wall.x, wall.h / 2, wall.z]}
+        />
+      ))}
       <Tank yaw={aimDraw.yaw} pitch={BASE_PITCH + aimDraw.pitch} />
       <Goal x={goalDraw.x} z={goalDraw.z} />
       <Ball x={ballDraw.x} y={ballDraw.y} z={ballDraw.z} />

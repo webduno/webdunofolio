@@ -3,8 +3,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
-import type { PerspectiveCamera } from "three";
-import { keepBest, toScore } from "@/lib/v1/math/scalar.js";
+import type { Group, PerspectiveCamera } from "three";
+import { clamp, keepBest, lerp, toScore } from "@/lib/v1/math/scalar.js";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
@@ -17,6 +17,12 @@ const FAST_STEP = 0.3;
 const SLOW_STEP = 1.5;
 const WAVE_WAIT = 10;
 const START_ICE = 12;
+const MAX_ICE = START_ICE;
+const FREEZE_MIN = 2.5;
+const FREEZE_MAX = 5;
+const HEAT_PER_MAKE = 0.4;
+const HEAT_COOL_PER_SEC = 0.18;
+const MAKER_POS: [number, number, number] = [-4.3, 0, 3.7];
 const PLAY_CAMERA_MOBILE: [number, number, number] = [0, 10, 5];
 const PLAY_CAMERA_DESKTOP: [number, number, number] = [0, 9, 4.5];
 const PLAY_LOOK: [number, number, number] = [0, 0, 0];
@@ -70,6 +76,201 @@ function generatePath(): Cell[] {
   }
 
   return path;
+}
+
+function Orb({
+  color,
+  position,
+  radius,
+  emissive,
+  emissiveIntensity = 0,
+}: {
+  color: string;
+  position: [number, number, number];
+  radius: number;
+  emissive?: string;
+  emissiveIntensity?: number;
+}) {
+  return (
+    <mesh position={position} castShadow receiveShadow>
+      <sphereGeometry args={[radius, 6, 5]} />
+      <meshStandardMaterial
+        color={color}
+        flatShading
+        emissive={emissive ?? "#000"}
+        emissiveIntensity={emissiveIntensity}
+      />
+    </mesh>
+  );
+}
+
+const SHRIMP_BODY: { radius: number; position: [number, number, number]; color: string }[] = [
+  { radius: 0.028, position: [-0.15, 0.1, -0.015], color: "#ff7a2f" },
+  { radius: 0.034, position: [-0.1, 0.068, 0.028], color: "#ff9348" },
+  { radius: 0.042, position: [-0.04, 0.05, 0.04], color: "#ffb56a" },
+  { radius: 0.046, position: [0.025, 0.048, 0.02], color: "#ff8a3d" },
+  { radius: 0.05, position: [0.085, 0.055, -0.01], color: "#ff6a22" },
+  { radius: 0.055, position: [0.145, 0.064, -0.02], color: "#ff7a33" },
+];
+
+function FridgeShrimp({ position }: { position: [number, number, number] }) {
+  return (
+    <group position={position}>
+      {SHRIMP_BODY.map((part, index) => (
+        <Orb key={index} color={part.color} position={part.position} radius={part.radius} />
+      ))}
+      {[
+        [-0.175, 0.078, -0.055],
+        [-0.188, 0.066, 0.004],
+        [-0.168, 0.09, 0.048],
+      ].map((fan, index) => (
+        <Orb key={`fan-${index}`} color="#ffb070" position={fan as [number, number, number]} radius={0.022} />
+      ))}
+      <Orb color="#2a160c" position={[0.175, 0.09, 0.012]} radius={0.012} />
+      <Orb color="#2a160c" position={[0.162, 0.088, -0.04]} radius={0.011} />
+      {[
+        [0.2, 0.1, -0.028],
+        [0.238, 0.125, -0.05],
+        [0.198, 0.092, 0.03],
+        [0.246, 0.118, 0.062],
+      ].map((tip, index) => (
+        <Orb key={`ant-${index}`} color="#ffe0c2" position={tip as [number, number, number]} radius={0.01} />
+      ))}
+      {[
+        [-0.02, 0.02, 0.07],
+        [0.04, 0.018, 0.062],
+        [0.005, 0.018, -0.02],
+      ].map((leg, index) => (
+        <Orb key={`leg-${index}`} color="#e25a1c" position={leg as [number, number, number]} radius={0.014} />
+      ))}
+    </group>
+  );
+}
+
+const SPARK_POINTS: [number, number, number][] = [
+  [0, 0.1, 0],
+  [0.07, 0.16, 0.02],
+  [0.125, 0.11, -0.03],
+  [-0.06, 0.15, -0.04],
+  [-0.115, 0.1, 0.02],
+  [0.02, 0.19, -0.08],
+  [0.045, 0.23, -0.125],
+  [-0.02, 0.075, 0.095],
+];
+
+function FridgeSpark({
+  type,
+  position,
+  spin,
+}: {
+  type: "fast" | "slow";
+  position: [number, number, number];
+  spin: number;
+}) {
+  const group = useRef<Group>(null);
+  const core = type === "fast" ? "#e8fbff" : "#ffe3a1";
+  const arc = type === "fast" ? "#3ec6ff" : "#ff8c2a";
+  const hot = type === "fast" ? "#fff4a8" : "#fff6d0";
+
+  useFrame(({ clock }) => {
+    const node = group.current;
+    if (!node) return;
+    const speed = type === "fast" ? 18 : 7;
+    const pulse = 0.9 + Math.sin(clock.elapsedTime * speed + spin) * 0.12;
+    node.scale.setScalar(1.7 * pulse);
+  });
+
+  return (
+    <group ref={group} position={position} rotation={[0, spin, 0]}>
+      {SPARK_POINTS.map((point, index) => {
+        const color = index === 0 ? core : index % 2 === 0 ? hot : arc;
+        const radius = index === 0 ? 0.05 : 0.034 - index * 0.002;
+        return (
+          <Orb
+            key={index}
+            color={color}
+            emissive={color}
+            emissiveIntensity={index === 0 ? 1.6 : 0.9}
+            position={point}
+            radius={radius}
+          />
+        );
+      })}
+    </group>
+  );
+}
+
+function mixRgb(from: [number, number, number], to: [number, number, number], t: number) {
+  const u = clamp(t, 0, 1);
+  return `rgb(${Math.round(lerp(from[0], to[0], u))}, ${Math.round(lerp(from[1], to[1], u))}, ${Math.round(lerp(from[2], to[2], u))})`;
+}
+
+function IceMaker({
+  heat,
+  freezeProgress,
+  freezing,
+  full,
+  playing,
+  onTap,
+}: {
+  heat: number;
+  freezeProgress: number;
+  freezing: boolean;
+  full: boolean;
+  playing: boolean;
+  onTap: (event: { stopPropagation: () => void }) => void;
+}) {
+  const body = mixRgb([127, 214, 255], [255, 106, 60], heat);
+  const vent = mixRgb([255, 210, 120], [255, 68, 34], heat);
+  const cubeScale = 0.55 + freezeProgress * 0.55;
+  const label = !playing
+    ? "ICE MAKER"
+    : freezing
+      ? "FREEZING"
+      : full
+        ? "TRAY FULL"
+        : heat > 0.65
+          ? "HOT — WAIT"
+          : "ICE MAKER";
+
+  const handleTap = (event: { stopPropagation: () => void }) => {
+    event.stopPropagation();
+    onTap(event);
+  };
+
+  return (
+    <group position={MAKER_POS}>
+      <mesh position={[0, 0.48, 0]} onPointerDown={handleTap} castShadow receiveShadow>
+        <boxGeometry args={[1.35, 0.85, 1.35]} />
+        <meshStandardMaterial color={body} />
+      </mesh>
+      {heat > 0.04 && (
+        <mesh position={[0.5, 0.12 + heat * 0.28, -0.5]} scale={[1, Math.max(0.15, heat), 1]}>
+          <boxGeometry args={[0.2, 0.72, 0.2]} />
+          <meshStandardMaterial color={vent} />
+        </mesh>
+      )}
+      {freezing && (
+        <SolidBox
+          args={[0.42, 0.42, 0.42]}
+          color="#e8fbff"
+          opacity={0.55 + freezeProgress * 0.4}
+          position={[0, 1.05, 0]}
+          scale={cubeScale}
+        />
+      )}
+      <Text
+        color="#345"
+        fontSize={0.2}
+        position={[0, 0.96, 0]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        textAlign="center"
+        onPointerDown={handleTap}
+      >
+        {label}
+      </Text>
+    </group>
+  );
 }
 
 function isMobilePlay() {
@@ -134,6 +335,10 @@ export function FridgeTowerGame() {
   const slowTimer = useRef(0);
   const waveTimer = useRef(0);
   const spawnQueue = useRef<number[]>([]);
+  const freezingRef = useRef(false);
+  const freezeAgeRef = useRef(0);
+  const freezeDurationRef = useRef(FREEZE_MIN);
+  const heatRef = useRef(0);
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -143,6 +348,9 @@ export function FridgeTowerGame() {
   const [enemies, setEnemies] = useState<Enemy[]>([]);
   const [iceCubes, setIceCubes] = useState<IceCube[]>([]);
   const [iceCount, setIceCount] = useState(START_ICE);
+  const [freezing, setFreezing] = useState(false);
+  const [freezeProgress, setFreezeProgress] = useState(0);
+  const [heat, setHeat] = useState(0);
 
   const syncView = () => {
     setShrimps([...shrimpsRef.current]);
@@ -150,6 +358,11 @@ export function FridgeTowerGame() {
     setIceCubes([...iceRef.current]);
     setIceCount(iceCountRef.current);
     setScore(toScore(scoreRef.current));
+    setFreezing(freezingRef.current);
+    setFreezeProgress(
+      freezeDurationRef.current > 0 ? clamp(freezeAgeRef.current / freezeDurationRef.current, 0, 1) : 0
+    );
+    setHeat(heatRef.current);
   };
 
   const spawnEnemy = () => {
@@ -193,15 +406,31 @@ export function FridgeTowerGame() {
     slowTimer.current = 0;
     waveTimer.current = 0;
     spawnQueue.current = [0.2, 1.2, 2.2];
+    freezingRef.current = false;
+    freezeAgeRef.current = 0;
+    freezeDurationRef.current = FREEZE_MIN;
+    heatRef.current = 0;
     playingRef.current = true;
     setPlaying(true);
     setGameOver(false);
     syncView();
-    showSnackbar("Click a tile to place ice");
+    showSnackbar("Ice melts. The maker heats up if you spam it.", 2800);
   };
 
-  const restockIce = (amount: number) => {
-    iceCountRef.current = Math.min(START_ICE, iceCountRef.current + amount);
+  const tapIceMaker = (event: { stopPropagation: () => void }) => {
+    event.stopPropagation();
+    if (!playingRef.current) return;
+    if (freezingRef.current) return;
+    if (iceCountRef.current >= MAX_ICE) {
+      playSoundEffect("/v1/sfx/short/errorbip.mp3");
+      showSnackbar("Tray is full");
+      return;
+    }
+    freezeDurationRef.current = lerp(FREEZE_MIN, FREEZE_MAX, heatRef.current);
+    freezeAgeRef.current = 0;
+    freezingRef.current = true;
+    playSoundEffect("/v1/sfx/short/clock.mp3");
+    syncView();
   };
 
   const placeIce = (x: number, y: number) => {
@@ -224,7 +453,6 @@ export function FridgeTowerGame() {
     );
     if (iceIndex === -1) return false;
     iceRef.current.splice(iceIndex, 1);
-    restockIce(1);
     if (enemy.type === "fast") scoreRef.current += 1;
     return true;
   };
@@ -260,11 +488,22 @@ export function FridgeTowerGame() {
     const dt = Math.min(delta, 1 / 30);
     if (!playingRef.current) return;
 
-    const iceBeforeMelt = iceRef.current.length;
     iceRef.current = iceRef.current
       .map((cube) => ({ ...cube, age: cube.age + dt }))
       .filter((cube) => cube.age < ICE_MELT);
-    restockIce(iceBeforeMelt - iceRef.current.length);
+
+    if (freezingRef.current) {
+      freezeAgeRef.current += dt;
+      if (freezeAgeRef.current >= freezeDurationRef.current) {
+        iceCountRef.current = Math.min(MAX_ICE, iceCountRef.current + 1);
+        heatRef.current = clamp(heatRef.current + HEAT_PER_MAKE, 0, 1);
+        freezingRef.current = false;
+        freezeAgeRef.current = 0;
+        playSoundEffect("/v1/sfx/short/bop.mp3");
+      }
+    } else {
+      heatRef.current = Math.max(0, heatRef.current - dt * HEAT_COOL_PER_SEC);
+    }
 
     fastTimer.current += dt;
     slowTimer.current += dt;
@@ -304,28 +543,49 @@ export function FridgeTowerGame() {
   });
 
   useLayoutEffect(() => {
-    if (!gameOver) {
+    if (gameOver) {
+      setHud(
+        <div
+          className={styles.gameOver}
+          style={{ backdropFilter: "blur(2px)", WebkitBackdropFilter: "blur(2px)" }}
+        >
+          <p className={styles.gameOverTitle}>Game over</p>
+          <p className={styles.gameOverCopy}>3 shrimps spoiled the batch</p>
+          <p className={styles.gameOverScore}>{toScore(score)}</p>
+          {best > 0 && <p className={styles.gameOverBest}>{toScore(best)}</p>}
+          <button className={styles.restart} type="button" onClick={startGame}>
+            Restart
+          </button>
+        </div>
+      );
+      return () => setHud(null);
+    }
+
+    if (!playing) {
       setHud(null);
       return;
     }
 
+    const busy = freezing || iceCount >= MAX_ICE;
+    const label = freezing ? "FREEZING" : iceCount >= MAX_ICE ? "TRAY FULL" : heat > 0.65 ? "HOT — WAIT" : "ICE MAKER";
     setHud(
-      <div
-        className={styles.gameOver}
-        style={{ backdropFilter: "blur(2px)", WebkitBackdropFilter: "blur(2px)" }}
-      >
-        <p className={styles.gameOverTitle}>Game over</p>
-        <p className={styles.gameOverCopy}>3 shrimps spoiled the batch</p>
-        <p className={styles.gameOverScore}>{toScore(score)}</p>
-        {best > 0 && <p className={styles.gameOverBest}>{toScore(best)}</p>}
-        <button className={styles.restart} type="button" onClick={startGame}>
-          Restart
+      <div className={styles.makerHud}>
+        <button
+          className={`${styles.makerButton} ${heat > 0.65 ? styles.makerButtonHot : ""}`}
+          disabled={busy}
+          type="button"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            tapIceMaker(event);
+          }}
+        >
+          {label}
         </button>
       </div>
     );
 
     return () => setHud(null);
-  }, [best, gameOver, score, setHud]);
+  }, [best, freezing, gameOver, heat, iceCount, playing, score, setHud]);
 
   return (
     <>
@@ -343,7 +603,7 @@ export function FridgeTowerGame() {
         <Text
           color="#0099ff"
           fontSize={0.28}
-          position={[0, 0.08, 5.45]}
+          position={[0, 0.08, 5.3]}
           rotation={[-Math.PI / 2, 0, 0]}
           onClick={handleStart}
         >
@@ -370,16 +630,28 @@ export function FridgeTowerGame() {
           {toScore(best)}
         </Text>
       )}
-      {phase !== "over" && (
+      {phase === "start" && (
+        <Text
+          color="#456"
+          fontSize={0.24}
+          maxWidth={8}
+          textAlign="center"
+          position={[0, 0.08, 6.55]}
+          rotation={[-Math.PI / 2, 0, 0]}
+        >
+          Protect the shrimp from sparks
+        </Text>
+      )}
+      {phase === "play" && (
         <Text
           color="#456"
           fontSize={0.26}
-          maxWidth={7}
+          maxWidth={8}
           textAlign="center"
-          position={phase === "start" ? [0, 0.08, 6.05] : [0, 0.08, 5.85]}
+          position={[0, 0.08, -4.4]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
-          {"Click a tile to place ice.\nStop the invaders before they reach the orange shrimp.\nIce melts, then returns to the tray."}
+          Click a tile · tap ICE MAKER to restock
         </Text>
       )}
       {Array.from({ length: GRID * GRID }, (_, index) => {
@@ -401,14 +673,7 @@ export function FridgeTowerGame() {
       })}
       {shrimps.map((shrimp) => {
         const [px, , pz] = cellPos(shrimp.x, shrimp.y);
-        return (
-          <SolidBox
-            key={shrimp.id}
-            args={[CELL * 0.5, 0.42, CELL * 0.5]}
-            color="#ff9900"
-            position={[px, 0.32, pz]}
-          />
-        );
+        return <FridgeShrimp key={shrimp.id} position={[px, 0.14, pz]} />;
       })}
       {iceCubes.map((cube) => {
         const [px, , pz] = cellPos(cube.x, cube.y);
@@ -425,11 +690,11 @@ export function FridgeTowerGame() {
         const cell = enemy.path[enemy.index];
         const [px, , pz] = cellPos(cell.x, cell.y);
         return (
-          <SolidBox
+          <FridgeSpark
             key={enemy.id}
-            args={[CELL * 0.38, 0.55, CELL * 0.38]}
-            color={enemy.type === "fast" ? "#ff4444" : "#aa5533"}
-            position={[px, 0.4, pz]}
+            type={enemy.type}
+            spin={(enemy.id % 7) * 0.55}
+            position={[px, 0.14, pz]}
           />
         );
       })}
@@ -441,6 +706,14 @@ export function FridgeTowerGame() {
           position={[-2.7 + index * 0.6, 0.2, 3.7]}
         />
       ))}
+      <IceMaker
+        freezeProgress={freezeProgress}
+        freezing={freezing}
+        full={iceCount >= MAX_ICE}
+        heat={heat}
+        playing={playing}
+        onTap={tapIceMaker}
+      />
     </>
   );
 }

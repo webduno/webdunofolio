@@ -7,7 +7,7 @@ export const metadata = {
 
 export default function BreakoutPage() {
   return (
-    <V1PlayShell>
+    <V1PlayShell fog={false}>
       <BreakoutGame />
     </V1PlayShell>
   );
