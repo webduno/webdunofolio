@@ -139,6 +139,64 @@ function biomeIndexAt(distM: number) {
   return Math.floor(distM / BIOME_LENGTH_M) % BIOMES.length;
 }
 
+// --- quaternion orientation math -------------------------------------------
+// DeviceOrientation alpha/beta/gamma are Euler angles: a real 360° end-over-
+// end flip folds through ±180 seams and its Euler deltas cancel to ~0 (the
+// reason shove-its recorded clean 180°/360° yaw travel but kickflips read
+// ~0° travel — measured on a real phone whose browser sends no gyro
+// rotationRate at all). The relative rotation between two absolute poses,
+// expressed as axis-angle in the phone frame, has no seam: a full flip
+// integrates to a full turn. This is the fallback integrator for phones
+// without rotationRate; gyro remains primary where present.
+type Quat = { w: number; x: number; y: number; z: number };
+
+function eulerToQuat(alphaDeg: number, betaDeg: number, gammaDeg: number): Quat {
+  const a = (alphaDeg * Math.PI) / 180 / 2;
+  const b = (betaDeg * Math.PI) / 180 / 2;
+  const g = (gammaDeg * Math.PI) / 180 / 2;
+  const ca = Math.cos(a);
+  const sa = Math.sin(a);
+  const cb = Math.cos(b);
+  const sb = Math.sin(b);
+  const cg = Math.cos(g);
+  const sg = Math.sin(g);
+  // q = qz(alpha) * qx(beta) * qy(gamma) — the W3C deviceorientation order.
+  const q = {
+    w: ca * cb * cg - sa * sb * sg,
+    x: ca * sb * cg - sa * cb * sg,
+    y: ca * cb * sg + sa * sb * cg,
+    z: sa * cb * cg + ca * sb * sg,
+  };
+  const mag = Math.hypot(q.w, q.x, q.y, q.z) || 1;
+  return { w: q.w / mag, x: q.x / mag, y: q.y / mag, z: q.z / mag };
+}
+
+function quatConjugate(q: Quat): Quat {
+  return { w: q.w, x: -q.x, y: -q.y, z: -q.z };
+}
+
+function quatMultiply(a: Quat, b: Quat): Quat {
+  return {
+    w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+    x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+    y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+    z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+  };
+}
+
+// Relative rotation from pose `from` to pose `to`, as an axis-angle vector
+// (degrees) in the `from` (phone) frame: component axes map to
+// x = gamma roll, y = beta pitch, z = alpha yaw.
+function quatDeltaDeg(from: Quat, to: Quat): { x: number; y: number; z: number } {
+  let dq = quatMultiply(quatConjugate(from), to);
+  if (dq.w < 0) dq = { w: -dq.w, x: -dq.x, y: -dq.y, z: -dq.z };
+  const vecMag = Math.hypot(dq.x, dq.y, dq.z);
+  if (vecMag < 1e-9) return { x: 0, y: 0, z: 0 };
+  const angleRad = 2 * Math.atan2(vecMag, dq.w);
+  const scale = (angleRad * 180) / Math.PI / vecMag;
+  return { x: dq.x * scale, y: dq.y * scale, z: dq.z * scale };
+}
+
 // ---------------------------------------------------------------------------
 // idle camera (start / game-over poses, like Lane Runner)
 // ---------------------------------------------------------------------------
@@ -283,6 +341,14 @@ export function FlipSkateGame() {
     gyroFlipUx: 0, // locked flip direction in the (gamma, beta) gyro plane, unit vector
     gyroFlipUy: 0,
     pitchRate: 0,
+    // quaternion-derived angular velocity (deg/s), phone frame:
+    // quatRollRate ~ gamma, quatPitchRate ~ beta, quatYawRate ~ alpha.
+    quatPrev: null as Quat | null,
+    quatPrevAt: 0,
+    quatRollRate: 0,
+    quatPitchRate: 0,
+    quatYawRate: 0,
+    quatSeenAt: 0, // last orientation pose fed to the quat integrator
     stream: "none" as "none" | "orientation" | "motion", // the ONE stream feeding tricks
     noSensors: false, // desktop / denied: touch+keyboard only
   });
@@ -320,6 +386,13 @@ export function FlipSkateGame() {
     eulerTravel: { alpha: number; beta: number; gamma: number };
     lastEuler: { alpha: number; beta: number; gamma: number } | null;
     lastEulerAt: number;
+    // quaternion-derived features (seam-free; supersede the Euler ones
+    // above whenever orientation is available — Euler a/b/g cancels on
+    // a full end-over-end flip, quat delta does not).
+    quatPeak: { alpha: number; beta: number; gamma: number };
+    quatTravel: { alpha: number; beta: number; gamma: number };
+    lastQuat: Quat | null;
+    lastQuatAt: number;
     latest: {
       alpha: number | null;
       beta: number | null;
@@ -348,6 +421,10 @@ export function FlipSkateGame() {
     eulerTravel: { alpha: 0, beta: 0, gamma: 0 },
     lastEuler: null,
     lastEulerAt: 0,
+    quatPeak: { alpha: 0, beta: 0, gamma: 0 },
+    quatTravel: { alpha: 0, beta: 0, gamma: 0 },
+    lastQuat: null,
+    lastQuatAt: 0,
     latest: { alpha: null, beta: null, gamma: null, ax: null, ay: null, az: null },
     livePubAt: 0,
   });
@@ -399,6 +476,9 @@ export function FlipSkateGame() {
     s.tossSpinSign = 0;
     s.gyroFlipUx = 0;
     s.gyroFlipUy = 0;
+    s.quatRollRate = 0;
+    s.quatPitchRate = 0;
+    s.quatYawRate = 0;
     setFlipPct(0);
   };
 
@@ -457,6 +537,10 @@ export function FlipSkateGame() {
     p.eulerTravel = { alpha: 0, beta: 0, gamma: 0 };
     p.lastEuler = null;
     p.lastEulerAt = now;
+    p.quatPeak = { alpha: 0, beta: 0, gamma: 0 };
+    p.quatTravel = { alpha: 0, beta: 0, gamma: 0 };
+    p.lastQuat = null;
+    p.lastQuatAt = now;
   };
 
   const finishPracticeCapture = () => {
@@ -478,9 +562,18 @@ export function FlipSkateGame() {
     // No gyro rates recorded (peak all zero — e.g. rotationRate absent):
     // fall back to orientation-derived features so the sample still
     // carries peak/travel numbers for the profile. Gated on gyro peak,
-    // not `moved`, because free-fall also sets moved.
+    // not `moved`, because free-fall also sets moved. Quaternion features
+    // win over raw Euler differentiation whenever they exist: Euler
+    // a/b/g cancels on a full end-over-end flip (measured: kickflip
+    // Euler travel ≈ 0° on a real phone) while quat delta integrates
+    // the full turn.
     const gyroPeakMax = Math.max(p.peak.alpha, p.peak.beta, p.peak.gamma);
-    if (gyroPeakMax === 0 && eulerActive) {
+    const quatActive =
+      p.quatPeak.alpha > 0 || p.quatPeak.beta > 0 || p.quatPeak.gamma > 0;
+    if (gyroPeakMax === 0 && quatActive) {
+      p.peak = { ...p.quatPeak };
+      p.travel = { ...p.quatTravel };
+    } else if (gyroPeakMax === 0 && eulerActive) {
       p.peak = { ...p.eulerPeak };
       p.travel = { ...p.eulerTravel };
     }
@@ -590,8 +683,34 @@ export function FlipSkateGame() {
       p.eulerPeak.alpha,
       p.eulerPeak.beta,
       p.eulerPeak.gamma,
+      p.quatPeak.alpha,
+      p.quatPeak.beta,
+      p.quatPeak.gamma,
     );
     setPracticeLivePeak(Math.round(heard));
+  };
+
+  // One orientation step: absolute poses -> seam-free axis-angle delta +
+  // per-axis angular velocity in the phone frame. Shared by practice
+  // feature extraction and live trick detection so both measure a throw
+  // the same way on phones with no gyro rotationRate.
+  const quatStep = (
+    prev: Quat | null,
+    prevAt: number,
+    now: number,
+    yaw: number,
+    pitch: number,
+    roll: number,
+  ): { quat: Quat; delta: { x: number; y: number; z: number } | null; rates: { x: number; y: number; z: number } | null } => {
+    const quat = eulerToQuat(yaw, pitch, roll);
+    if (!prev || !prevAt) return { quat, delta: null, rates: null };
+    const dt = clamp((now - prevAt) / 1000, 0.001, 0.1);
+    const delta = quatDeltaDeg(prev, quat);
+    return {
+      quat,
+      delta,
+      rates: { x: delta.x / dt, y: delta.y / dt, z: delta.z / dt },
+    };
   };
 
   const feedPracticeOrientation = (yaw: number | null, pitch: number | null, roll: number | null) => {
@@ -626,6 +745,24 @@ export function FlipSkateGame() {
       }
       p.lastEuler = { alpha: yaw, beta: pitch, gamma: roll };
       p.lastEulerAt = now;
+    }
+    // Seam-free quaternion features from the same absolute poses.
+    if (yaw != null && pitch != null && roll != null) {
+      const step = quatStep(p.lastQuat, p.lastQuatAt, now, yaw, pitch, roll);
+      p.lastQuat = step.quat;
+      p.lastQuatAt = now;
+      if (step.delta && step.rates) {
+        p.quatTravel.gamma += step.delta.x;
+        p.quatTravel.beta += step.delta.y;
+        p.quatTravel.alpha += step.delta.z;
+        p.quatPeak.gamma = Math.max(p.quatPeak.gamma, Math.abs(step.rates.x));
+        p.quatPeak.beta = Math.max(p.quatPeak.beta, Math.abs(step.rates.y));
+        p.quatPeak.alpha = Math.max(p.quatPeak.alpha, Math.abs(step.rates.z));
+        if (Math.max(Math.abs(step.rates.x), Math.abs(step.rates.y), Math.abs(step.rates.z)) >= 120) {
+          p.moved = true;
+          p.quietSince = now;
+        }
+      }
     }
     // Orientation-only phones (no devicemotion) must still finish: push
     // timeline points, publish the live meter, and run the same
@@ -1182,14 +1319,35 @@ export function FlipSkateGame() {
     s.rollRate = s.rollRate * 0.65 + (dRoll / dt) * 0.35;
     s.pitchRate = s.pitchRate * 0.65 + pitchVel * 0.35;
 
+    // Quaternion angular velocity from RAW absolute poses (seam-free).
+    // On phones with no gyro rotationRate this is the ONLY airborne flip
+    // integrator: Euler gamma folds mid-turn and unwinds the total.
+    const qStep = raw
+      ? quatStep(s.quatPrev, s.quatPrevAt, now, raw.yaw, raw.pitch, raw.roll)
+      : null;
+    if (qStep) {
+      s.quatPrev = qStep.quat;
+      s.quatPrevAt = now;
+      s.quatSeenAt = now;
+      if (qStep.rates) {
+        const smoothQ = (prev: number, next: number) => prev * 0.55 + next * 0.45;
+        s.quatRollRate = smoothQ(s.quatRollRate, qStep.rates.x);
+        s.quatPitchRate = smoothQ(s.quatPitchRate, qStep.rates.y);
+        s.quatYawRate = smoothQ(s.quatYawRate, qStep.rates.z);
+      }
+    }
+
     // ollie FIRST: a sharp pitch flick while grounded. Either direction —
     // phones pitch both ways depending on which way the wrist snaps. This
     // must not sit behind the roll dead-zone below — during a pure pitch
     // flick rel.roll stays ~0 and the early return would swallow the ollie.
+    // Euler pitchRate folds on a hard flick; quat pitch rate does not, so
+    // accept whichever source clears the bar (gyro path handles its own).
+    const pitchOllieRate = Math.max(Math.abs(s.pitchRate), Math.abs(s.quatPitchRate));
     if (
       groundedRef.current &&
       !s.flipping &&
-      Math.abs(s.pitchRate) >= thresholdsRef.current.pitchOllieMinDegS &&
+      pitchOllieRate >= thresholdsRef.current.pitchOllieMinDegS &&
       now - lastOllieAtRef.current > 350
     ) {
       tryOllie();
@@ -1213,8 +1371,56 @@ export function FlipSkateGame() {
     // kickflips landed as half-flips while yaw shove-its (no folding)
     // worked fine. Yaw/Euler shove-it is unaffected either way.
     const gyroOwnsFlip = inAirRef.current && now - s.gyroSeenAt < 250;
-    if (!gyroOwnsFlip) onRollDelta(dRoll, now, rel.roll);
+    const quatOwnsFlip = inAirRef.current && !gyroOwnsFlip && now - s.quatSeenAt < 250;
+    if (!gyroOwnsFlip && !quatOwnsFlip) onRollDelta(dRoll, now, rel.roll);
     if (Math.abs(rel.yaw) > CAL_DEAD_ZONE_DEG) onYawDelta(dYaw, now, rel.yaw);
+
+    // Airborne quat integration (no-gyro phones): same direction-locked
+    // accumulation as the gyro block, fed by quaternion rates. A yaw-
+    // dominant spin is a shove-it; roll/pitch spin is a flip — never both.
+    if (quatOwnsFlip && qStep?.delta) {
+      const qx = s.quatRollRate;
+      const qy = s.quatPitchRate;
+      const qz = s.quatYawRate;
+      const inPlane = Math.hypot(qx, qy);
+      const yawDominant = Math.abs(qz) > inPlane;
+      if (!yawDominant && inPlane >= thresholdsRef.current.gyroFlipMinDegS) {
+        if (!s.flipping) {
+          s.flipping = true;
+          const mag = inPlane || 1;
+          s.gyroFlipUx = qx / mag;
+          s.gyroFlipUy = qy / mag;
+          s.flipDir = s.tossSpinSign !== 0 ? s.tossSpinSign : qx !== 0 ? Math.sign(qx) : Math.sign(qy);
+          s.flipAngle = 0;
+          s.flipPeak = 0;
+          s.flipStart = now;
+        }
+        const proj = qx * s.gyroFlipUx + qy * s.gyroFlipUy;
+        s.flipAngle += clamp(proj * dt, -60, 60);
+        s.flipLastAt = now;
+        s.flipPeak = Math.max(s.flipPeak, Math.abs(s.flipAngle) / 360);
+        flightRef.current.flipPeak = Math.max(flightRef.current.flipPeak, s.flipPeak);
+        flightRef.current.rollDir = s.flipDir;
+        if (now - flipPctAtRef.current > 50) {
+          flipPctAtRef.current = now;
+          setFlipPct(Math.round(clamp(Math.abs(s.flipAngle), 0, 360)));
+        }
+      } else if (yawDominant && Math.abs(qz) >= thresholdsRef.current.gyroFlipMinDegS) {
+        if (!s.shoving) {
+          s.shoving = true;
+          s.shoveDir = Math.sign(qz);
+          s.shoveAngle = 0;
+          s.shoveStart = now;
+        }
+        s.shoveAngle += clamp(qz * dt, -60, 60);
+        s.shoveLastAt = now;
+        flightRef.current.shovePeak = Math.max(
+          flightRef.current.shovePeak,
+          Math.abs(s.shoveAngle) / 180,
+        );
+        flightRef.current.shoveDir = s.shoveDir;
+      }
+    }
   };
 
   // ----- sensor listeners (orientation primary, motion fallback) -----
