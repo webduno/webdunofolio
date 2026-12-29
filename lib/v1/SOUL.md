@@ -51,17 +51,19 @@ flowchart TD
 ```mermaid
 flowchart LR
     subgraph CATS["Categories"]
-        A["arcade<br/>Pong · Breakout · Snake…"]
-        R["runner<br/>Lane Runner · Grapple Swing…"]
-        X["complex<br/>Robot Queue · Dock Door…"]
-        S["sim<br/>Corner Shop · Pizza Garden · Fishing"]
+        A["arcade<br/>Pong · Breakout · Snake · Air Hockey · Ball Serpent…"]
+        R["runner<br/>Lane Runner · Last Stamp · Grapple Swing"]
+        X["complex<br/>Night Courier · Dock Door · Cellar Watch · Echo Room · Robot Queue · Redstone Lab"]
+        S["sim<br/>Corner Shop · Pizza Garden · Fishing · City Builder"]
+        C["composite<br/>Metro Greens"]
     end
 
     A --> SHELL2["V1PlayShell + MiniGameStage"]
     R --> SHELL2
     X --> SHELL2
     S --> SHELL2
-    SHELL2 --> LOOP["Game loop:<br/>start btn → play (refs + useFrame)<br/>→ score/best → game over → restart"]
+    C --> SHELL2
+    SHELL2 --> LOOP["Game loop:<br/>start btn → play (refs + useFrame, Esc pause)<br/>→ score/best → game over → restart"]
 ```
 
 ## Reuse first
@@ -84,7 +86,9 @@ Do not add a third-party library unless it is already part of the study stack or
 - Shared math, core, parts, catalog: `lib/v1/`
 - Sound: `public/v1/sfx/`
 
-Current categories are `arcade`, `runner`, `complex`, and `sim`.
+Current categories are `arcade`, `runner`, `complex`, `sim`, and `composite`.
+
+`composite` games are assembled from the proven systems of the other categories: one pure logic module per borrowed loop (see `app/v1/games/composite/README.md`), wired together by the game component. Keep modules pure (no React) so systems stay swappable; the component only owns state, steps modules, and renders.
 
 A playable R3F game keeps:
 
@@ -109,6 +113,7 @@ Shared style is the lighting, white background, boxy `SolidBox` pieces, and the 
 - `CapsuleBody`, `ThirdPersonCamera`, and `TouchJoystick` for third-person walkers
 - `useKeyboardControls` for WASD / arrows / space
 - `useGameCore` for snackbar and `/v1/sfx/short/badbip.wav`
+- Shared Esc-to-pause (see Pause below)
 
 Keep the white background, shared lights, boxy orange / red / green / white pieces, and integer scores. Give each game the camera that fits its play: cabinet side view for Pong and Breakout, overhead board for Fridge Tower Defense, chase view for Lane Runner, and a standing view for typing.
 
@@ -130,6 +135,14 @@ Keep the white background, shared lights, boxy orange / red / green / white piec
 - Game over uses a 2D button on the screen to restart. That break from the 3D scene finishes the round and starts the next one.
 - Do not use the 2D restart button as the first Play button.
 - End with a sound. Use a snackbar when the result needs a short message.
+
+## Pause
+
+Every game supports Esc-to-pause while a run is in progress. The pause state lives in `GameCore` (`paused` state plus a `pausedRef` that is safe to read inside `useFrame`), and `MiniGameStage` owns the Esc listener and the shared pause overlay (Resume button), locking orbit while paused.
+
+A game opts in with `usePauseGate(active)`, passing its existing `playing` state (or the equivalent phases, such as `phase === "play"`), and gates its step with `!pausedRef.current` — the same way it already gates on `playingRef`. Handlers that mutate state outside the frame loop (typing, drags, queued actions) check `pausedRef.current` too, so nothing acts behind the overlay.
+
+When the game disarms (run ends or restarts), the shared pause clears automatically. Do not add per-game Esc handlers or pause overlays; reuse the shared one.
 
 ## Complex game loop
 
@@ -215,6 +228,7 @@ A new game follows the same rules when:
 - It reuses shared math and stage pieces
 - Scores are integers through `toScore` / `keepBest`
 - It is playable on mobile
+- Esc pauses during play through `usePauseGate`, with the step gated on `pausedRef`
 - Text input opens the mobile keyboard
 - A complex game has a game loop with short-term goals, rewards, and a long-term goal
 - A long or endless run is sectioned into biome chunks, so the look changes as progress advances, even when the mechanic stays the same

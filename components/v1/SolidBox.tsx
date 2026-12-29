@@ -13,6 +13,8 @@ type SolidBoxProps = {
   scale?: number;
   opacity?: number;
   onClick?: (event: ThreeEvent<MouseEvent>) => void;
+  onPointerOver?: (event: ThreeEvent<PointerEvent>) => void;
+  onPointerOut?: (event: ThreeEvent<PointerEvent>) => void;
 };
 
 export const SolidBox = forwardRef<Mesh, SolidBoxProps>(function SolidBox(
@@ -25,6 +27,8 @@ export const SolidBox = forwardRef<Mesh, SolidBoxProps>(function SolidBox(
     scale = 1,
     opacity = 1,
     onClick,
+    onPointerOver,
+    onPointerOut,
   },
   ref
 ) {
@@ -36,6 +40,8 @@ export const SolidBox = forwardRef<Mesh, SolidBoxProps>(function SolidBox(
       castShadow={castShadow}
       receiveShadow={receiveShadow}
       onClick={onClick}
+      onPointerOver={onPointerOver}
+      onPointerOut={onPointerOut}
     >
       <boxGeometry args={args} />
       <meshStandardMaterial

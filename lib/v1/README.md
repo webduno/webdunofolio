@@ -75,6 +75,14 @@ Then open:
 - Echo Room: `http://127.0.0.1:3000/v1/games/complex/echo-room`
 - Robot Queue: `http://127.0.0.1:3000/v1/games/complex/robot-queue`
 - Grapple Swing: `http://127.0.0.1:3000/v1/games/runner/grapple-swing`
+- Air Hockey: `http://127.0.0.1:3000/v1/games/arcade/air-hockey`
+- Stack Tower: `http://127.0.0.1:3000/v1/games/arcade/stack-tower`
+- Night Courier: `http://127.0.0.1:3000/v1/games/complex/night-courier`
+- Circuit Racer: `http://127.0.0.1:3000/v1/games/arcade/circuit-racer`
+- Fill the Bottle: `http://127.0.0.1:3000/v1/games/arcade/bottle-sort`
+- Bowling: `http://127.0.0.1:3000/v1/games/arcade/bowling`
+- Mini Golf: `http://127.0.0.1:3000/v1/games/arcade/mini-golf`
+- Ball Serpent: `http://127.0.0.1:3000/v1/games/arcade/ball-serpent`
 
 ## Layout
 
@@ -104,6 +112,7 @@ Keep game-only logic in that game folder. Put reused pieces in `components/v1` o
 - Math: `lib/v1/math/scalar.js`, `vec.js`, `aabb.js`
 - Score helpers: `toScore`, `keepBest`
 - R3F: `MiniGameStage`, `Cabinet`, `GameHud`, `ChaseCamera`, `CameraLookAt`, `SolidBox`, `LowPolyPerson`, `Button3D`, `GameCore`, `useKeyboardControls`
+- Pause: every game supports Esc-to-pause. `MiniGameStage` owns the Esc listener and the shared pause overlay; a game arms it while playing with `usePauseGate(playing)` (see SOUL.md) and gates its step with `pausedRef` from `useGameCore`
 - Sound: `public/v1/sfx/short/badbip.wav`
 - Vanilla parts: `lib/v1/parts/` for later Three / JS games
 
@@ -129,3 +138,11 @@ Keep game-only logic in that game folder. Put reused pieces in `components/v1` o
 | Echo Room | `app/v1/games/complex/echo-room` | R3F |
 | Robot Queue | `app/v1/games/complex/robot-queue` | R3F |
 | Grapple Swing | `app/v1/games/runner/grapple-swing` | R3F |
+| Air Hockey | `app/v1/games/arcade/air-hockey` | R3F |
+| Stack Tower | `app/v1/games/arcade/stack-tower` | R3F |
+| Night Courier | `app/v1/games/complex/night-courier` | R3F |
+| Circuit Racer | `app/v1/games/arcade/circuit-racer` | R3F |
+| Fill the Bottle | `app/v1/games/arcade/bottle-sort` | R3F |
+| Bowling | `app/v1/games/arcade/bowling` | R3F |
+| Mini Golf | `app/v1/games/arcade/mini-golf` | R3F |
+| Ball Serpent | `app/v1/games/arcade/ball-serpent` | R3F |

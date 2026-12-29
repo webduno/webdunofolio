@@ -35,6 +35,12 @@ export const V1_CATEGORIES: V1Category[] = [
     title: "Sim",
     summary: "Management games that run a small business day by day: stock, prices, customers, and rent.",
   },
+  {
+    id: "composite",
+    title: "Composite",
+    summary:
+      "Games assembled from the proven systems of the other categories — one pure logic module per borrowed loop, wired together by the game component.",
+  },
 ];
 
 export const V1_GAMES: V1Game[] = [
@@ -108,6 +114,15 @@ export const V1_GAMES: V1Game[] = [
     stack: "r3f",
     href: "/v1/games/complex/dock-door",
     parts: ["r3f-stage", "keyboard", "solid-box", "pointer", "storage"],
+    status: "playable",
+  },
+  {
+    id: "redstone-lab",
+    title: "Redstone Lab",
+    category: "complex",
+    stack: "r3f",
+    href: "/v1/games/complex/redstone-lab",
+    parts: ["r3f-stage", "solid-box", "pointer", "game-hud", "storage"],
     status: "playable",
   },
   {
@@ -279,6 +294,15 @@ export const V1_GAMES: V1Game[] = [
     stack: "r3f",
     href: "/v1/games/arcade/ball-serpent",
     parts: ["r3f-stage", "ball", "pointer", "game-hud", "storage"],
+    status: "playable",
+  },
+  {
+    id: "metro-greens",
+    title: "Metro Greens",
+    category: "composite",
+    stack: "r3f",
+    href: "/v1/games/composite/metro-greens",
+    parts: ["r3f-stage", "solid-box", "solid-cylinder", "low-poly-person", "pointer", "game-hud", "storage"],
     status: "playable",
   },
 ];
