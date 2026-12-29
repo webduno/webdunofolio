@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 
 import { useFrame } from "@react-three/fiber";
 import { keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import {
@@ -131,7 +131,7 @@ function themeForStage(stage: number): StageTheme {
 }
 
 export function BombMazeGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
   const [firstStage] = useState(() => makeStage(1));
@@ -169,6 +169,7 @@ export function BombMazeGame() {
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [gameOver, setGameOver] = useState(false);
   const [overCopy, setOverCopy] = useState("");
   const phase: Phase = gameOver ? "over" : playing ? "play" : "start";
@@ -399,8 +400,10 @@ export function BombMazeGame() {
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
-    if (keys.jump && !jumpHeld.current) bombQueued.current = true;
+    if (keys.jump && !jumpHeld.current && !pausedRef.current) bombQueued.current = true;
     jumpHeld.current = keys.jump;
+
+    if (pausedRef.current) return;
 
     if (!playingRef.current) {
       // A fresh Space press on the sign starts the game (startGame re-arms

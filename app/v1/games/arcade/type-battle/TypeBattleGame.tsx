@@ -6,7 +6,7 @@ import { Text } from "@react-three/drei";
 import { keepBest, pick, toScore } from "@/lib/v1/math/scalar.js";
 import { CameraLookAt } from "@/components/v1/CameraLookAt";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import adjectives from "./adjectives.json";
 import nouns from "./nouns.json";
@@ -36,7 +36,7 @@ function letterColor(word: string, typed: string, index: number) {
 }
 
 export function TypeBattleGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const playingRef = useRef(false);
   const wordRef = useRef("");
@@ -51,6 +51,7 @@ export function TypeBattleGame() {
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [word, setWord] = useState("");
   const [typed, setTyped] = useState("");
   const [lives, setLives] = useState(3);
@@ -127,7 +128,7 @@ export function TypeBattleGame() {
   };
 
   const tryPass = () => {
-    if (!playingRef.current) return;
+    if (!playingRef.current || pausedRef.current) return;
     if (inputRef.current.trim() === wordRef.current) return;
     if (passesRef.current <= 0) {
       showSnackbar("No passes left");
@@ -139,7 +140,7 @@ export function TypeBattleGame() {
   };
 
   const applyTyped = (value: string) => {
-    if (!playingRef.current) return;
+    if (!playingRef.current || pausedRef.current) return;
     const next = value.toLowerCase().slice(0, 40);
     inputRef.current = next;
     if (next.trim() === wordRef.current) {
@@ -194,7 +195,7 @@ export function TypeBattleGame() {
   }, [playing]);
 
   useFrame((_, delta) => {
-    if (!playingRef.current) return;
+    if (!playingRef.current || pausedRef.current) return;
     const dt = Math.min(delta, 1 / 30);
     timeRef.current -= dt;
     if (timeRef.current <= 0) {

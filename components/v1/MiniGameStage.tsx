@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, createContext, useContext, useState, type ReactNode } from "react";
+import { Suspense, createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { OrbitControls } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
 import { Fog } from "three";
@@ -40,8 +40,19 @@ function StageCanvas({
   fog,
   orbit,
 }: MiniGameStageProps) {
-  const { snackbar, orbitLocked } = useGameCore();
+  const { paused, pausedRef, pauseArmedRef, setPaused, snackbar, orbitLocked, togglePaused } = useGameCore();
   const [hud, setHud] = useState<ReactNode>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "Escape") return;
+      if (!pauseArmedRef.current && !pausedRef.current) return;
+      event.preventDefault();
+      togglePaused();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [pauseArmedRef, pausedRef, togglePaused]);
   const noAutoRotate =
     typeof window !== "undefined" && new URLSearchParams(window.location.search).has("norotate");
   const isSmallDevice =
@@ -69,10 +80,10 @@ function StageCanvas({
         {orbitEnabled && (
           <OrbitControls
             makeDefault
-            enabled={!orbitLocked}
+            enabled={!orbitLocked && !paused}
             rotateSpeed={0.1}
             autoRotateSpeed={0.15}
-            autoRotate={!orbitLocked && cabinetOrbit && !noAutoRotate && (orbitOptions.autoRotate ?? true)}
+            autoRotate={!orbitLocked && !paused && cabinetOrbit && !noAutoRotate && (orbitOptions.autoRotate ?? true)}
             dampingFactor={0.2}
             minAzimuthAngle={orbitOptions.minAzimuth ?? (cabinetOrbit ? Math.PI * 2 : -Infinity)}
             maxAzimuthAngle={orbitOptions.maxAzimuth ?? (cabinetOrbit ? Math.PI * 2 : Infinity)}
@@ -91,6 +102,15 @@ function StageCanvas({
         <Suspense fallback={null}>{children}</Suspense>
       </Canvas>
       {hud}
+      {paused ? (
+        <div className="pause-overlay">
+          <p className="pause-title">Paused</p>
+          <button className="pause-resume" type="button" onClick={() => setPaused(false)}>
+            Resume
+          </button>
+          <p className="pause-hint">Press Esc to resume</p>
+        </div>
+      ) : null}
       {snackbar ? <div className="snackbar">{snackbar}</div> : null}
     </HudSetterContext.Provider>
   );

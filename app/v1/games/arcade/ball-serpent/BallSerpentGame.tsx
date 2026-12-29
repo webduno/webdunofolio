@@ -7,7 +7,7 @@ import { Plane, Raycaster, Vector2, Vector3, type Group, type Mesh, type Perspec
 import { clamp, keepBest, pick, toScore } from "@/lib/v1/math/scalar.js";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import {
   BALL_COLORS,
@@ -83,7 +83,7 @@ function SerpentCamera() {
 }
 
 export function BallSerpentGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const getThree = useThree((state) => state.get);
   const path = useMemo(() => buildSpiralPath(), []);
@@ -112,6 +112,7 @@ export function BallSerpentGame() {
   const dangerRef = useRef<Mesh>(null);
 
   const [phase, setPhaseState] = useState<Phase>("start");
+  usePauseGate(phase === "play");
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [level, setLevel] = useState(1);
@@ -233,7 +234,7 @@ export function BallSerpentGame() {
     };
 
     const handleDown = (event: PointerEvent) => {
-      if (phaseRef.current !== "play") return;
+      if (phaseRef.current !== "play" || pausedRef.current) return;
       const p = groundPoint(event);
       if (!p) return;
       aimRef.current = { x: p.x, z: p.z };
@@ -270,7 +271,7 @@ export function BallSerpentGame() {
     const onKey = (event: KeyboardEvent) => {
       if (event.code !== "Space") return;
       event.preventDefault();
-      if (phaseRef.current !== "play") return;
+      if (phaseRef.current !== "play" || pausedRef.current) return;
       const c = currentRef.current;
       currentRef.current = nextRef.current;
       nextRef.current = c;
@@ -283,6 +284,7 @@ export function BallSerpentGame() {
   }, [playSoundEffect]);
 
   useFrame((state, delta) => {
+    if (pausedRef.current) return;
     const dt = Math.min(delta, 1 / 30);
     const chain = chainRef.current;
 
@@ -564,7 +566,7 @@ export function BallSerpentGame() {
   }, [best, cleared, currentColor, danger, level, nextColor, phase, progress, score, setHud]);
 
   const swapColors = () => {
-    if (phaseRef.current !== "play") return;
+    if (phaseRef.current !== "play" || pausedRef.current) return;
     const c = currentRef.current;
     currentRef.current = nextRef.current;
     nextRef.current = c;

@@ -7,7 +7,7 @@ import type { Group, PerspectiveCamera } from "three";
 import { clamp, keepBest, lerp, toScore } from "@/lib/v1/math/scalar.js";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import styles from "./fridge-tower.module.css";
 
@@ -349,7 +349,7 @@ function FridgeCamera({ phase }: { phase: FridgePhase }) {
 }
 
 export function FridgeTowerGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const playingRef = useRef(false);
   const shrimpsRef = useRef<Shrimp[]>(makeShrimps());
@@ -371,6 +371,7 @@ export function FridgeTowerGame() {
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [gameOver, setGameOver] = useState(false);
   const phase: FridgePhase = gameOver ? "over" : playing ? "play" : "start";
   const [shrimps, setShrimps] = useState<Shrimp[]>(makeShrimps());
@@ -478,7 +479,7 @@ export function FridgeTowerGame() {
 
   const tapIceMaker = (event: { stopPropagation: () => void }) => {
     event.stopPropagation();
-    if (!playingRef.current) return;
+    if (!playingRef.current || pausedRef.current) return;
     if (freezingRef.current) return;
     if (iceCountRef.current >= MAX_ICE) {
       playSoundEffect("/v1/sfx/short/errorbip.mp3");
@@ -493,7 +494,7 @@ export function FridgeTowerGame() {
   };
 
   const placeIce = (x: number, y: number) => {
-    if (!playingRef.current) return;
+    if (!playingRef.current || pausedRef.current) return;
     if (iceCountRef.current <= 0) return;
     if (x === 0) return;
     if (iceRef.current.some((cube) => cube.x === x && cube.y === y)) return;
@@ -545,7 +546,7 @@ export function FridgeTowerGame() {
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
-    if (!playingRef.current) return;
+    if (!playingRef.current || pausedRef.current) return;
 
     iceRef.current = iceRef.current
       .map((cube) => ({ ...cube, age: cube.age + dt }))

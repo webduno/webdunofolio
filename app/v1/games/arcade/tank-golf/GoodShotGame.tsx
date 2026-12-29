@@ -7,7 +7,7 @@ import type { PerspectiveCamera } from "three";
 import { clamp, invLerp, keepBest, randRange, toScore } from "@/lib/v1/math/scalar.js";
 import { overlaps3 } from "@/lib/v1/math/aabb.js";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import { Ball, Bumper, Goal, Guideline, PlatformBlock, PortalPairBlock, RampBlock, Tank, Tree } from "./GoodShotActors";
@@ -342,7 +342,7 @@ function GoodShotCamera({ phase, goal }: { phase: Phase; goal: GoalSpot }) {
 }
 
 export function GoodShotGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
   const playingRef = useRef(false);
@@ -363,6 +363,7 @@ export function GoodShotGame() {
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [over, setOver] = useState(false);
   const [shots, setShots] = useState(SHOTS);
   const [powerPct, setPowerPct] = useState(20);
@@ -466,7 +467,7 @@ export function GoodShotGame() {
   };
 
   const shoot = () => {
-    if (!playingRef.current || ball.current.flying || ball.current.rolling) return;
+    if (!playingRef.current || pausedRef.current || ball.current.flying || ball.current.rolling) return;
     if (shotsLeft.current <= 0) return;
     const shot = launchVelocity(yaw.current, pitch.current, power.current);
     ball.current = {
@@ -498,7 +499,7 @@ export function GoodShotGame() {
   };
 
   useFrame((_, delta) => {
-    if (!playingRef.current) return;
+    if (!playingRef.current || pausedRef.current) return;
     const dt = Math.min(delta, 1 / 30);
     const jumpDown = keys.jump && !jumpHeld.current;
     const jumpUp = !keys.jump && jumpHeld.current;

@@ -9,7 +9,7 @@ import { overlaps2 } from "@/lib/v1/math/aabb.js";
 import { Button3D } from "@/components/v1/Button3D";
 import { Cabinet } from "@/components/v1/Cabinet";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 
@@ -83,7 +83,7 @@ function hitPaddle(ball: BallState, x: number, y: number, width = PADDLE.w) {
 }
 
 export function PongGame() {
-  const { playSoundEffect, showSnackbar, setOrbitLocked } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar, setOrbitLocked } = useGameCore();
   const { moveLeft, moveRight } = useKeyboardControls();
   const ballMesh = useRef<Mesh>(null);
   const playerMesh = useRef<Mesh>(null);
@@ -100,17 +100,18 @@ export function PongGame() {
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(() => readGameRecord(GAME_ID)?.best || 0);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [difficulty, setDifficulty] = useState<Difficulty>("medium");
   const difficultyRef = useRef<Difficulty>("medium");
 
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent) => {
-      if (!playingRef.current) return;
+      if (!playingRef.current || pausedRef.current) return;
       drag.current = { startX: event.clientX, startPaddle: playerX.current };
       pointerFollow.current = false;
     };
     const handlePointerMove = (event: PointerEvent) => {
-      if (!playingRef.current || !drag.current) return;
+      if (!playingRef.current || pausedRef.current || !drag.current) return;
       const travel = PADDLE_MAX_X - PADDLE_MIN_X;
       const delta = ((event.clientX - drag.current.startX) / window.innerWidth) * travel * 2;
       playerX.current = clamp(drag.current.startPaddle + delta, PADDLE_MIN_X, PADDLE_MAX_X);
@@ -171,7 +172,7 @@ export function PongGame() {
     if (pointer.x !== lastPointer.current.x || pointer.y !== lastPointer.current.y) {
       lastPointer.current.x = pointer.x;
       lastPointer.current.y = pointer.y;
-      if (playingRef.current && !drag.current) {
+      if (playingRef.current && !pausedRef.current && !drag.current) {
         raycaster.setFromCamera(pointer, camera);
         if (raycaster.ray.intersectPlane(PLAY_PLANE, pointerHit)) {
           pointerTargetX.current = clamp(pointerHit.x, PADDLE_MIN_X, PADDLE_MAX_X);
@@ -180,7 +181,7 @@ export function PongGame() {
       }
     }
 
-    if (playingRef.current) {
+    if (playingRef.current && !pausedRef.current) {
       const axis = (moveRight ? 1 : 0) - (moveLeft ? 1 : 0);
       if (axis !== 0) {
         pointerFollow.current = false;

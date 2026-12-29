@@ -27,6 +27,28 @@ export const PRODUCTS: Product[] = [
 
 export const DAYS = 7;
 export const DAY_SECONDS = 40;
+
+// How long a run lasts: quick 3-day sprint, the classic 7-day week, or endless.
+export type RunMode = "sprint" | "week" | "endless";
+
+export const RUN_MODES: { id: RunMode; label: string; blurb: string; days: number | null }[] = [
+  { id: "sprint", label: "3-Day Sprint", blurb: "Fast run", days: 3 },
+  { id: "week", label: "7-Day Week", blurb: "The classic week", days: 7 },
+  { id: "endless", label: "Endless", blurb: "No finish — how far can you get?", days: null },
+];
+
+export function isRunMode(value: unknown): value is RunMode {
+  return value === "sprint" || value === "week" || value === "endless";
+}
+
+export function modeDays(mode: RunMode) {
+  return RUN_MODES.find((entry) => entry.id === mode)?.days ?? null;
+}
+
+export function isFinalDay(mode: RunMode, day: number) {
+  const days = modeDays(mode);
+  return days !== null && day >= days;
+}
 export const START_CASH = 40;
 export const START_REP = 50;
 export const MAX_STOCK = 20;
@@ -49,7 +71,8 @@ export function fairPrices(): Stock {
 }
 
 export function rentFor(day: number) {
-  return 8 + day * 6;
+  // Rent climbs all week, then keeps rising more slowly in endless runs.
+  return day <= DAYS ? 8 + day * 6 : 50 + day * 3;
 }
 
 export function clampRep(rep: number) {

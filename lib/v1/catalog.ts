@@ -26,11 +26,6 @@ export const V1_CATEGORIES: V1Category[] = [
     summary: "Lane runners that share lane movement, spawners, and chase cameras.",
   },
   {
-    id: "r3f",
-    title: "React Three Fiber",
-    summary: "Later games that reuse the same math and rules with an R3F view.",
-  },
-  {
     id: "complex",
     title: "Complex",
     summary: "Larger studies with a game loop, short-term goals, rewards, and a long-term goal.",
@@ -230,6 +225,24 @@ export const V1_GAMES: V1Game[] = [
     stack: "r3f",
     href: "/v1/games/sim/pizza-garden",
     parts: ["r3f-stage", "solid-box", "low-poly-person", "button-3d", "pointer", "game-hud", "storage"],
+    status: "playable",
+  },
+  {
+    id: "fishing",
+    title: "Fishing",
+    category: "sim",
+    stack: "r3f",
+    href: "/v1/games/sim/fishing",
+    parts: ["r3f-stage", "solid-box", "low-poly-person", "pointer", "game-hud", "storage"],
+    status: "playable",
+  },
+  {
+    id: "city-builder",
+    title: "City Builder",
+    category: "sim",
+    stack: "r3f",
+    href: "/v1/games/sim/city-builder",
+    parts: ["r3f-stage", "solid-box", "solid-cylinder", "low-poly-person", "capsule", "pointer", "game-hud", "storage"],
     status: "playable",
   },
   {

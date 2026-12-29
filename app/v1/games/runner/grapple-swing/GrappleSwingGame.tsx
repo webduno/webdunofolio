@@ -10,7 +10,7 @@ import { CapsuleBody } from "@/components/v1/CapsuleBody";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { SolidCylinder } from "@/components/v1/SolidCylinder";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import {
@@ -48,7 +48,7 @@ const COIN_COLOR = "#ffcc00";
 const FLOOR_CHUNK_LENGTH = 45;
 const FLOOR_CHUNKS = 5;
 
-type Phase = "start" | "play" | "over" | "clear";
+type Phase = "start" | "play" | "pause" | "over" | "clear";
 
 const GAME_ID = "grapple-swing";
 type Rope = { anchor: Anchor; length: number };
@@ -89,7 +89,7 @@ function SwingCamera({ phase, body }: { phase: Phase; body: { current: Body } })
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
     const view = viewFor(phase, body.current, isMobilePlay());
-    const rate = phase === "play" ? 6 : 3;
+    const rate = phase === "play" || phase === "pause" ? 6 : 3;
     // eslint-disable-next-line react-hooks/immutability
     camera.fov = damp(camera.fov, view.fov, 4, dt);
     // eslint-disable-next-line react-hooks/immutability
@@ -113,7 +113,7 @@ function startAnchors() {
 }
 
 export function GrappleSwingGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { paused, pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
   const playerGroup = useRef<Group>(null);
@@ -145,14 +145,22 @@ export function GrappleSwingGame() {
   const [biome, setBiome] = useState<Biome>(BIOMES[0]);
   const [playing, setPlaying] = useState(false);
   const [over, setOver] = useState(false);
-  const phase: Phase = over ? "over" : cleared ? "clear" : playing ? "play" : "start";
+  usePauseGate(playing);
+
+  // Holding pointer through a pause must not auto-grab on resume.
+  useEffect(() => {
+    if (paused) pointerHeld.current = false;
+  }, [paused]);
+  const phase: Phase = over ? "over" : cleared ? "clear" : paused ? "pause" : playing ? "play" : "start";
 
   useEffect(() => {
     const handleDown = (event: PointerEvent) => {
       if (!playingRef.current) return;
+      if (pausedRef.current) return;
       if (event.target instanceof Element && event.target.closest("a, button")) return;
       pointerHeld.current = true;
     };
+
     const handleUp = () => {
       pointerHeld.current = false;
     };
@@ -169,7 +177,7 @@ export function GrappleSwingGame() {
       window.removeEventListener("pointercancel", handleUp);
       window.removeEventListener("contextmenu", handleMenu);
     };
-  }, []);
+  }, [pausedRef]);
 
   const handleStart = (event: { stopPropagation: () => void }) => {
     event.stopPropagation();
@@ -334,7 +342,7 @@ export function GrappleSwingGame() {
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
-    if (playingRef.current) stepPlay(dt);
+    if (playingRef.current && !pausedRef.current) stepPlay(dt);
 
     const { x, y, vx } = body.current;
     anchors.current.forEach((anchor, index) => {
@@ -460,7 +468,7 @@ export function GrappleSwingGame() {
           {best > 0 && <div className="game-hud-best">{toScore(best)}</div>}
         </div>
         <div className={styles.hint}>
-          Run {level} · {runLevelFor(level).name} — reach {runLevelFor(level).goal}m ({dist}m). Hold to grab, let go to fling.
+          Run {level} · {runLevelFor(level).name} — reach {runLevelFor(level).goal}m ({dist}m). Hold to grab, let go to fling. Esc pauses.
           <span className={styles.biomeChip} style={{ background: biome.floor }}>
             {biome.name}
           </span>

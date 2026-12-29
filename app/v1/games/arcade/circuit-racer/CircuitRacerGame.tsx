@@ -8,7 +8,7 @@ import { clamp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { ThirdPersonCamera } from "@/components/v1/ThirdPersonCamera";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import { Car, GRID_SLOTS, Track } from "./CircuitRacerActors";
@@ -192,7 +192,7 @@ function RacerPlayCamera({
 }
 
 export function CircuitRacerGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
   const [save, setSave] = useState<RacerSave>(DEFAULT_SAVE);
@@ -226,6 +226,7 @@ export function CircuitRacerGame() {
   const [label, setLabel] = useState<string | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [gasOn, setGasOn] = useState(false);
   const phase: Phase = result ? "over" : playing ? "play" : "start";
   const activeChapter = HISTORY_CHAPTERS[chapter];
@@ -529,7 +530,7 @@ export function CircuitRacerGame() {
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
-    if (playingRef.current) stepRace(dt);
+    if (playingRef.current && !pausedRef.current) stepRace(dt);
     camYaw.current = car.current.heading;
 
     rivals.current.forEach((rival, index) => {

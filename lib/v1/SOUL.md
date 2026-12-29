@@ -6,6 +6,64 @@ Games are small, playable studies. They share math, helpers, and parts so later 
 
 Read this file before adding or changing a game. `catalog.ts` is the hub list. `README.md` is how to run and where things live.
 
+## Architecture diagram
+
+How a click travels from the hub to a running game, and what each game reuses. The same diagram lives in [README.md](./README.md).
+
+```mermaid
+flowchart TD
+    HUB["Hub<br/>app/v1/page.tsx"] -->|"reads"| CAT["catalog.ts<br/>V1_GAMES · categories · parts"]
+    CAT -->|"renders cards"| HUB
+    HUB -->|"/v1/games/&lt;category&gt;/&lt;id&gt;"| PAGE
+
+    subgraph GAME["One game — app/v1/games/&lt;category&gt;/&lt;id&gt;/"]
+        PAGE["page.tsx<br/>metadata + V1PlayShell + camera/fog"] --> SHELL
+        SHELL["V1PlayShell → MiniGameStage<br/>(Canvas, white bg, lights, fog, orbit, HUD slot, snackbar)"] --> GAMECOMP
+        GAMECOMP["&lt;Name&gt;Game.tsx<br/>refs for live play · state for HUD<br/>start → play → game over"] --> ACTORS["Actors + logic<br/>in the same folder"]
+    end
+
+    GAMECOMP -->|"imports"| PARTS
+    GAMECOMP -->|"imports"| MATH
+    GAMECOMP -->|"imports"| STORAGE
+    GAMECOMP -->|"plays"| SFX
+
+    subgraph PARTS["Shared R3F parts — components/v1/"]
+        P1["SolidBox · Button3D<br/>LowPolyPerson · CapsuleBody"]
+        P2["Cabinet · GameHud<br/>ChaseCamera · TouchJoystick"]
+    end
+
+    subgraph MATH["Shared math — lib/v1/math/"]
+        M1["scalar.js: clamp · damp · pick<br/>randRange · toScore · keepBest"]
+        M2["vec.js · aabb.js (overlap checks)"]
+    end
+
+    subgraph STORAGE["Shared storage — lib/v1/storage.ts"]
+        S1["readGameRecord / writeGameRecord<br/>best · progress · save (v1: prefix)"]
+    end
+
+    subgraph SFX["Sounds — public/v1/sfx/"]
+        AU["short/*.mp3 wav<br/>start · coins · cheer · badbip…"]
+    end
+
+    GAMECOMP -->|"useGameCore:<br/>snackbar + audio"| CORE["GameCore provider"]
+```
+
+```mermaid
+flowchart LR
+    subgraph CATS["Categories"]
+        A["arcade<br/>Pong · Breakout · Snake…"]
+        R["runner<br/>Lane Runner · Grapple Swing…"]
+        X["complex<br/>Robot Queue · Dock Door…"]
+        S["sim<br/>Corner Shop · Pizza Garden · Fishing"]
+    end
+
+    A --> SHELL2["V1PlayShell + MiniGameStage"]
+    R --> SHELL2
+    X --> SHELL2
+    S --> SHELL2
+    SHELL2 --> LOOP["Game loop:<br/>start btn → play (refs + useFrame)<br/>→ score/best → game over → restart"]
+```
+
 ## Reuse first
 
 Import existing math, core, parts, and R3F pieces before writing a new copy.
@@ -26,7 +84,7 @@ Do not add a third-party library unless it is already part of the study stack or
 - Shared math, core, parts, catalog: `lib/v1/`
 - Sound: `public/v1/sfx/`
 
-Current categories are `arcade`, `runner`, `r3f`, `complex`, and `sim`.
+Current categories are `arcade`, `runner`, `complex`, and `sim`.
 
 A playable R3F game keeps:
 

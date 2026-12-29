@@ -11,7 +11,7 @@ import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { ThirdPersonCamera } from "@/components/v1/ThirdPersonCamera";
 import { TouchJoystick } from "@/components/v1/TouchJoystick";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import { Town, VanBody } from "./NightCourierActors";
@@ -125,7 +125,7 @@ function NightPlayCamera({
 }
 
 export function NightCourierGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
   const playerMesh = useRef<Group>(null);
@@ -152,6 +152,7 @@ export function NightCourierGame() {
   const [carrying, setCarrying] = useState(false);
   const [targetDoor, setTargetDoor] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [over, setOver] = useState(false);
   const [district, setDistrict] = useState<District>(DISTRICTS[0]);
   const phase: Phase = over ? "over" : playing ? "play" : "start";
@@ -355,7 +356,7 @@ export function NightCourierGame() {
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
-    if (playingRef.current) stepPlay(dt);
+    if (playingRef.current && !pausedRef.current) stepPlay(dt);
 
     vans.current.forEach((van, index) => {
       const mesh = vanMeshes.current[index];

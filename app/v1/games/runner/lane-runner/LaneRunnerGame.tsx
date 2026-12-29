@@ -9,7 +9,7 @@ import { overlaps2 } from "@/lib/v1/math/aabb.js";
 import { ChaseCamera } from "@/components/v1/ChaseCamera";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import styles from "./lane-runner.module.css";
@@ -106,7 +106,7 @@ function LaneRunnerPlayCamera({ targetX }: { targetX: { current: number } }) {
 }
 
 export function LaneRunnerGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
   const runnerMesh = useRef<Mesh>(null);
@@ -132,6 +132,7 @@ export function LaneRunnerGame() {
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [gameOver, setGameOver] = useState(false);
   const [obstacles, setObstacles] = useState<Obstacle[]>([]);
   const [coins, setCoins] = useState<Coin[]>([]);
@@ -202,7 +203,7 @@ export function LaneRunnerGame() {
     leftHeld.current = keys.moveLeft;
     rightHeld.current = keys.moveRight;
 
-    if (playingRef.current) {
+    if (playingRef.current && !pausedRef.current) {
       if (queuedShift.current) {
         laneIndex.current = clamp(laneIndex.current + queuedShift.current, 0, LANES.length - 1);
         queuedShift.current = 0;
@@ -383,7 +384,7 @@ export function LaneRunnerGame() {
             aria-label="Move left"
             onPointerDown={(event) => {
               event.preventDefault();
-              if (!playingRef.current) return;
+              if (!playingRef.current || pausedRef.current) return;
               queuedShift.current = -1;
             }}
           >
@@ -395,7 +396,7 @@ export function LaneRunnerGame() {
             aria-label="Move right"
             onPointerDown={(event) => {
               event.preventDefault();
-              if (!playingRef.current) return;
+              if (!playingRef.current || pausedRef.current) return;
               queuedShift.current = 1;
             }}
           >

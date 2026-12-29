@@ -8,7 +8,7 @@ import { clamp, keepBest, pick, randRange, toScore } from "@/lib/v1/math/scalar.
 import { overlaps2 } from "@/lib/v1/math/aabb.js";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import { EnvelopeFoe, ParcelFoe, Pip, StampFoe } from "./LastStampActors";
@@ -133,7 +133,7 @@ function LastStampCamera({ phase }: { phase: Phase }) {
 }
 
 export function LastStampGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
   const playingRef = useRef(false);
@@ -157,6 +157,7 @@ export function LastStampGame() {
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [gameOver, setGameOver] = useState(false);
   const [lives, setLives] = useState(START_LIVES);
   const [playerDraw, setPlayerDraw] = useState({ y: 0, tilt: 0, hidden: false });
@@ -254,7 +255,7 @@ export function LastStampGame() {
 
   useEffect(() => {
     const jump = () => {
-      if (!playingRef.current) return;
+      if (!playingRef.current || pausedRef.current) return;
       jumpBuffer.current = JUMP_BUFFER;
     };
     const onPointerDown = () => jump();
@@ -265,12 +266,12 @@ export function LastStampGame() {
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
     const wantsJump = keys.jump || keys.moveForward;
-    if (wantsJump && !jumpHeld.current && playingRef.current) {
+    if (wantsJump && !jumpHeld.current && playingRef.current && !pausedRef.current) {
       jumpBuffer.current = JUMP_BUFFER;
     }
     jumpHeld.current = wantsJump;
 
-    if (!playingRef.current) {
+    if (!playingRef.current || pausedRef.current) {
       tilt.current += (0 - tilt.current) * 0.12;
       setPlayerDraw({ y: 0, tilt: tilt.current, hidden: false });
       return;

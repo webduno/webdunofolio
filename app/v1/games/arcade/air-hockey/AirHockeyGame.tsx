@@ -7,7 +7,7 @@ import { Plane, Vector2, Vector3, type Mesh, type PerspectiveCamera } from "thre
 import { clamp, keepBest, randRange, toScore } from "@/lib/v1/math/scalar.js";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import styles from "./air-hockey.module.css";
@@ -163,7 +163,7 @@ function AirHockeyCamera({ phase }: { phase: Phase }) {
 }
 
 export function AirHockeyGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
   const { camera, gl, raycaster } = useThree();
@@ -191,6 +191,7 @@ export function AirHockeyGame() {
   const [best, setBest] = useState(0);
   const [rivalGoals, setRivalGoals] = useState(0);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [gameOver, setGameOver] = useState(false);
   const [winner, setWinner] = useState<Scorer | null>(null);
   const phase: Phase = gameOver ? "over" : playing ? "play" : "start";
@@ -274,7 +275,7 @@ export function AirHockeyGame() {
     const rivalBox = rivalMesh.current;
     if (!puckBox || !playerBox || !rivalBox) return;
 
-    if (playingRef.current) {
+    if (playingRef.current && !pausedRef.current) {
       // Solo/Normal & Easy: Player 1 follows the mouse pointer (single pointer).
       if (modeRef.current !== "versus") {
         const { pointer } = state;

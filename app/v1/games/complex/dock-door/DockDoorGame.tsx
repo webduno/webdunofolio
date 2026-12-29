@@ -7,7 +7,7 @@ import type { PerspectiveCamera } from "three";
 import { clamp, keepBest, randRange, toScore } from "@/lib/v1/math/scalar.js";
 import { overlaps2 } from "@/lib/v1/math/aabb.js";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import { BAG_COLORS, DockDoor, LastBag, Pip, type BagKind } from "./DockDoorActors";
@@ -197,7 +197,7 @@ function DockDoorCamera({ phase }: { phase: Phase }) {
 }
 
 export function DockDoorGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
   const playingRef = useRef(false);
@@ -225,6 +225,7 @@ export function DockDoorGame() {
   const [level, setLevel] = useState(1);
   const [cleared, setCleared] = useState(false);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [over, setOver] = useState(false);
   const [carrying, setCarrying] = useState(false);
   const [atDoor, setAtDoor] = useState(false);
@@ -401,7 +402,7 @@ export function DockDoorGame() {
   };
 
   const tryCode = () => {
-    if (!playingRef.current || !nearDoor.current) return;
+    if (!playingRef.current || pausedRef.current || !nearDoor.current) return;
     if (!hasBag.current || !bagSpec.current) {
       showSnackbar("Pick up the next bag first");
       return;
@@ -420,7 +421,7 @@ export function DockDoorGame() {
   };
 
   useFrame((_, delta) => {
-    if (!playingRef.current) return;
+    if (!playingRef.current || pausedRef.current) return;
     const dt = Math.min(delta, 1 / 30);
 
     timeLeft.current = Math.max(0, timeLeft.current - dt);

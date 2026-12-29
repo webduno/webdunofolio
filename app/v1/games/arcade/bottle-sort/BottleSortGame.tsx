@@ -8,7 +8,7 @@ import { damp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import {
   CAPACITY,
@@ -231,7 +231,7 @@ function BottleView({
 }
 
 export function BottleSortGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const aspect = useThree((state) => state.size.width / state.size.height);
   const boardRef = useRef<Level>({ bottles: [], hidden: [] });
@@ -256,6 +256,7 @@ export function BottleSortGame() {
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [gameOver, setGameOver] = useState(false);
   const phase: Phase = gameOver ? "over" : playing ? "play" : "start";
   const layout = layoutFor(bottles.length, aspect);
@@ -364,12 +365,12 @@ export function BottleSortGame() {
   };
 
   const giveUp = () => {
-    if (!playingRef.current || pourRef.current || clearTimer.current > 0) return;
+    if (!playingRef.current || pausedRef.current || pourRef.current || clearTimer.current > 0) return;
     endGame("You gave up");
   };
 
   const resetLevel = () => {
-    if (!playingRef.current || pourRef.current || clearTimer.current > 0) return;
+    if (!playingRef.current || pausedRef.current || pourRef.current || clearTimer.current > 0) return;
     if (resetsRef.current <= 0) return;
     resetsRef.current -= 1;
     setResets(resetsRef.current);
@@ -380,7 +381,7 @@ export function BottleSortGame() {
   };
 
   const undoStep = () => {
-    if (!playingRef.current || pourRef.current || clearTimer.current > 0) return;
+    if (!playingRef.current || pausedRef.current || pourRef.current || clearTimer.current > 0) return;
     const previous = historyRef.current[historyRef.current.length - 1];
     if (powersRef.current.undo <= 0 || !previous) return;
     spendPower("undo");
@@ -391,7 +392,7 @@ export function BottleSortGame() {
   };
 
   const mixColors = () => {
-    if (!playingRef.current || pourRef.current || clearTimer.current > 0) return;
+    if (!playingRef.current || pausedRef.current || pourRef.current || clearTimer.current > 0) return;
     if (powersRef.current.mix <= 0) return;
     spendPower("mix");
     setHistory([]);
@@ -402,7 +403,7 @@ export function BottleSortGame() {
   };
 
   const addSpare = () => {
-    if (!playingRef.current || pourRef.current || clearTimer.current > 0) return;
+    if (!playingRef.current || pausedRef.current || pourRef.current || clearTimer.current > 0) return;
     if (powersRef.current.bottle <= 0) return;
     spendPower("bottle");
     setHistory(historyRef.current.map(addBottle));
@@ -459,7 +460,7 @@ export function BottleSortGame() {
   }, []);
 
   const tapBottle = (index: number) => {
-    if (!playingRef.current || pourRef.current || clearTimer.current > 0) return;
+    if (!playingRef.current || pausedRef.current || pourRef.current || clearTimer.current > 0) return;
     const current = boardRef.current.bottles;
     const picked = selectedRef.current;
 
@@ -507,7 +508,7 @@ export function BottleSortGame() {
   };
 
   useFrame((_, delta) => {
-    if (!playingRef.current) return;
+    if (!playingRef.current || pausedRef.current) return;
     const dt = Math.min(delta, 1 / 30);
 
     if (clearTimer.current > 0) {

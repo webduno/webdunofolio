@@ -6,7 +6,7 @@ import { Text } from "@react-three/drei";
 import { Plane, Raycaster, Vector2, Vector3, type Group, type Mesh, type PerspectiveCamera } from "three";
 import { clamp, damp, toScore } from "@/lib/v1/math/scalar.js";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import {
   BACK_Z,
@@ -314,7 +314,7 @@ export function BottleBowling({
   best: number;
   onDone: (prize: Prize) => void;
 }) {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const getThree = useThree((state) => state.get);
   const ballRef = useRef<BowlBall>(restingBall());
@@ -327,6 +327,7 @@ export function BottleBowling({
   const prizeRef = useRef<Prize | null>(null);
   const ballMesh = useRef<Mesh>(null);
   const [step, setStepState] = useState<Step>("aim");
+  usePauseGate(step !== "done");
   const [roll, setRoll] = useState(0);
   const [down, setDown] = useState(0);
   const [prize, setPrize] = useState<Prize | null>(null);
@@ -344,7 +345,7 @@ export function BottleBowling({
   const bowl = () => {
     const aim = aimRef.current;
     aimRef.current = { ...aim, active: false };
-    if (stepRef.current !== "aim" || aim.power < MIN_POWER) return;
+    if (pausedRef.current || stepRef.current !== "aim" || aim.power < MIN_POWER) return;
     ballRef.current = throwBall(aim.side, aim.power);
     timer.current = 0;
     setStep("roll");
@@ -410,6 +411,7 @@ export function BottleBowling({
 
     const handleDown = (event: PointerEvent) => {
       if (!(event.target instanceof HTMLCanvasElement)) return;
+      if (pausedRef.current) return;
       if (stepRef.current === "chest") {
         openChest();
         return;
@@ -420,7 +422,7 @@ export function BottleBowling({
 
     const handleMove = (event: PointerEvent) => {
       const start = dragStart.current;
-      if (!start || stepRef.current !== "aim") return;
+      if (!start || pausedRef.current || stepRef.current !== "aim") return;
       const now = groundPoint(event);
       if (!now) return;
       const pullX = start.x - now.x;
@@ -461,12 +463,12 @@ export function BottleBowling({
     const dt = Math.min(delta, 1 / 30);
     const ball = ballRef.current;
 
-    if (stepRef.current === "roll") {
+    if (!pausedRef.current && stepRef.current === "roll") {
       const knocks = stepBowling(ball, pinsRef.current, dt);
       if (knocks > 0) playSoundEffect("/v1/sfx/short/clicky.mp3", Math.min(1, 0.3 + knocks * 0.15));
       timer.current += dt;
       if (isSettled(ball, pinsRef.current) || timer.current > ROLL_LIMIT) finishRoll();
-    } else if (stepRef.current === "sweep") {
+    } else if (!pausedRef.current && stepRef.current === "sweep") {
       timer.current -= dt;
       if (timer.current <= 0) nextRoll();
     }

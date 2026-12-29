@@ -8,7 +8,7 @@ import { clamp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { overlaps2 } from "@/lib/v1/math/aabb.js";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { TouchJoystick } from "@/components/v1/TouchJoystick";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import { Brute, Clerk, Crawler, Dasher, Sentry, Spitter, Warden, Wren } from "./CellarWatchActors";
@@ -304,7 +304,7 @@ function CellarCamera({ phase, room }: { phase: Phase; room: RoomDef }) {
 }
 
 export function CellarWatchGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
   const playingRef = useRef(false);
@@ -330,6 +330,7 @@ export function CellarWatchGame() {
   const [health, setHealth] = useState(MAX_HEALTH);
   const [floor, setFloor] = useState(1);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [over, setOver] = useState(false);
   const [won, setWon] = useState(false);
   const [flash, setFlash] = useState(false);
@@ -508,7 +509,7 @@ export function CellarWatchGame() {
   };
 
   useFrame((_, delta) => {
-    if (!playingRef.current) return;
+    if (!playingRef.current || pausedRef.current) return;
     const dt = Math.min(delta, 1 / 30);
     attackCool.current = Math.max(0, attackCool.current - dt);
     hurtCool.current = Math.max(0, hurtCool.current - dt);

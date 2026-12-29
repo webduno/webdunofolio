@@ -8,7 +8,7 @@ import { keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import styles from "./stack-tower.module.css";
@@ -165,7 +165,7 @@ function FallingPiece({ piece }: { piece: Block }) {
 }
 
 export function StackTowerGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
   const moverMesh = useRef<Mesh>(null);
@@ -188,6 +188,7 @@ export function StackTowerGame() {
   const [best, setBest] = useState(0);
   const [bestLevel, setBestLevel] = useState(0);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [gameOver, setGameOver] = useState(false);
   const [levelClear, setLevelClear] = useState(false);
   const phase: Phase = gameOver ? "over" : levelClear ? "start" : playing ? "play" : "start";
@@ -211,7 +212,7 @@ export function StackTowerGame() {
 
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent) => {
-      if (!playingRef.current) return;
+      if (!playingRef.current || pausedRef.current) return;
       if (!(event.target instanceof HTMLCanvasElement)) return;
       queuedDrop.current = true;
     };
@@ -334,10 +335,10 @@ export function StackTowerGame() {
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
-    if (keys.jump && !jumpHeld.current) queuedDrop.current = true;
+    if (keys.jump && !jumpHeld.current && !pausedRef.current) queuedDrop.current = true;
     jumpHeld.current = keys.jump;
 
-    if (!playingRef.current) return;
+    if (!playingRef.current || pausedRef.current) return;
     if (queuedDrop.current) {
       queuedDrop.current = false;
       dropBlock();

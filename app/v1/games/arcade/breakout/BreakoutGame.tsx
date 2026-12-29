@@ -8,7 +8,7 @@ import { clamp, keepBest } from "@/lib/v1/math/scalar.js";
 import { overlaps2 } from "@/lib/v1/math/aabb.js";
 import { Cabinet } from "@/components/v1/Cabinet";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 
@@ -78,7 +78,7 @@ function hitBox(ball: BallState, x: number, y: number, w: number, h: number) {
 }
 
 export function BreakoutGame() {
-  const { playSoundEffect, showSnackbar, setOrbitLocked } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar, setOrbitLocked } = useGameCore();
   const { moveLeft, moveRight } = useKeyboardControls();
   const ballMesh = useRef<Mesh>(null);
   const paddleMesh = useRef<Mesh>(null);
@@ -98,17 +98,18 @@ export function BreakoutGame() {
   const [lives, setLives] = useState(3);
   const [level, setLevel] = useState(0);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [bricks, setBricks] = useState<Brick[]>(() => makeBricks());
   const liveBricks = useMemo(() => bricks.filter((brick) => brick.alive), [bricks]);
 
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent) => {
-      if (!playingRef.current) return;
+      if (!playingRef.current || pausedRef.current) return;
       drag.current = { startX: event.clientX, startPaddle: paddleX.current };
       pointerFollow.current = false;
     };
     const handlePointerMove = (event: PointerEvent) => {
-      if (!playingRef.current || !drag.current) return;
+      if (!playingRef.current || pausedRef.current || !drag.current) return;
       const travel = PADDLE_MAX_X - PADDLE_MIN_X;
       const delta = ((event.clientX - drag.current.startX) / window.innerWidth) * travel * 2;
       paddleX.current = clamp(drag.current.startPaddle + delta, PADDLE_MIN_X, PADDLE_MAX_X);
@@ -186,7 +187,7 @@ export function BreakoutGame() {
     if (pointer.x !== lastPointer.current.x || pointer.y !== lastPointer.current.y) {
       lastPointer.current.x = pointer.x;
       lastPointer.current.y = pointer.y;
-      if (playingRef.current && !drag.current) {
+      if (playingRef.current && !pausedRef.current && !drag.current) {
         raycaster.setFromCamera(pointer, camera);
         if (raycaster.ray.intersectPlane(PLAY_PLANE, pointerHit)) {
           pointerTargetX.current = clamp(pointerHit.x, PADDLE_MIN_X, PADDLE_MAX_X);
@@ -195,7 +196,7 @@ export function BreakoutGame() {
       }
     }
 
-    if (playingRef.current) {
+    if (playingRef.current && !pausedRef.current) {
       const axis = (moveRight ? 1 : 0) - (moveLeft ? 1 : 0);
       if (axis !== 0) {
         pointerFollow.current = false;

@@ -9,7 +9,7 @@ import { CapsuleBody } from "@/components/v1/CapsuleBody";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { TouchJoystick } from "@/components/v1/TouchJoystick";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import { RoomScene, plateColor } from "./EchoRoomActors";
@@ -90,7 +90,7 @@ function EchoCamera({ phase, target }: { phase: Phase; target: { current: { x: n
 }
 
 export function EchoRoomGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
   const playerMesh = useRef<Group>(null);
@@ -122,6 +122,7 @@ export function EchoRoomGame() {
   const [echoesLeft, setEchoesLeft] = useState(0);
   const [doorHeld, setDoorHeld] = useState(0);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [over, setOver] = useState(false);
   const phase: Phase = over ? "over" : playing ? "play" : "start";
   const { room, lap } = roomAt(roomIndex);
@@ -306,7 +307,7 @@ export function EchoRoomGame() {
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
-    if (playingRef.current) stepPlay(dt);
+    if (playingRef.current && !pausedRef.current) stepPlay(dt);
 
     const current = roomAt(roomRef.current).room;
     for (let index = 0; index < MAX_ECHOES; index += 1) {

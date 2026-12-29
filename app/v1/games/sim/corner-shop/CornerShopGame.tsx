@@ -9,7 +9,7 @@ import { migrateLegacyGame, readGameRecord, writeGameRecord } from "@/lib/v1/sto
 import { GameHud } from "@/components/v1/GameHud";
 import { Button3D } from "@/components/v1/Button3D";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import {
   COUNTER_TOP,
@@ -29,24 +29,28 @@ import {
 } from "./CornerShopActors";
 import {
   DAY_SECONDS,
-  DAYS,
   MAX_PRICE,
   MAX_STOCK,
   MIN_PRICE,
   PATIENCE,
   PRODUCTS,
+  RUN_MODES,
   START_CASH,
   START_REP,
   clampRep,
   emptyStock,
   fairPrices,
+  isFinalDay,
+  isRunMode,
   isUnlocked,
+  modeDays,
   productById,
   randomWant,
   rentFor,
   spawnGap,
   willingToPay,
   type ProductId,
+  type RunMode,
   type Stock,
 } from "./cornerShopEconomy";
 import styles from "./corner-shop.module.css";
@@ -129,15 +133,16 @@ type DayStats = { sold: number; earned: number; lost: number };
 type RecapLine = { text: string; sound?: string; act?: () => void };
 type Recap = { lines: RecapLine[]; shown: number; timer: number; finish: () => void };
 
-type Shop = { day: number; cash: number; rep: number; score: number; stock: Stock; prices: Stock };
+type Shop = { day: number; cash: number; rep: number; score: number; stock: Stock; prices: Stock; mode: RunMode };
 type CrowdItem = { id: number; color: string; want: ProductId | null; label: boolean };
 
-function freshShop(): Shop {
-  return { day: 1, cash: START_CASH, rep: START_REP, score: 0, stock: emptyStock(), prices: fairPrices() };
+function freshShop(mode: RunMode = "week"): Shop {
+  return { mode, day: 1, cash: START_CASH, rep: START_REP, score: 0, stock: emptyStock(), prices: fairPrices() };
 }
 
 const GAME_ID = "corner-shop";
-type Save = { shop: Shop; tip: number };
+type Bests = Partial<Record<RunMode, number>>;
+type Save = { shop: Shop; tip: number; bests?: Bests };
 
 function prepareStorage() {
   migrateLegacyGame(GAME_ID, { saveKey: "corner-shop-save", bestKey: "corner-shop-best" });
@@ -150,20 +155,26 @@ function loadSave(): Save | null {
   if (!save) return null;
   const saved = save.shop;
   if (!saved || typeof saved.day !== "number") return null;
+  const mode = isRunMode(saved.mode) ? saved.mode : "week";
   return {
     tip: Number(save.tip) || 0,
     shop: {
-      ...freshShop(),
+      ...freshShop(mode),
       ...saved,
+      mode,
       stock: { ...emptyStock(), ...saved.stock },
       prices: { ...fairPrices(), ...saved.prices },
     },
   };
 }
 
-function loadBest() {
+function loadBests(): Bests {
   prepareStorage();
-  return readGameRecord(GAME_ID)?.best || 0;
+  const record = readGameRecord<Save>(GAME_ID);
+  const stored = record?.save?.bests;
+  if (stored && typeof stored === "object") return stored;
+  const legacy = record?.best || 0;
+  return legacy > 0 ? { week: legacy } : {};
 }
 
 function cameraView(phase: Phase, aspect: number): View {
@@ -269,7 +280,7 @@ function stepKeeper(keeper: Keeper, x: number, z: number, dt: number) {
 }
 
 export function CornerShopGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const shop = useRef<Shop>(freshShop());
   const phaseRef = useRef<Phase>("start");
@@ -288,10 +299,12 @@ export function CornerShopGame() {
   const [recapView, setRecapView] = useState<{ lines: string[]; shown: number } | null>(null);
   const [carrying, setCarrying] = useState<ProductId | null>(null);
   const [phase, setPhase] = useState<Phase>("start");
+  usePauseGate(phase === "morning" || phase === "open" || phase === "closing");
   const [view, setView] = useState<Shop>(() => freshShop());
   const [seconds, setSeconds] = useState(DAY_SECONDS);
   const [crowd, setCrowd] = useState<CrowdItem[]>([]);
-  const [best, setBest] = useState(0);
+  const [bests, setBests] = useState<Bests>({});
+  const [pickedMode, setPickedMode] = useState<RunMode>("week");
   const [ending, setEnding] = useState<Ending>("week");
   const tipRef = useRef(0);
   const [tip, setTip] = useState(0);
@@ -359,11 +372,11 @@ export function CornerShopGame() {
     showSnackbar(message, 2400);
   };
 
-  const startGame = () => beginRun(freshShop(), "Day 1. Get the shop ready");
+  const startGame = (mode: RunMode = pickedMode) => beginRun(freshShop(mode), "Day 1. Get the shop ready");
 
   const abandonRun = () => {
     if (!window.confirm("Start a new game from day 1? Current progress will be lost.")) return;
-    startGame();
+    startGame(shop.current.mode);
   };
 
   const handleStart = (event: { stopPropagation: () => void }) => {
@@ -378,7 +391,11 @@ export function CornerShopGame() {
 
   const endGame = (result: Ending, message: string) => {
     setEnding(result);
-    setBest((current) => keepBest(current, shop.current.score));
+    setBests((current) => {
+      const next = { ...current, [shop.current.mode]: keepBest(current[shop.current.mode] ?? 0, shop.current.score) };
+      writeGameRecord(GAME_ID, { best: next.week ?? 0, save: { shop: shop.current, tip: tipRef.current, bests: next } });
+      return next;
+    });
     syncShop();
     goTo("over");
     if (result === "week") {
@@ -391,7 +408,7 @@ export function CornerShopGame() {
   };
 
   const buy = (id: ProductId, count: number, cost: number) => {
-    if (phaseRef.current !== "morning") return;
+    if (pausedRef.current || phaseRef.current !== "morning") return;
     const product = productById(id);
     const state = shop.current;
     if (state.stock[id] + count > MAX_STOCK) {
@@ -412,7 +429,7 @@ export function CornerShopGame() {
   };
 
   const changePrice = (id: ProductId, change: number) => {
-    if (phaseRef.current !== "morning") return;
+    if (pausedRef.current || phaseRef.current !== "morning") return;
     const state = shop.current;
     state.prices[id] = clamp(state.prices[id] + change, MIN_PRICE, MAX_PRICE);
     playSoundEffect(SFX.click, 0.5);
@@ -420,7 +437,7 @@ export function CornerShopGame() {
   };
 
   const startPricing = () => {
-    if (phaseRef.current !== "morning") return;
+    if (pausedRef.current || phaseRef.current !== "morning") return;
     reachTip(TIP_PRICING);
     playSoundEffect(SFX.pass, 0.5);
     setPricing(true);
@@ -433,7 +450,7 @@ export function CornerShopGame() {
   };
 
   const openShop = () => {
-    if (phaseRef.current !== "morning") return;
+    if (pausedRef.current || phaseRef.current !== "morning") return;
     const total = PRODUCTS.reduce((sum, product) => sum + shop.current.stock[product.id], 0);
     if (total <= 0) {
       playSoundEffect(SFX.error, 0.5);
@@ -461,9 +478,10 @@ export function CornerShopGame() {
       return;
     }
 
-    if (state.day >= DAYS) {
+    if (isFinalDay(state.mode, state.day)) {
       state.score += state.cash;
-      endGame("week", `Week complete. $${toScore(state.cash)} left after rent`);
+      const label = modeDays(state.mode) === 3 ? "Sprint complete" : "Week complete";
+      endGame("week", `${label}. $${toScore(state.cash)} left after rent`);
       return;
     }
 
@@ -552,7 +570,7 @@ export function CornerShopGame() {
   };
 
   const serve = (id: ProductId) => {
-    if (phaseRef.current !== "open") return;
+    if (pausedRef.current || phaseRef.current !== "open") return;
     const state = shop.current;
     const product = productById(id);
     if (!isUnlocked(product, state.day)) return;
@@ -730,9 +748,9 @@ export function CornerShopGame() {
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
-    if (phaseRef.current === "open") runShop(dt);
-    if (phaseRef.current === "closing") runRecap(dt);
-    runKeeper(dt);
+    if (!pausedRef.current && phaseRef.current === "open") runShop(dt);
+    if (!pausedRef.current && phaseRef.current === "closing") runRecap(dt);
+    if (!pausedRef.current) runKeeper(dt);
 
     const keeperGroup = keeperBody.current;
     if (keeperGroup) {
@@ -782,12 +800,12 @@ export function CornerShopGame() {
   }, []);
 
   useEffect(() => {
-    const storedBest = loadBest();
-    if (storedBest > 0) setBest(storedBest);
+    setBests(loadBests());
     const save = loadSave();
     if (!save) return;
     tipRef.current = save.tip;
     setTip(save.tip);
+    setPickedMode(save.shop.mode);
     beginRun(save.shop, `Welcome back. Day ${save.shop.day}`);
     // Restores once on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -795,31 +813,35 @@ export function CornerShopGame() {
 
   useEffect(() => {
     if (phase === "over") {
-      writeGameRecord(GAME_ID, { save: null, progress: view.day });
+      writeGameRecord(GAME_ID, { save: null, progress: view.day, best: bests.week ?? 0 });
       return;
     }
     if (phase !== "morning") return;
-    writeGameRecord(GAME_ID, { save: { shop: view, tip } satisfies Save, progress: view.day });
-  }, [phase, tip, view]);
-
-  useEffect(() => {
-    if (best > 0) writeGameRecord(GAME_ID, { best });
-  }, [best]);
+    writeGameRecord(GAME_ID, { save: { shop: view, tip, bests } satisfies Save, progress: view.day, best: bests.week ?? 0 });
+  }, [bests, phase, tip, view]);
 
   useLayoutEffect(() => {
+    const modeBest = bests[view.mode] ?? 0;
+    const totalDays = modeDays(view.mode);
+
     if (phase === "over") {
+      const finished = ending === "week";
+      const title = finished ? (view.mode === "sprint" ? "Sprint complete" : "Week complete") : "Evicted";
+      const modeLabel = RUN_MODES.find((entry) => entry.id === view.mode)?.label ?? "Week";
       setHud(
         <div
           className={styles.gameOver}
           style={{ backdropFilter: "blur(2px)", WebkitBackdropFilter: "blur(2px)" }}
         >
-          <p className={styles.gameOverTitle}>{ending === "week" ? "Week complete" : "Evicted"}</p>
+          <p className={styles.gameOverTitle}>{title}</p>
           <p className={styles.gameOverCopy}>
-            {ending === "week" ? "Sales plus the cash left after rent" : `Rent was due on day ${view.day}. Sales`}
+            {finished
+              ? `Sales plus the cash left after rent · ${modeLabel}`
+              : `Rent was due on day ${view.day}. Sales · ${modeLabel}`}
           </p>
           <p className={styles.gameOverScore}>{toScore(view.score)}</p>
-          {best > 0 && <p className={styles.gameOverBest}>{toScore(best)}</p>}
-          <button className={styles.restart} type="button" onClick={startGame}>
+          {modeBest > 0 && <p className={styles.gameOverBest}>Best ({modeLabel}) {toScore(modeBest)}</p>}
+          <button className={styles.restart} type="button" onClick={() => startGame(view.mode)}>
             Restart
           </button>
         </div>
@@ -829,14 +851,16 @@ export function CornerShopGame() {
 
     if (phase === "start") return;
 
+    const dayLabel = totalDays ? `Day ${view.day}/${totalDays}` : `Day ${view.day}`;
+    const modeLabel = RUN_MODES.find((entry) => entry.id === view.mode)?.label ?? "";
     setHud(
       <div className={styles.hud}>
         <div className="game-hud">
           <div className="game-hud-score">{toScore(view.score)}</div>
-          {best > 0 && <div className="game-hud-best">{toScore(best)}</div>}
+          {modeBest > 0 && <div className="game-hud-best">{toScore(modeBest)}</div>}
         </div>
         <div className={styles.day}>
-          Day {view.day}/{DAYS} · {phase === "open" ? `${seconds}s` : phase === "closing" ? "Closed" : "Morning"}
+          {dayLabel} · {modeLabel} · {phase === "open" ? `${seconds}s` : phase === "closing" ? "Closed" : "Morning"}
         </div>
         <div className={styles.cash}>${toScore(view.cash)}</div>
         <div className={styles.rep}>
@@ -848,7 +872,7 @@ export function CornerShopGame() {
       </div>
     );
     return () => setHud(null);
-  }, [best, ending, phase, seconds, setHud, view]);
+  }, [bests, ending, phase, seconds, setHud, view]);
 
   const dayTip = DAY_TIPS[view.day];
   const pickTutorial = () => {
@@ -862,7 +886,7 @@ export function CornerShopGame() {
 
   return (
     <>
-      {phase === "start" ? <GameHud score={0} best={best} playing={false} prompt="Shop" /> : null}
+      {phase === "start" ? <GameHud score={0} best={bests[pickedMode] ?? 0} playing={false} prompt="Shop" /> : null}
       <ShopCamera phase={phase} pricing={pricing} />
       <ShopLights />
       <ShopRoom />
@@ -945,15 +969,49 @@ export function CornerShopGame() {
           <Text
             color="#123"
             fontSize={0.2}
-            maxWidth={3.2}
+            maxWidth={3.4}
             textAlign="center"
             position={[-2.6, 1.3, -4.12]}
             rotation={[0, Math.PI, 0]}
             anchorX="center"
             anchorY="middle"
           >
-            {"Run the shop for 7 days.\nStock up, set prices, serve customers.\nRent is due every night."}
+            {pickedMode === "endless"
+              ? "Endless shop. No finish line.\nSurvive as many days as you can.\nRent climbs every night."
+              : `Run the shop for ${modeDays(pickedMode)} days.\nStock up, set prices, serve customers.\nRent is due every night.`}
           </Text>
+          {RUN_MODES.map((entry, index) => {
+            const selected = pickedMode === entry.id;
+            const bestForMode = bests[entry.id] ?? 0;
+            return (
+              <group key={entry.id}>
+                <SolidBox
+                  args={[1.7, 0.3, 0.6]}
+                  color={selected ? "#ff9900" : "#d9dde3"}
+                  position={[-2.6, 0.08, -3.1 + index * 0.72]}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setPickedMode(entry.id);
+                    playSoundEffect(SFX.click, 0.5);
+                  }}
+                />
+                <Text
+                  color={selected ? "#fff" : "#123"}
+                  fontSize={0.16}
+                  position={[-2.6, 0.06, -3.1 + index * 0.72]}
+                  rotation={[-Math.PI / 2, 0, 0]}
+                  anchorX="center"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setPickedMode(entry.id);
+                    playSoundEffect(SFX.click, 0.5);
+                  }}
+                >
+                  {`${entry.label}${bestForMode > 0 ? ` · Best ${toScore(bestForMode)}` : ""}`}
+                </Text>
+              </group>
+            );
+          })}
         </>
       )}
     </>

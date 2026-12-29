@@ -7,7 +7,7 @@ import { Vector3, type Group, type PerspectiveCamera } from "three";
 import { clamp, damp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { Board, RobotBody, dirYaw, toWorld } from "./RobotQueueActors";
 import {
@@ -115,7 +115,7 @@ function BoardCamera({ phase }: { phase: Phase }) {
 }
 
 export function RobotQueueGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const robotMesh = useRef<Group>(null);
   const levelRef = useRef<Level>(FIRST_LEVEL);
@@ -148,6 +148,7 @@ export function RobotQueueGame() {
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [over, setOver] = useState(false);
   const phase: Phase = over ? "over" : playing ? "play" : "start";
 
@@ -308,7 +309,7 @@ export function RobotQueueGame() {
   };
 
   const add = (cmd: Cmd) => {
-    if (!playingRef.current || runningRef.current) return;
+    if (!playingRef.current || pausedRef.current || runningRef.current) return;
     if (queueRef.current.length >= levelRef.current.slots) {
       playSoundEffect("/v1/sfx/short/errorbip.mp3");
       showSnackbar("Queue is full");
@@ -319,12 +320,12 @@ export function RobotQueueGame() {
   };
 
   const removeAt = (index: number) => {
-    if (!playingRef.current || runningRef.current) return;
+    if (!playingRef.current || pausedRef.current || runningRef.current) return;
     setQueueBoth(queueRef.current.filter((_, slot) => slot !== index));
   };
 
   const hint = () => {
-    if (!playingRef.current || runningRef.current) return;
+    if (!playingRef.current || pausedRef.current || runningRef.current) return;
     const next = nextHint(levelRef.current, queueRef.current);
     if (!next) {
       playSoundEffect("/v1/sfx/short/errorbip.mp3");
@@ -337,7 +338,7 @@ export function RobotQueueGame() {
   };
 
   const run = () => {
-    if (!playingRef.current || runningRef.current) return;
+    if (!playingRef.current || pausedRef.current || runningRef.current) return;
     if (queueRef.current.length === 0) {
       playSoundEffect("/v1/sfx/short/errorbip.mp3");
       showSnackbar("Add commands first");
@@ -356,7 +357,7 @@ export function RobotQueueGame() {
       removeAt,
       undo: () => removeAt(queueRef.current.length - 1),
       clear: () => {
-        if (!playingRef.current || runningRef.current) return;
+        if (!playingRef.current || pausedRef.current || runningRef.current) return;
         setQueueBoth([]);
       },
       run,
@@ -376,7 +377,7 @@ export function RobotQueueGame() {
       Space: "J",
     };
     const handleKey = (event: KeyboardEvent) => {
-      if (event.repeat || !playingRef.current) return;
+      if (event.repeat || !playingRef.current || pausedRef.current) return;
       const cmd = keyCmd[event.code];
       if (cmd) {
         event.preventDefault();
@@ -399,13 +400,13 @@ export function RobotQueueGame() {
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
-    if (playingRef.current && clearTimer.current > 0) {
+    if (playingRef.current && !pausedRef.current && clearTimer.current > 0) {
       clearTimer.current -= dt;
       if (clearTimer.current <= 0) {
         stopRun();
         loadLevel(levelIndexRef.current + 1);
       }
-    } else if (playingRef.current) {
+    } else if (playingRef.current && !pausedRef.current) {
       stepAnim(dt);
     }
 

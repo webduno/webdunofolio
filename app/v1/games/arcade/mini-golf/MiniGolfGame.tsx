@@ -8,7 +8,7 @@ import type { OrbitControls as OrbitControlsImpl } from "three/examples/jsm/cont
 import { clamp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { AimDots, Course, SceneTheme, type Aim } from "./MiniGolfActors";
 import {
@@ -187,7 +187,7 @@ function GolfCamera({
 }
 
 export function MiniGolfGame() {
-  const { playSoundEffect, setOrbitLocked, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, setOrbitLocked, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const getThree = useThree((state) => state.get);
   const ballMesh = useRef<Mesh>(null);
@@ -210,6 +210,7 @@ export function MiniGolfGame() {
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [gameOver, setGameOver] = useState(false);
   const [shootMode, setShootMode] = useState(false);
   const [courseIndex, setCourseIndex] = useState(0);
@@ -332,7 +333,7 @@ export function MiniGolfGame() {
     shootModeRef.current = false;
     setOrbitLocked(false);
     setShootMode(false);
-    if (!playingRef.current || ball.current.moving || ball.current.sunk) return;
+    if (!playingRef.current || pausedRef.current || ball.current.moving || ball.current.sunk) return;
     if (shot.power < MIN_POWER) return;
     const speed = shot.power * MAX_SPEED;
     shotFrom.current = { x: ball.current.x, z: ball.current.z };
@@ -343,13 +344,14 @@ export function MiniGolfGame() {
 
   const canAim = () =>
     playingRef.current &&
+    !pausedRef.current &&
     shootModeRef.current &&
     !ball.current.moving &&
     !ball.current.sunk &&
     holeTimer.current <= 0;
 
   const toggleShootMode = () => {
-    if (!playingRef.current) return;
+    if (!playingRef.current || pausedRef.current) return;
     if (ball.current.moving || ball.current.sunk || holeTimer.current > 0) {
       showSnackbar("Wait for the ball to stop");
       return;
@@ -538,7 +540,7 @@ export function MiniGolfGame() {
     const dt = Math.min(delta, 1 / 30);
     time.current += dt;
 
-    if (playingRef.current) {
+    if (playingRef.current && !pausedRef.current) {
       if (holeTimer.current > 0) {
         holeTimer.current -= dt;
         if (holeTimer.current <= 0) {

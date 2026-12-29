@@ -8,7 +8,7 @@ import { keepBest, pick, toScore } from "@/lib/v1/math/scalar.js";
 import { migrateLegacyGame, readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import {
   BACK_WALL_Z,
@@ -354,7 +354,7 @@ function moveChef(chef: Walker, target: [number, number], face: number, dt: numb
 }
 
 export function PizzaGardenGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const shop = useRef<Shop>(freshShop());
   const phaseRef = useRef<Phase>("start");
@@ -374,6 +374,7 @@ export function PizzaGardenGame() {
   const [oven, setOven] = useState<OvenItem[]>([]);
   const [gardenView, setGardenView] = useState(false);
   const [phase, setPhase] = useState<Phase>("start");
+  usePauseGate(phase === "morning" || phase === "open");
   const [view, setView] = useState<Shop>(() => freshShop());
   const [seconds, setSeconds] = useState(DAY_SECONDS);
   const [crowd, setCrowd] = useState<CrowdItem[]>([]);
@@ -401,7 +402,7 @@ export function PizzaGardenGame() {
 
   const inLine = () => customers.current.filter((customer) => !customer.leaving);
 
-  const canTend = () => phaseRef.current === "morning" || phaseRef.current === "open";
+  const canTend = () => !pausedRef.current && (phaseRef.current === "morning" || phaseRef.current === "open");
 
   const syncCrowd = () => {
     const line = inLine();
@@ -574,7 +575,7 @@ export function PizzaGardenGame() {
   };
 
   const openShop = () => {
-    if (phaseRef.current !== "morning") return;
+    if (pausedRef.current || phaseRef.current !== "morning") return;
     timeLeft.current = DAY_SECONDS;
     shownSecond.current = DAY_SECONDS;
     spawnTimer.current = 0.5;
@@ -638,12 +639,12 @@ export function PizzaGardenGame() {
   };
 
   const closeEarly = () => {
-    if (phaseRef.current !== "open") return;
+    if (pausedRef.current || phaseRef.current !== "open") return;
     closeDay();
   };
 
   const serve = (id: PizzaId) => {
-    if (phaseRef.current !== "open") return;
+    if (pausedRef.current || phaseRef.current !== "open") return;
     const state = shop.current;
     const pizza = pizzaById(id);
     if (orders.current.length >= state.ovenSlots) {
@@ -854,9 +855,9 @@ export function PizzaGardenGame() {
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
-    if (phaseRef.current === "open") runShop(dt);
-    runOven(dt);
-    runChef(dt);
+    if (!pausedRef.current && phaseRef.current === "open") runShop(dt);
+    if (!pausedRef.current) runOven(dt);
+    if (!pausedRef.current) runChef(dt);
 
     const chefGroup = chefBody.current;
     if (chefGroup) {

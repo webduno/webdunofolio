@@ -8,7 +8,7 @@ import { keepBest, pick, toScore } from "@/lib/v1/math/scalar.js";
 import { overlaps2 } from "@/lib/v1/math/aabb.js";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { useGameCore } from "@/components/v1/GameCore";
+import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import styles from "./snake.module.css";
@@ -203,7 +203,7 @@ function ScoreLabel({ label, value, color, x, z }: ScoreLabelProps) {
 }
 
 export function SnakeGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
   const playingRef = useRef(false);
@@ -226,6 +226,7 @@ export function SnakeGame() {
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
+  usePauseGate(playing);
   const [gameOver, setGameOver] = useState(false);
   const [level, setLevel] = useState(0);
   const [snake, setSnake] = useState<Cell[]>(startBoard.current.snake);
@@ -307,7 +308,7 @@ export function SnakeGame() {
     };
 
     const handleUp = (event: globalThis.PointerEvent) => {
-      if (!start || !playingRef.current) return;
+      if (!start || !playingRef.current || pausedRef.current) return;
       const dx = event.clientX - start.x;
       const dy = event.clientY - start.y;
       start = null;
@@ -400,7 +401,7 @@ export function SnakeGame() {
     leftHeld.current = keys.moveLeft;
     rightHeld.current = keys.moveRight;
 
-    if (!playingRef.current) return;
+    if (!playingRef.current || pausedRef.current) return;
 
     stepTimer.current += dt;
     if (stepTimer.current < stepTime(scoreRef.current)) return;
