@@ -36,6 +36,32 @@
   font-size: 20px;
 }
 
+.shootToggle {
+  position: fixed;
+  right: 16px;
+  bottom: 88px;
+  z-index: 7;
+  pointer-events: auto;
+  border: 0;
+  background: #22c55e;
+  color: #fff;
+  padding: 12px 20px;
+  font-family: "Segoe UI", sans-serif;
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 4px 4px 0 #b4c0ce;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.shootToggleActive {
+  background: #ff9900;
+  box-shadow: 4px 4px 0 #b4c0ce;
+}
+
 .orbit {
   position: fixed;
   right: 16px;
@@ -61,6 +87,77 @@
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+}
+
+.coursePicker {
+  position: fixed;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  font-family: "Segoe UI", sans-serif;
+  pointer-events: none;
+  user-select: none;
+}
+
+.coursePickerTitle {
+  margin: 0;
+  color: #123;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.courseRow {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.courseCard {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 190px;
+  padding: 12px 16px;
+  border: 3px solid transparent;
+  background: #0099ff;
+  color: #fff;
+  font-family: "Segoe UI", sans-serif;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 4px 4px 0 #b4c0ce;
+  -webkit-touch-callout: none;
+}
+
+.courseCardActive {
+  border-color: #123;
+}
+
+.courseName {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.courseTagline {
+  font-size: 13px;
+  opacity: 0.9;
+}
+
+.courseMeta {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.coursePickerHint {
+  margin: 0;
+  color: #456;
+  font-size: 14px;
 }
 
 .gameOver {

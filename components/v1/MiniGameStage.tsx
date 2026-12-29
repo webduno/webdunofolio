@@ -20,6 +20,7 @@ type OrbitOptions = {
   maxPolar?: number;
   minDistance?: number;
   maxDistance?: number;
+  enablePan?: boolean;
   target?: [number, number, number];
 };
 
@@ -67,6 +68,7 @@ function StageCanvas({
       >
         {orbitEnabled && (
           <OrbitControls
+            makeDefault
             enabled={!orbitLocked}
             rotateSpeed={0.1}
             autoRotateSpeed={0.15}
@@ -78,6 +80,7 @@ function StageCanvas({
             maxPolarAngle={orbitOptions.maxPolar ?? (cabinetOrbit ? 1.75 : Math.PI / 2.1)}
             minDistance={orbitOptions.minDistance}
             maxDistance={orbitOptions.maxDistance}
+            enablePan={orbitOptions.enablePan}
             target={orbitOptions.target ?? [0, 0, 0]}
           />
         )}

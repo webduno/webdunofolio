@@ -15,6 +15,7 @@ import {
   DZ,
   collect,
   levelAt,
+  nextHint,
   solved,
   step,
   type Cmd,
@@ -46,6 +47,7 @@ type Actions = {
   undo: () => void;
   clear: () => void;
   run: () => void;
+  hint: () => void;
   start: () => void;
 };
 type Anim = {
@@ -133,6 +135,7 @@ export function RobotQueueGame() {
     undo: () => {},
     clear: () => {},
     run: () => {},
+    hint: () => {},
     start: () => {},
   });
   const [level, setLevel] = useState<Level>(FIRST_LEVEL);
@@ -320,6 +323,19 @@ export function RobotQueueGame() {
     setQueueBoth(queueRef.current.filter((_, slot) => slot !== index));
   };
 
+  const hint = () => {
+    if (!playingRef.current || runningRef.current) return;
+    const next = nextHint(levelRef.current, queueRef.current);
+    if (!next) {
+      playSoundEffect("/v1/sfx/short/errorbip.mp3");
+      showSnackbar("Clear the queue and try again", 2400);
+      return;
+    }
+    setQueueBoth([...queueRef.current, next]);
+    playSoundEffect("/v1/sfx/short/clicky.mp3", 0.4);
+    showSnackbar(`Hint: ${CMD_INFO[next].label}`, 2400);
+  };
+
   const run = () => {
     if (!playingRef.current || runningRef.current) return;
     if (queueRef.current.length === 0) {
@@ -344,6 +360,7 @@ export function RobotQueueGame() {
         setQueueBoth([]);
       },
       run,
+      hint,
       start: startGame,
     };
   });
@@ -453,6 +470,7 @@ export function RobotQueueGame() {
             ? ` · Batteries ${level.batteries.filter((_, index) => collected & (1 << index)).length}/${level.batteries.length}`
             : ""}
         </div>
+        {level.tip ? <div className={styles.tip}>{level.tip}</div> : null}
         <div className={styles.score}>{toScore(score)}</div>
         {best > 0 && <div className={styles.best}>{toScore(best)}</div>}
         <div className={styles.panel} onMouseDown={(event) => event.preventDefault()}>
@@ -515,6 +533,14 @@ export function RobotQueueGame() {
               onClick={() => actions.current.run()}
             >
               {running ? "Running" : "Run"}
+            </button>
+            <button
+              className={styles.hint}
+              type="button"
+              disabled={running}
+              onClick={() => actions.current.hint()}
+            >
+              Hint
             </button>
           </div>
         </div>

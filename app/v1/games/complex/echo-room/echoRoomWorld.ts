@@ -97,6 +97,82 @@ export const ROOMS: Room[] = [
       { x: 4.5, z: -3.5, opens: "door" },
     ],
   },
+  {
+    name: "Triple lock",
+    loopTime: 12,
+    echoes: 4,
+    walls: [],
+    gates: [],
+    plates: [
+      { x: -4.5, z: -3, opens: "door" },
+      { x: 0, z: -3.5, opens: "door" },
+      { x: 4.5, z: -3, opens: "door" },
+    ],
+  },
+  {
+    name: "Double door",
+    loopTime: 12,
+    echoes: 4,
+    walls: MIDDLE_GATE,
+    gates: [{ x: 0, z: -1, w: 1.6, d: 0.4 }],
+    plates: [
+      { x: 4.5, z: 3, opens: 0 },
+      { x: -4, z: -3.5, opens: "door" },
+      { x: 4, z: -3.5, opens: "door" },
+    ],
+  },
+  {
+    name: "Long way round",
+    loopTime: 13,
+    echoes: 4,
+    walls: [{ x: 0.8, z: -1, w: 10.4, d: 0.4 }],
+    gates: [{ x: -5.2, z: -1, w: 1.6, d: 0.4 }],
+    plates: [
+      { x: 4.5, z: 3, opens: 0 },
+      { x: -4.5, z: -3.5, opens: "door" },
+      { x: 4, z: -3.5, opens: "door" },
+    ],
+  },
+  {
+    name: "Through both",
+    loopTime: 13,
+    echoes: 5,
+    walls: [
+      { x: -3.4, z: 1.5, w: 5.2, d: 0.4 },
+      { x: 3.4, z: 1.5, w: 5.2, d: 0.4 },
+      { x: -3.4, z: -2.5, w: 5.2, d: 0.4 },
+      { x: 3.4, z: -2.5, w: 5.2, d: 0.4 },
+    ],
+    gates: [
+      { x: 0, z: 1.5, w: 1.6, d: 0.4 },
+      { x: 0, z: -2.5, w: 1.6, d: 0.4 },
+    ],
+    plates: [
+      { x: 4.5, z: 4.5, opens: 0 },
+      { x: -4.5, z: -0.5, opens: 1 },
+      { x: -4, z: -4.5, opens: "door" },
+      { x: 4, z: -4.5, opens: "door" },
+    ],
+  },
+  {
+    name: "Switchback",
+    loopTime: 14,
+    echoes: 5,
+    walls: [
+      { x: 0.8, z: 1.5, w: 10.4, d: 0.4 },
+      { x: -0.8, z: -2.5, w: 10.4, d: 0.4 },
+    ],
+    gates: [
+      { x: -5.2, z: 1.5, w: 1.6, d: 0.4 },
+      { x: 5.2, z: -2.5, w: 1.6, d: 0.4 },
+    ],
+    plates: [
+      { x: 4, z: 4.5, opens: 0 },
+      { x: -4.5, z: -0.5, opens: 1 },
+      { x: -4, z: -4.5, opens: "door" },
+      { x: 4, z: -4.5, opens: "door" },
+    ],
+  },
 ];
 
 export function roomAt(index: number) {

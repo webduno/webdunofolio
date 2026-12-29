@@ -96,6 +96,31 @@ Scores are whole numbers on screen and in best.
 - Cabinet already floors score and best through `toScore`.
 - If a game accumulates a float, store the float in a ref and show `toScore`.
 
+## Biome chunks (long runs)
+
+An endless or long progress run must not stay one look from start to finish. Section the progress into chunks — biomes — so the same loop feels like new levels without new mechanics.
+
+- Split the run by distance or time into chunks, and give each chunk its own look: floor or ground color, background tint, and silhouettes.
+- Read the chunk off player progress (for example `biomeIndexAt(maxX)`), and cycle the themes instead of ending at the last one.
+- Keep the core mechanic identical in every chunk. Only the look changes first, then optionally the chunk length, silhouette height, or spawn spacing.
+- Announce the chunk change: a snackbar such as `Poison Pools — watch for the poison`, plus a small HUD chip naming the current biome.
+- A chunked run can reuse the same hazard with a new skin: lava becomes poison, ice, swamp, and so on under the player, while the death rule stays.
+- Example order from Grapple Swing: Lava Fields (orange-red floor) → Poison Pools (yellow) → Ice Drift (blue) → Swamp (green), then it loops.
+
+Apply this to every game with a long run, especially runners and endless modes, before adding new mechanics or levels. Re-skinning chunks is the cheap way to vary levels and keep the game from feeling repetitive.
+
+## Levels
+
+A game with a goal needs levels, not just one endless score run. Define named levels with a clear condition, and let the player advance through them.
+
+- Each level is a named config: a goal plus a budget, such as quota + time, distance to reach, or balls to pop. Keep one `levelConfig(level)` (or `runLevelFor(level)`) that returns the config for any level number.
+- Author a small set of named levels first (for example 3 shifts, 5 runs, 8 coils), then scale past the last one endlessly (+N suffix) so finishing the authored set is not the end of the game.
+- Clear flow: quota/goal met → level-clear screen (blurred see-through overlay) with **Next level** and **Restart from level 1**; miss the budget → game over with the level name and progress (for example `3 / 6 bags`, `412m of 500m`).
+- Announce the level on start and on clear with a snackbar: `Level 2: Rush Hour — deliver 9 bags`.
+- Save the highest level reached in storage `progress` (and score `best`) via `readGameRecord` / `writeGameRecord`, and list `storage` in the game's catalog parts.
+- Difficulty rises between levels by numbers only: shorter time, bigger quota, heavier or more fragile items, faster chains. Keep the core mechanic identical in every level.
+- Inside a long level or endless run, section the progress into biome chunks (see above) so the look changes even before the level does.
+
 ## Mobile
 
 A game is not ready if it is not playable on mobile.
@@ -134,5 +159,7 @@ A new game follows the same rules when:
 - It is playable on mobile
 - Text input opens the mobile keyboard
 - A complex game has a game loop with short-term goals, rewards, and a long-term goal
+- A long or endless run is sectioned into biome chunks, so the look changes as progress advances, even when the mechanic stays the same
+- A goal game has named levels with a clear condition, a Next level flow, and progress saved in storage
 - It is listed in `lib/v1/catalog.ts`
 - The hub can open it

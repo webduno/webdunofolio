@@ -16,6 +16,63 @@ export const GEM_POOL = 10;
 export const SKYLINE_POOL = 14;
 export const SKYLINE_GAP = 6;
 
+export type Biome = {
+  name: string;
+  hazard: string;
+  floor: string;
+  skyline: [string, string];
+  heightScale: number;
+};
+
+// The run is sectioned into biome chunks: only the look changes at a chunk
+// boundary, the swing physics stay the same in every biome.
+export const BIOME_LENGTH = 180;
+export const BIOMES: Biome[] = [
+  { name: "Lava Fields", hazard: "lava", floor: "#ff3b1f", skyline: ["#ece5e0", "#ddd3ca"], heightScale: 1 },
+  { name: "Poison Pools", hazard: "poison", floor: "#ffcf1f", skyline: ["#f2efdb", "#e7e4bf"], heightScale: 0.85 },
+  { name: "Ice Drift", hazard: "ice", floor: "#46b8ff", skyline: ["#e6f5ff", "#c9e7ff"], heightScale: 1.35 },
+  { name: "Swamp", hazard: "swamp", floor: "#2fbf4f", skyline: ["#e2efe4", "#ccddc9"], heightScale: 0.75 },
+];
+
+export function biomeIndexAt(x: number): number {
+  const segment = Math.max(0, Math.floor(x / BIOME_LENGTH));
+  return segment % BIOMES.length;
+}
+
+// Named runs (levels). Each run is a distance goal; the run's starting biome
+// rotates so later runs open in Poison / Ice / Swamp instead of always Lava.
+export type RunLevel = {
+  name: string;
+  goal: number;
+  biomeOffset: number;
+};
+
+export const RUN_LEVELS: RunLevel[] = [
+  { name: "First Swing", goal: 250, biomeOffset: 0 },
+  { name: "Poison Trail", goal: 350, biomeOffset: 2 },
+  { name: "Ice Run", goal: 500, biomeOffset: 3 },
+  { name: "Swamp Sprint", goal: 700, biomeOffset: 4 },
+  { name: "Lava Loop", goal: 900, biomeOffset: 1 },
+];
+
+export function runLevelFor(level: number): RunLevel {
+  const clamped = Math.max(1, Math.floor(level));
+  if (clamped <= RUN_LEVELS.length) return RUN_LEVELS[clamped - 1];
+  const step = clamped - RUN_LEVELS.length;
+  const last = RUN_LEVELS[RUN_LEVELS.length - 1];
+  return {
+    name: `Lava Loop +${step}`,
+    goal: last.goal + step * 200,
+    biomeOffset: last.biomeOffset + step,
+  };
+}
+
+export function biomeIndexForRun(x: number, level: number): number {
+  const segment = Math.max(0, Math.floor(x / BIOME_LENGTH));
+  const offset = runLevelFor(level).biomeOffset;
+  return (segment + offset) % BIOMES.length;
+}
+
 export type Anchor = { x: number; y: number };
 export type Gem = { x: number; y: number; taken: boolean };
 export type Body = { x: number; y: number; vx: number; vy: number };

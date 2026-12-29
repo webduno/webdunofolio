@@ -10,6 +10,7 @@
 
 .time,
 .goal,
+.district,
 .score,
 .best {
   position: fixed;
@@ -35,6 +36,14 @@
   color: #456;
   font-size: 14px;
   font-weight: 600;
+}
+
+.district {
+  top: 114px;
+  left: 16px;
+  right: auto;
+  color: #78909c;
+  font-size: 13px;
 }
 
 .score {

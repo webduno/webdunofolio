@@ -130,12 +130,39 @@ export type ChainBall = { id: number; color: BallColor; dist: number };
 
 let nextId = 1;
 
-export function levelConfig(level: number) {
-  const colorCount = clamp(3 + Math.floor((level - 1) / 2), 3, 5) as BallColor;
-  const total = 34 + (level - 1) * 6;
-  const speed = 0.62 + (level - 1) * 0.07;
-  return { colorCount, total, speed };
+export type LevelConfig = {
+  name: string;
+  // How many of BALL_COLORS are in play on this level (3–5).
+  colorCount: number;
+  total: number;
+  speed: number;
+};
+
+const NAMED_LEVELS: LevelConfig[] = [
+  { name: "First Coil", colorCount: 3, total: 34, speed: 0.62 },
+  { name: "Double Trouble", colorCount: 3, total: 42, speed: 0.68 },
+  { name: "Triple Threat", colorCount: 4, total: 48, speed: 0.74 },
+  { name: "Long Serpent", colorCount: 4, total: 56, speed: 0.8 },
+  { name: "Rainbow Rush", colorCount: 5, total: 60, speed: 0.86 },
+  { name: "Serpent’s Sprint", colorCount: 5, total: 68, speed: 0.93 },
+  { name: "The Pit Beckons", colorCount: 5, total: 76, speed: 1.0 },
+  { name: "Final Coil", colorCount: 5, total: 84, speed: 1.08 },
+];
+
+export function levelConfig(level: number): LevelConfig {
+  const clamped = Math.max(1, Math.floor(level));
+  if (clamped <= NAMED_LEVELS.length) return NAMED_LEVELS[clamped - 1];
+  const step = clamped - NAMED_LEVELS.length;
+  const last = NAMED_LEVELS[NAMED_LEVELS.length - 1];
+  return {
+    name: `Final Coil +${step}`,
+    colorCount: 5,
+    total: last.total + step * 6,
+    speed: last.speed + step * 0.07,
+  };
 }
+
+export const TOTAL_NAMED_LEVELS = NAMED_LEVELS.length;
 
 function randomColor(colorCount: number, avoid?: BallColor): BallColor {
   let c = Math.floor(Math.random() * colorCount) as BallColor;

@@ -18,6 +18,7 @@ type OrbitOptions = {
   maxPolar?: number;
   minDistance?: number;
   maxDistance?: number;
+  enablePan?: boolean;
   target?: [number, number, number];
 };
 

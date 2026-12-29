@@ -26,10 +26,20 @@ const START_LIVES = 3;
 const INVULN = 1.1;
 const START_CAMERA: [number, number, number] = [0.4, 1.7, 6.4];
 const START_LOOK: [number, number, number] = [-0.4, 0.7, 0];
+const START_CAMERA_MOBILE: [number, number, number] = [0.2, 2.6, 11.6];
+const START_LOOK_MOBILE: [number, number, number] = [0, 0.95, 0];
 const PLAY_CAMERA: [number, number, number] = [0.6, 2.15, 8.1];
 const PLAY_LOOK: [number, number, number] = [0.4, 0.85, 0];
+const PLAY_CAMERA_MOBILE: [number, number, number] = [0.2, 3.4, 13.5];
+const PLAY_LOOK_MOBILE: [number, number, number] = [0, 0.9, 0];
 const OVER_CAMERA: [number, number, number] = [-3.4, 1.35, 3.8];
 const OVER_LOOK: [number, number, number] = [-1.6, 0.45, 0];
+const OVER_CAMERA_MOBILE: [number, number, number] = [-2.2, 2.8, 8.6];
+const OVER_LOOK_MOBILE: [number, number, number] = [-1.2, 0.55, 0];
+
+function isMobilePlay() {
+  return typeof window !== "undefined" && window.matchMedia("(max-width: 768px)").matches;
+}
 
 type Phase = "start" | "play" | "over";
 type FoeKind = "parcel" | "envelope" | "stamp";
@@ -77,17 +87,41 @@ function LastStampCamera({ phase }: { phase: Phase }) {
   }, [phase, setOrbitLocked]);
 
   useFrame(() => {
+    const mobile = isMobilePlay();
+
     if (phase === "play") {
-      camera.fov = 48;
-      camera.position.set(PLAY_CAMERA[0], PLAY_CAMERA[1], PLAY_CAMERA[2]);
-      camera.lookAt(PLAY_LOOK[0], PLAY_LOOK[1], PLAY_LOOK[2]);
+      camera.fov = mobile ? 66 : 48;
+      camera.position.set(
+        mobile ? PLAY_CAMERA_MOBILE[0] : PLAY_CAMERA[0],
+        mobile ? PLAY_CAMERA_MOBILE[1] : PLAY_CAMERA[1],
+        mobile ? PLAY_CAMERA_MOBILE[2] : PLAY_CAMERA[2]
+      );
+      camera.lookAt(
+        mobile ? PLAY_LOOK_MOBILE[0] : PLAY_LOOK[0],
+        mobile ? PLAY_LOOK_MOBILE[1] : PLAY_LOOK[1],
+        mobile ? PLAY_LOOK_MOBILE[2] : PLAY_LOOK[2]
+      );
       camera.updateProjectionMatrix();
       return;
     }
 
-    const position = phase === "over" ? OVER_CAMERA : START_CAMERA;
-    const look = phase === "over" ? OVER_LOOK : START_LOOK;
-    camera.fov = phase === "over" ? 46 : 50;
+    const position =
+      phase === "over"
+        ? mobile
+          ? OVER_CAMERA_MOBILE
+          : OVER_CAMERA
+        : mobile
+          ? START_CAMERA_MOBILE
+          : START_CAMERA;
+    const look =
+      phase === "over"
+        ? mobile
+          ? OVER_LOOK_MOBILE
+          : OVER_LOOK
+        : mobile
+          ? START_LOOK_MOBILE
+          : START_LOOK;
+    camera.fov = phase === "over" ? (mobile ? 62 : 46) : mobile ? 64 : 50;
     camera.position.x += (position[0] - camera.position.x) * 0.08;
     camera.position.y += (position[1] - camera.position.y) * 0.08;
     camera.position.z += (position[2] - camera.position.z) * 0.08;
@@ -126,6 +160,7 @@ export function LastStampGame() {
   const [gameOver, setGameOver] = useState(false);
   const [lives, setLives] = useState(START_LIVES);
   const [playerDraw, setPlayerDraw] = useState({ y: 0, tilt: 0, hidden: false });
+  const [mobile, setMobile] = useState(false);
   const [segments, setSegments] = useState<Segment[]>(makeStartTrack());
   const [foes, setFoes] = useState<Foe[]>([]);
   const [overCopy, setOverCopy] = useState("The last bag missed the dock");
@@ -208,6 +243,14 @@ export function LastStampGame() {
     showSnackbar(`Stamps left ${livesRef.current}`);
     syncView();
   };
+
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 768px)");
+    const syncMobile = () => setMobile(query.matches);
+    syncMobile();
+    query.addEventListener("change", syncMobile);
+    return () => query.removeEventListener("change", syncMobile);
+  }, []);
 
   useEffect(() => {
     const jump = () => {
@@ -381,50 +424,62 @@ export function LastStampGame() {
       })}
       {phase === "play" &&
         Array.from({ length: lives }, (_, index) => (
-          <group key={`life-${index}`} position={[-3.5, 2.35, 0.4]}>
+          <group key={`life-${index}`} position={mobile ? [-2.4, 2.55, 0.4] : [-3.5, 2.35, 0.4]}>
             <StampFoe x={index * 0.55} y={0} />
           </group>
         ))}
       {phase === "start" && (
         <>
           <SolidBox
-            args={[1.7, 0.32, 0.7]}
+            args={mobile ? [2.4, 0.44, 0.7] : [1.7, 0.32, 0.7]}
             color="#0099ff"
-            position={[0.9, 0.22, 1.35]}
+            position={mobile ? [0, 0.22, 1.35] : [0.9, 0.22, 1.35]}
             onClick={handleStart}
           />
           <Text
             color="#0099ff"
-            fontSize={0.2}
-            position={[0.9, 0.52, 1.35]}
+            fontSize={mobile ? 0.34 : 0.2}
+            maxWidth={mobile ? 3.2 : undefined}
+            textAlign="center"
+            position={mobile ? [0, 0.62, 1.35] : [0.9, 0.52, 1.35]}
             anchorX="center"
             onClick={handleStart}
           >
-            Click the BLUE Button to Play
+            Tap the BLUE Button to Play
           </Text>
           <Text
             color="#456"
-            fontSize={0.16}
-            maxWidth={4.4}
+            fontSize={mobile ? 0.26 : 0.16}
+            maxWidth={mobile ? 3.2 : 4.4}
             textAlign="center"
-            position={[0.2, 1.85, 0.2]}
+            position={mobile ? [0, 2.1, 0.2] : [0.2, 1.85, 0.2]}
             anchorX="center"
           >
             {"The night belt jammed.\nPip must stamp the runaway mail\nand keep the last bag moving."}
           </Text>
           <Text
             color="#456"
-            fontSize={0.14}
-            position={[0.2, 1.35, 0.2]}
+            fontSize={mobile ? 0.24 : 0.14}
+            maxWidth={mobile ? 3.2 : undefined}
+            textAlign="center"
+            position={mobile ? [0, 1.45, 0.2] : [0.2, 1.35, 0.2]}
             anchorX="center"
           >
-            Space, Up, or tap to jump
+            Tap to jump
           </Text>
         </>
       )}
       {phase === "play" && (
-        <Text color="#456" fontSize={0.16} position={[2.6, 2.35, 0.2]} anchorX="center">
-          Jump parcels. Stay low under letters.
+        <Text
+          color="#456"
+          fontSize={mobile ? 0.26 : 0.16}
+          maxWidth={mobile ? 3.2 : undefined}
+          textAlign="center"
+          position={mobile ? [0, 1.9, 0.2] : [2.6, 2.35, 0.2]}
+          anchorX="center"
+          anchorY="middle"
+        >
+          {"Jump parcels.\nStay low under letters."}
         </Text>
       )}
       {phase === "over" && (

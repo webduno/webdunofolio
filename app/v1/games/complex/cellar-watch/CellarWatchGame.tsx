@@ -7,13 +7,13 @@ import type { PerspectiveCamera } from "three";
 import { clamp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { overlaps2 } from "@/lib/v1/math/aabb.js";
 import { SolidBox } from "@/components/v1/SolidBox";
+import { TouchJoystick } from "@/components/v1/TouchJoystick";
 import { useGameCore } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
-import { Clerk, Crawler, Sentry, Warden, Wren } from "./CellarWatchActors";
+import { Brute, Clerk, Crawler, Dasher, Sentry, Spitter, Warden, Wren } from "./CellarWatchActors";
 import styles from "./cellar-watch.module.css";
 
-const ROOM = { minX: -3.5, maxX: 3.5, minZ: -2.9, maxZ: 3.1 };
 const PLAYER = { w: 0.46, d: 0.46 };
 const SPEED = 2.45;
 const MAX_HEALTH = 5;
@@ -22,46 +22,36 @@ const ATTACK_COOLDOWN = 0.38;
 const HURT_TIME = 0.9;
 const HEAL_COST = 2;
 const HEAL_AMOUNT = 2;
-const START = { x: 0, z: 2.35 };
-const STAIRS = { x: 0, z: -2.55 };
-const CLERK = { x: -2.55, z: 1.7 };
-const WARDEN = { x: 2.45, z: -2.15 };
 const START_CAMERA: [number, number, number] = [0, 6.4, 7.6];
 const START_LOOK: [number, number, number] = [0, 0.4, 0.3];
 const START_CAMERA_MOBILE: [number, number, number] = [0, 8.8, 9.6];
-const PLAY_CAMERA: [number, number, number] = [0, 10.4, 5.6];
-const PLAY_LOOK: [number, number, number] = [0, 0, 0];
-const PLAY_CAMERA_MOBILE: [number, number, number] = [0, 13.8, 7.6];
-const OVER_CAMERA: [number, number, number] = [3.8, 3.2, 1.6];
-const OVER_LOOK: [number, number, number] = [0, 0.6, -2.2];
-const OVER_CAMERA_MOBILE: [number, number, number] = [4.6, 4.4, 2.4];
-
-const BLOCKS = [
-  { x: -3.15, z: -0.35, w: 0.85, d: 1.5 },
-  { x: 3.15, z: 0.15, w: 0.85, d: 1.6 },
-];
-
-const CRAWLER_SPOTS = [
-  { x: -2.15, z: -0.2 },
-  { x: 2.05, z: 0.55 },
-  { x: -1.35, z: -1.55 },
-  { x: 1.45, z: -1.45 },
-  { x: 0.15, z: -0.55 },
-];
-
-const SENTRY_PATHS = [
-  { ax: -2.35, az: 0.85, bx: -2.35, bz: -1.85 },
-  { ax: 2.3, az: 1.15, bx: 2.3, bz: -1.55 },
-];
-
-const FLOORS = [
-  { crawlers: [0, 1], sentries: [0] },
-  { crawlers: [1, 2], sentries: [0, 1] },
-  { crawlers: [0, 2, 3], sentries: [0, 1] },
-];
+const SPIT_SPEED = 3.2;
+const SPIT_RANGE = 4.4;
+const SPIT_COOLDOWN = 1.7;
 
 type Phase = "start" | "play" | "over";
-type EnemyKind = "crawler" | "sentry";
+type EnemyKind = "crawler" | "sentry" | "spitter" | "dasher" | "brute";
+type Vec2 = { x: number; z: number };
+type BlockDef = { x: number; z: number; w: number; d: number };
+type SpawnDef =
+  | { kind: "crawler" | "spitter" | "dasher" | "brute"; x: number; z: number }
+  | { kind: "sentry"; ax: number; az: number; bx: number; bz: number };
+type RoomDef = {
+  name: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  blocks: BlockDef[];
+  start: Vec2;
+  stairs: Vec2;
+  clerk: Vec2;
+  warden: Vec2;
+  floorColor: string;
+  wallColor: string;
+  blockColor: string;
+  spawns: SpawnDef[];
+};
 type Enemy = {
   id: number;
   kind: EnemyKind;
@@ -69,22 +59,144 @@ type Enemy = {
   z: number;
   facing: number;
   alive: boolean;
-  path: number;
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
   towardB: boolean;
+  hp: number;
+  shootCool: number;
+  dashPhase: number;
+  dashTimer: number;
+  dashX: number;
+  dashZ: number;
 };
-type TouchDir = { x: number; z: number };
+type Projectile = {
+  id: number;
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  life: number;
+  alive: boolean;
+};
+
+const ENEMY_NAMES: Record<EnemyKind, string> = {
+  crawler: "Crawler",
+  sentry: "Sentry",
+  spitter: "Spitter",
+  dasher: "Dasher",
+  brute: "Brute",
+};
+const ENEMY_SCORE: Record<EnemyKind, number> = {
+  crawler: 1,
+  sentry: 1,
+  spitter: 2,
+  dasher: 2,
+  brute: 3,
+};
+const ENEMY_HP: Record<EnemyKind, number> = {
+  crawler: 1,
+  sentry: 1,
+  spitter: 1,
+  dasher: 1,
+  brute: 3,
+};
+
+const ROOMS: RoomDef[] = [
+  {
+    name: "Store Room",
+    minX: -3.5,
+    maxX: 3.5,
+    minZ: -2.9,
+    maxZ: 3.1,
+    blocks: [
+      { x: -3.15, z: -0.35, w: 0.85, d: 1.5 },
+      { x: 3.15, z: 0.15, w: 0.85, d: 1.6 },
+    ],
+    start: { x: 0, z: 2.35 },
+    stairs: { x: 0, z: -2.55 },
+    clerk: { x: -2.55, z: 1.7 },
+    warden: { x: 2.45, z: -2.15 },
+    floorColor: "#efe6d6",
+    wallColor: "#cfd5dc",
+    blockColor: "#b0bec5",
+    spawns: [
+      { kind: "crawler", x: -2.15, z: -0.2 },
+      { kind: "crawler", x: 2.05, z: 0.55 },
+      { kind: "sentry", ax: -2.35, az: 0.85, bx: -2.35, bz: -1.85 },
+    ],
+  },
+  {
+    name: "Wide Vault",
+    minX: -5.2,
+    maxX: 5.2,
+    minZ: -2.3,
+    maxZ: 2.5,
+    blocks: [
+      { x: -2.7, z: -0.8, w: 3.2, d: 0.7 },
+      { x: 2.7, z: -0.8, w: 3.2, d: 0.7 },
+      { x: -2.7, z: 0.9, w: 3.2, d: 0.7 },
+      { x: 2.7, z: 0.9, w: 3.2, d: 0.7 },
+    ],
+    start: { x: -4.4, z: 1.7 },
+    stairs: { x: 4.4, z: -1.6 },
+    clerk: { x: -4.5, z: -1.5 },
+    warden: { x: 4.5, z: 1.7 },
+    floorColor: "#d7e0e8",
+    wallColor: "#90a4ae",
+    blockColor: "#607d8b",
+    spawns: [
+      { kind: "crawler", x: -1.5, z: 1.9 },
+      { kind: "crawler", x: 3.9, z: -0.2 },
+      { kind: "dasher", x: 0.4, z: -1.6 },
+      { kind: "sentry", ax: -4.2, az: -1.75, bx: 4.2, bz: -1.75 },
+      { kind: "spitter", x: 4.35, z: 0.1 },
+    ],
+  },
+  {
+    name: "Deep Cellar",
+    minX: -3.4,
+    maxX: 3.4,
+    minZ: -4.8,
+    maxZ: 3.0,
+    blocks: [
+      { x: -1.7, z: -1.0, w: 2.6, d: 0.7 },
+      { x: 1.7, z: -2.2, w: 2.6, d: 0.7 },
+      { x: -1.7, z: -3.4, w: 2.6, d: 0.7 },
+      { x: -2.9, z: 0.9, w: 0.8, d: 0.8 },
+      { x: 2.9, z: -0.3, w: 0.8, d: 0.8 },
+    ],
+    start: { x: 0, z: 2.35 },
+    stairs: { x: 0, z: -4.25 },
+    clerk: { x: -2.6, z: 2.2 },
+    warden: { x: 2.6, z: -4.0 },
+    floorColor: "#d8c9b4",
+    wallColor: "#8d6e63",
+    blockColor: "#5d4037",
+    spawns: [
+      { kind: "crawler", x: -2.2, z: 0.4 },
+      { kind: "crawler", x: 2.3, z: -1.6 },
+      { kind: "crawler", x: -1.8, z: -2.9 },
+      { kind: "sentry", ax: 2.2, az: 0.9, bx: 2.2, bz: -1.6 },
+      { kind: "spitter", x: -2.4, z: -4.2 },
+      { kind: "dasher", x: 0.9, z: 1.2 },
+      { kind: "brute", x: 0.2, z: -4.0 },
+    ],
+  },
+];
 
 function bodyBox(x: number, z: number, w = PLAYER.w, d = PLAYER.d) {
   return { x: x - w * 0.5, y: z - d * 0.5, w, h: d };
 }
 
-function blockBox(block: { x: number; z: number; w: number; d: number }) {
+function blockBox(block: BlockDef) {
   return { x: block.x - block.w * 0.5, y: block.z - block.d * 0.5, w: block.w, h: block.d };
 }
 
-function hitsBlock(x: number, z: number, w = PLAYER.w, d = PLAYER.d) {
+function hitsBlock(x: number, z: number, w: number, d: number, room: RoomDef) {
   const body = bodyBox(x, z, w, d);
-  return BLOCKS.some((block) => overlaps2(body, blockBox(block)));
+  return room.blocks.some((block) => overlaps2(body, blockBox(block)));
 }
 
 function dist(ax: number, az: number, bx: number, bz: number) {
@@ -95,39 +207,54 @@ function near(ax: number, az: number, bx: number, bz: number, range: number) {
   return dist(ax, az, bx, bz) <= range;
 }
 
-function makeEnemies(floorIndex: number): Enemy[] {
-  const floor = FLOORS[floorIndex];
+function enemySize(kind: EnemyKind) {
+  return kind === "brute" ? 0.68 : 0.42;
+}
+
+function enemyTouchRange(kind: EnemyKind) {
+  return kind === "brute" ? 0.68 : 0.48;
+}
+
+function makeEnemies(room: RoomDef): Enemy[] {
   const enemies: Enemy[] = [];
-  floor.crawlers.forEach((spotIndex, index) => {
-    const spot = CRAWLER_SPOTS[spotIndex];
-    enemies.push({
+  room.spawns.forEach((spawn, index) => {
+    const enemy: Enemy = {
       id: index + 1,
-      kind: "crawler",
-      x: spot.x,
-      z: spot.z,
+      kind: spawn.kind,
+      x: 0,
+      z: 0,
       facing: 0,
       alive: true,
-      path: 0,
+      ax: 0,
+      az: 0,
+      bx: 0,
+      bz: 0,
       towardB: true,
-    });
-  });
-  floor.sentries.forEach((pathIndex, index) => {
-    const path = SENTRY_PATHS[pathIndex];
-    enemies.push({
-      id: 20 + index,
-      kind: "sentry",
-      x: path.ax,
-      z: path.az,
-      facing: Math.PI,
-      alive: true,
-      path: pathIndex,
-      towardB: true,
-    });
+      hp: ENEMY_HP[spawn.kind],
+      shootCool: 0.9,
+      dashPhase: 0,
+      dashTimer: 0,
+      dashX: 0,
+      dashZ: 0,
+    };
+    if (spawn.kind === "sentry") {
+      enemy.x = spawn.ax;
+      enemy.z = spawn.az;
+      enemy.ax = spawn.ax;
+      enemy.az = spawn.az;
+      enemy.bx = spawn.bx;
+      enemy.bz = spawn.bz;
+      enemy.facing = Math.PI;
+    } else {
+      enemy.x = spawn.x;
+      enemy.z = spawn.z;
+    }
+    enemies.push(enemy);
   });
   return enemies;
 }
 
-function CellarCamera({ phase }: { phase: Phase }) {
+function CellarCamera({ phase, room }: { phase: Phase; room: RoomDef }) {
   const camera = useThree((state) => state.camera) as PerspectiveCamera;
   const { setOrbitLocked } = useGameCore();
 
@@ -138,25 +265,38 @@ function CellarCamera({ phase }: { phase: Phase }) {
 
   useFrame(() => {
     const mobile = window.matchMedia("(max-width: 768px)").matches;
+    const centerX = (room.minX + room.maxX) / 2;
+    const centerZ = (room.minZ + room.maxZ) / 2;
 
     if (phase === "play") {
-      const playCamera = mobile ? PLAY_CAMERA_MOBILE : PLAY_CAMERA;
+      const span = Math.max(room.maxX - room.minX, room.maxZ - room.minZ);
+      const pull = mobile ? 1.33 : 1;
       camera.fov = mobile ? 62 : 46;
-      camera.position.set(playCamera[0], playCamera[1], playCamera[2]);
-      camera.lookAt(PLAY_LOOK[0], PLAY_LOOK[1], PLAY_LOOK[2]);
+      camera.position.set(centerX, span * 1.49 * pull, centerZ + span * 0.8 * pull);
+      camera.lookAt(centerX, 0, centerZ);
       camera.updateProjectionMatrix();
       return;
     }
 
-    const position = phase === "over"
-      ? (mobile ? OVER_CAMERA_MOBILE : OVER_CAMERA)
-      : (mobile ? START_CAMERA_MOBILE : START_CAMERA);
-    const look = phase === "over" ? OVER_LOOK : START_LOOK;
-    camera.fov = phase === "over" ? (mobile ? 56 : 48) : (mobile ? 58 : 50);
-    camera.position.x += (position[0] - camera.position.x) * 0.08;
+    if (phase === "over") {
+      const base = mobile
+        ? [room.stairs.x + 4.6, 4.4, room.stairs.z + 4.95]
+        : [room.stairs.x + 3.8, 3.2, room.stairs.z + 4.15];
+      camera.fov = mobile ? 56 : 48;
+      camera.position.x += (base[0] - camera.position.x) * 0.08;
+      camera.position.y += (base[1] - camera.position.y) * 0.08;
+      camera.position.z += (base[2] - camera.position.z) * 0.08;
+      camera.lookAt(room.stairs.x, 0.6, room.stairs.z + 0.35);
+      camera.updateProjectionMatrix();
+      return;
+    }
+
+    const position = mobile ? START_CAMERA_MOBILE : START_CAMERA;
+    camera.fov = mobile ? 58 : 50;
+    camera.position.x += (centerX + position[0] - camera.position.x) * 0.08;
     camera.position.y += (position[1] - camera.position.y) * 0.08;
-    camera.position.z += (position[2] - camera.position.z) * 0.08;
-    camera.lookAt(look[0], look[1], look[2]);
+    camera.position.z += (centerZ + position[2] - 0.1 - camera.position.z) * 0.08;
+    camera.lookAt(centerX + START_LOOK[0], START_LOOK[1], centerZ + START_LOOK[2] - 0.1);
     camera.updateProjectionMatrix();
   });
 
@@ -168,10 +308,11 @@ export function CellarWatchGame() {
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
   const playingRef = useRef(false);
-  const playerX = useRef(START.x);
-  const playerZ = useRef(START.z);
+  const roomRef = useRef<RoomDef>(ROOMS[0]);
+  const playerX = useRef(ROOMS[0].start.x);
+  const playerZ = useRef(ROOMS[0].start.z);
   const facing = useRef(Math.PI);
-  const touch = useRef<TouchDir>({ x: 0, z: 0 });
+  const stick = useRef({ x: 0, y: 0 });
   const attackHeld = useRef(false);
   const jumpHeld = useRef(false);
   const attackCool = useRef(0);
@@ -180,7 +321,9 @@ export function CellarWatchGame() {
   const scoreRef = useRef(0);
   const peakRef = useRef(0);
   const floorRef = useRef(0);
-  const enemies = useRef<Enemy[]>(makeEnemies(0));
+  const enemies = useRef<Enemy[]>(makeEnemies(ROOMS[0]));
+  const projectiles = useRef<Projectile[]>([]);
+  const nextProjectileId = useRef(1);
   const stairsOpen = useRef(false);
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
@@ -190,26 +333,32 @@ export function CellarWatchGame() {
   const [over, setOver] = useState(false);
   const [won, setWon] = useState(false);
   const [flash, setFlash] = useState(false);
-  const [draw, setDraw] = useState({ x: START.x, z: START.z, facing: Math.PI });
-  const [enemyDraw, setEnemyDraw] = useState<Enemy[]>(makeEnemies(0));
+  const [draw, setDraw] = useState({ x: ROOMS[0].start.x, z: ROOMS[0].start.z, facing: Math.PI });
+  const [enemyDraw, setEnemyDraw] = useState<Enemy[]>(makeEnemies(ROOMS[0]));
+  const [projectileDraw, setProjectileDraw] = useState<Projectile[]>([]);
   const [openStairs, setOpenStairs] = useState(false);
   const phase: Phase = over ? "over" : playing ? "play" : "start";
+  const room = ROOMS[Math.min(floor - 1, ROOMS.length - 1)];
 
   const livingCount = () => enemies.current.filter((enemy) => enemy.alive).length;
 
   const syncView = () => {
     setDraw({ x: playerX.current, z: playerZ.current, facing: facing.current });
     setEnemyDraw(enemies.current.map((enemy) => ({ ...enemy })));
+    setProjectileDraw(projectiles.current.filter((shot) => shot.alive).map((shot) => ({ ...shot })));
     setFlash(hurtCool.current > 0);
     setOpenStairs(stairsOpen.current);
   };
 
   const loadFloor = (nextFloor: number) => {
+    const nextRoom = ROOMS[nextFloor];
     floorRef.current = nextFloor;
-    enemies.current = makeEnemies(nextFloor);
+    roomRef.current = nextRoom;
+    enemies.current = makeEnemies(nextRoom);
+    projectiles.current = [];
     stairsOpen.current = false;
-    playerX.current = START.x;
-    playerZ.current = START.z;
+    playerX.current = nextRoom.start.x;
+    playerZ.current = nextRoom.start.z;
     facing.current = Math.PI;
     setFloor(nextFloor + 1);
     syncView();
@@ -221,7 +370,7 @@ export function CellarWatchGame() {
     peakRef.current = 0;
     attackCool.current = 0;
     hurtCool.current = 0;
-    touch.current = { x: 0, z: 0 };
+    stick.current = { x: 0, y: 0 };
     attackHeld.current = false;
     playingRef.current = true;
     setHealth(MAX_HEALTH);
@@ -246,6 +395,7 @@ export function CellarWatchGame() {
 
   const endRun = (didWin: boolean) => {
     playingRef.current = false;
+    stick.current = { x: 0, y: 0 };
     setBest((current) => keepBest(current, peakRef.current));
     setPlaying(false);
     setOver(true);
@@ -261,7 +411,8 @@ export function CellarWatchGame() {
   };
 
   const tryTalk = () => {
-    if (near(playerX.current, playerZ.current, CLERK.x, CLERK.z, 0.95)) {
+    const currentRoom = roomRef.current;
+    if (near(playerX.current, playerZ.current, currentRoom.clerk.x, currentRoom.clerk.z, 0.95)) {
       if (healthRef.current >= MAX_HEALTH) {
         showSnackbar("Clerk: you are already steady");
         return true;
@@ -279,7 +430,7 @@ export function CellarWatchGame() {
       return true;
     }
 
-    if (near(playerX.current, playerZ.current, WARDEN.x, WARDEN.z, 0.95)) {
+    if (near(playerX.current, playerZ.current, currentRoom.warden.x, currentRoom.warden.z, 0.95)) {
       if (!stairsOpen.current) {
         showSnackbar("Warden: clear the floor first");
         return true;
@@ -302,10 +453,15 @@ export function CellarWatchGame() {
     for (const enemy of enemies.current) {
       if (!enemy.alive) continue;
       if (!near(reachX, reachZ, enemy.x, enemy.z, ATTACK_RANGE)) continue;
-      enemy.alive = false;
       hit = true;
-      addScore(1);
-      showSnackbar(`${enemy.kind === "crawler" ? "Crawler" : "Sentry"} down. Score ${scoreRef.current}`);
+      enemy.hp -= 1;
+      if (enemy.hp > 0) {
+        showSnackbar(`${ENEMY_NAMES[enemy.kind]} hit. ${enemy.hp} left`);
+        continue;
+      }
+      enemy.alive = false;
+      addScore(ENEMY_SCORE[enemy.kind]);
+      showSnackbar(`${ENEMY_NAMES[enemy.kind]} down. Score ${scoreRef.current}`);
     }
 
     if (!hit) {
@@ -343,15 +499,12 @@ export function CellarWatchGame() {
     w = PLAYER.w,
     d = PLAYER.d
   ) => {
-    const nextX = clamp(x + dx, ROOM.minX, ROOM.maxX);
-    const steppedX = hitsBlock(nextX, z, w, d) ? x : nextX;
-    const nextZ = clamp(z + dz, ROOM.minZ, ROOM.maxZ);
-    const steppedZ = hitsBlock(steppedX, nextZ, w, d) ? z : nextZ;
+    const currentRoom = roomRef.current;
+    const nextX = clamp(x + dx, currentRoom.minX, currentRoom.maxX);
+    const steppedX = hitsBlock(nextX, z, w, d, currentRoom) ? x : nextX;
+    const nextZ = clamp(z + dz, currentRoom.minZ, currentRoom.maxZ);
+    const steppedZ = hitsBlock(steppedX, nextZ, w, d, currentRoom) ? z : nextZ;
     return { x: steppedX, z: steppedZ };
-  };
-
-  const holdDir = (x: number, z: number) => {
-    touch.current = { x, z };
   };
 
   useFrame((_, delta) => {
@@ -367,9 +520,9 @@ export function CellarWatchGame() {
       tryAttack();
     }
 
-    const axisX = clamp((keys.moveRight ? 1 : 0) - (keys.moveLeft ? 1 : 0) + touch.current.x, -1, 1);
-    const axisZ = clamp((keys.moveBackward ? 1 : 0) - (keys.moveForward ? 1 : 0) + touch.current.z, -1, 1);
-    if (axisX !== 0 || axisZ !== 0) {
+    const axisX = clamp((keys.moveRight ? 1 : 0) - (keys.moveLeft ? 1 : 0) + stick.current.x, -1, 1);
+    const axisZ = clamp((keys.moveBackward ? 1 : 0) - (keys.moveForward ? 1 : 0) - stick.current.y, -1, 1);
+    if (Math.hypot(axisX, axisZ) > 0.08) {
       facing.current = Math.atan2(axisX, axisZ);
       const moved = moveBody(playerX.current, playerZ.current, axisX * SPEED * dt, axisZ * SPEED * dt);
       playerX.current = moved.x;
@@ -389,43 +542,139 @@ export function CellarWatchGame() {
           dirZ = playerZ.current - enemy.z;
           speed = 1.25;
         }
-      } else {
-        const path = SENTRY_PATHS[enemy.path];
-        const sees = playerDist < 2.5;
-        if (sees) {
+      } else if (enemy.kind === "sentry") {
+        if (playerDist < 2.5) {
           dirX = playerX.current - enemy.x;
           dirZ = playerZ.current - enemy.z;
           speed = 1.55;
         } else {
-          const tx = enemy.towardB ? path.bx : path.ax;
-          const tz = enemy.towardB ? path.bz : path.az;
+          const tx = enemy.towardB ? enemy.bx : enemy.ax;
+          const tz = enemy.towardB ? enemy.bz : enemy.az;
           dirX = tx - enemy.x;
           dirZ = tz - enemy.z;
           speed = 1.05;
           if (dist(enemy.x, enemy.z, tx, tz) < 0.12) enemy.towardB = !enemy.towardB;
+        }
+      } else if (enemy.kind === "spitter") {
+        enemy.shootCool = Math.max(0, enemy.shootCool - dt);
+        if (playerDist < 4.6) {
+          enemy.facing = Math.atan2(playerX.current - enemy.x, playerZ.current - enemy.z);
+        }
+        if (playerDist < 1.15) {
+          dirX = enemy.x - playerX.current;
+          dirZ = enemy.z - playerZ.current;
+          speed = 1.15;
+        } else if (playerDist > 3.3) {
+          dirX = playerX.current - enemy.x;
+          dirZ = playerZ.current - enemy.z;
+          speed = 0.95;
+        }
+        if (playerDist <= SPIT_RANGE && playerDist > 0.4 && enemy.shootCool <= 0) {
+          enemy.shootCool = SPIT_COOLDOWN;
+          const len = playerDist || 1;
+          const ux = (playerX.current - enemy.x) / len;
+          const uz = (playerZ.current - enemy.z) / len;
+          projectiles.current.push({
+            id: nextProjectileId.current,
+            x: enemy.x + ux * 0.35,
+            z: enemy.z + uz * 0.35,
+            vx: ux * SPIT_SPEED,
+            vz: uz * SPIT_SPEED,
+            life: 1.6,
+            alive: true,
+          });
+          nextProjectileId.current += 1;
+        }
+      } else if (enemy.kind === "dasher") {
+        const toPlayerX = playerX.current - enemy.x;
+        const toPlayerZ = playerZ.current - enemy.z;
+        if (enemy.dashPhase === 0) {
+          enemy.dashTimer = Math.max(0, enemy.dashTimer - dt);
+          if (playerDist < 3.4) {
+            enemy.facing = Math.atan2(toPlayerX, toPlayerZ);
+            if (enemy.dashTimer <= 0) {
+              enemy.dashPhase = 1;
+              enemy.dashTimer = 0.45;
+            }
+          }
+        } else if (enemy.dashPhase === 1) {
+          enemy.facing = Math.atan2(toPlayerX, toPlayerZ);
+          enemy.dashTimer -= dt;
+          if (enemy.dashTimer <= 0) {
+            enemy.dashPhase = 2;
+            enemy.dashTimer = 0.32;
+            enemy.dashX = Math.sin(enemy.facing);
+            enemy.dashZ = Math.cos(enemy.facing);
+          }
+        } else {
+          dirX = enemy.dashX;
+          dirZ = enemy.dashZ;
+          speed = 5.6;
+          enemy.dashTimer -= dt;
+          if (enemy.dashTimer <= 0) {
+            enemy.dashPhase = 0;
+            enemy.dashTimer = 1.1;
+          }
+        }
+      } else {
+        if (playerDist < 4.6) {
+          dirX = playerX.current - enemy.x;
+          dirZ = playerZ.current - enemy.z;
+          speed = 1.0;
         }
       }
 
       const len = Math.hypot(dirX, dirZ);
       if (len > 0.001 && speed > 0) {
         enemy.facing = Math.atan2(dirX, dirZ);
-        const moved = moveBody(enemy.x, enemy.z, (dirX / len) * speed * dt, (dirZ / len) * speed * dt, 0.42, 0.42);
+        const size = enemySize(enemy.kind);
+        const moved = moveBody(enemy.x, enemy.z, (dirX / len) * speed * dt, (dirZ / len) * speed * dt, size, size);
         enemy.x = moved.x;
         enemy.z = moved.z;
       }
 
-      if (near(enemy.x, enemy.z, playerX.current, playerZ.current, 0.48)) hurtPlayer();
+      if (near(enemy.x, enemy.z, playerX.current, playerZ.current, enemyTouchRange(enemy.kind))) hurtPlayer();
     }
 
     if (!playingRef.current) return;
 
-    if (stairsOpen.current && near(playerX.current, playerZ.current, STAIRS.x, STAIRS.z, 0.7)) {
-      if (floorRef.current >= FLOORS.length - 1) {
+    const currentRoom = roomRef.current;
+    for (const shot of projectiles.current) {
+      if (!shot.alive) continue;
+      shot.life -= dt;
+      if (shot.life <= 0) {
+        shot.alive = false;
+        continue;
+      }
+      const nextX = shot.x + shot.vx * dt;
+      const nextZ = shot.z + shot.vz * dt;
+      if (
+        nextX < currentRoom.minX ||
+        nextX > currentRoom.maxX ||
+        nextZ < currentRoom.minZ ||
+        nextZ > currentRoom.maxZ ||
+        hitsBlock(nextX, nextZ, 0.16, 0.16, currentRoom)
+      ) {
+        shot.alive = false;
+        continue;
+      }
+      shot.x = nextX;
+      shot.z = nextZ;
+      if (dist(shot.x, shot.z, playerX.current, playerZ.current) < 0.34) {
+        shot.alive = false;
+        hurtPlayer();
+      }
+    }
+
+    if (!playingRef.current) return;
+
+    if (stairsOpen.current && near(playerX.current, playerZ.current, currentRoom.stairs.x, currentRoom.stairs.z, 0.7)) {
+      if (floorRef.current >= ROOMS.length - 1) {
         addScore(3);
         endRun(true);
         return;
       }
-      showSnackbar(`Floor ${floorRef.current + 2}. Health stays with you`);
+      showSnackbar(`Floor ${floorRef.current + 2}: ${ROOMS[floorRef.current + 1].name}. Health stays with you`);
       loadFloor(floorRef.current + 1);
       return;
     }
@@ -460,63 +709,15 @@ export function CellarWatchGame() {
     setHud(
       <div className={styles.hud}>
         <div className={styles.health}>Health {toScore(health)}</div>
-        <div className={styles.floor}>Floor {floor} / 3</div>
+        <div className={styles.floor}>Floor {floor} / {ROOMS.length}</div>
+        <div className={styles.roomName}>{room.name}</div>
         <div className={styles.score}>{toScore(score)}</div>
         {best > 0 && <div className={styles.best}>{toScore(best)}</div>}
-        <div className={styles.pad}>
-          <button
-            className={styles.up}
-            type="button"
-            aria-label="Walk up"
-            onPointerDown={(event) => {
-              holdDir(0, -1);
-              event.currentTarget.setPointerCapture(event.pointerId);
-            }}
-            onPointerUp={() => holdDir(0, 0)}
-            onPointerCancel={() => holdDir(0, 0)}
-          >
-            ↑
-          </button>
-          <button
-            className={styles.left}
-            type="button"
-            aria-label="Walk left"
-            onPointerDown={(event) => {
-              holdDir(-1, 0);
-              event.currentTarget.setPointerCapture(event.pointerId);
-            }}
-            onPointerUp={() => holdDir(0, 0)}
-            onPointerCancel={() => holdDir(0, 0)}
-          >
-            ←
-          </button>
-          <button
-            className={styles.right}
-            type="button"
-            aria-label="Walk right"
-            onPointerDown={(event) => {
-              holdDir(1, 0);
-              event.currentTarget.setPointerCapture(event.pointerId);
-            }}
-            onPointerUp={() => holdDir(0, 0)}
-            onPointerCancel={() => holdDir(0, 0)}
-          >
-            →
-          </button>
-          <button
-            className={styles.down}
-            type="button"
-            aria-label="Walk down"
-            onPointerDown={(event) => {
-              holdDir(0, 1);
-              event.currentTarget.setPointerCapture(event.pointerId);
-            }}
-            onPointerUp={() => holdDir(0, 0)}
-            onPointerCancel={() => holdDir(0, 0)}
-          >
-            ↓
-          </button>
-        </div>
+        <TouchJoystick
+          onMove={(x, y) => {
+            stick.current = { x, y };
+          }}
+        />
         <button
           className={styles.attack}
           type="button"
@@ -532,49 +733,66 @@ export function CellarWatchGame() {
     );
 
     return () => setHud(null);
-  }, [best, floor, health, over, playing, score, setHud, won]);
+  }, [best, floor, health, over, playing, room, score, setHud, won]);
+
+  const roomW = room.maxX - room.minX;
+  const roomD = room.maxZ - room.minZ;
+  const centerX = (room.minX + room.maxX) / 2;
+  const centerZ = (room.minZ + room.maxZ) / 2;
 
   return (
     <>
-      <CellarCamera phase={phase} />
-      <SolidBox args={[8.2, 0.16, 7.2]} color="#efe6d6" position={[0, -0.08, 0]} />
-      <SolidBox args={[8.2, 1.4, 0.2]} color="#cfd5dc" position={[0, 0.7, -3.55]} />
+      <CellarCamera phase={phase} room={room} />
+      <SolidBox args={[roomW + 1.2, 0.16, roomD + 1.2]} color={room.floorColor} position={[centerX, -0.08, centerZ]} />
+      <SolidBox args={[roomW + 1.2, 1.4, 0.2]} color={room.wallColor} position={[centerX, 0.7, room.minZ - 0.55]} />
       <SolidBox
-        args={[8.2, 1.4, 0.2]}
-        color="#cfd5dc"
-        position={[0, 0.7, 3.55]}
+        args={[roomW + 1.2, 1.4, 0.2]}
+        color={room.wallColor}
+        position={[centerX, 0.7, room.maxZ + 0.55]}
         opacity={0.45}
         castShadow={false}
       />
-      <SolidBox args={[0.2, 1.4, 7.2]} color="#cfd5dc" position={[-4.05, 0.7, 0]} />
-      <SolidBox args={[0.2, 1.4, 7.2]} color="#cfd5dc" position={[4.05, 0.7, 0]} />
-      {BLOCKS.map((block) => (
+      <SolidBox args={[0.2, 1.4, roomD + 1.2]} color={room.wallColor} position={[room.minX - 0.55, 0.7, centerZ]} />
+      <SolidBox args={[0.2, 1.4, roomD + 1.2]} color={room.wallColor} position={[room.maxX + 0.55, 0.7, centerZ]} />
+      {room.blocks.map((block) => (
         <SolidBox
           key={`${block.x}-${block.z}`}
           args={[block.w, 0.9, block.d]}
-          color="#b0bec5"
+          color={room.blockColor}
           position={[block.x, 0.45, block.z]}
         />
       ))}
       <SolidBox
         args={[1.3, 0.08, 0.7]}
         color={openStairs ? "#7dce82" : "#78909c"}
-        position={[STAIRS.x, 0.04, STAIRS.z]}
+        position={[room.stairs.x, 0.04, room.stairs.z]}
       />
-      <Clerk x={CLERK.x} z={CLERK.z} />
-      <Warden x={WARDEN.x} z={WARDEN.z} />
+      <Clerk x={room.clerk.x} z={room.clerk.z} />
+      <Warden x={room.warden.x} z={room.warden.z} />
       {enemyDraw.map((enemy) => {
         if (!enemy.alive) return null;
         if (enemy.kind === "crawler") {
           return <Crawler key={enemy.id} x={enemy.x} z={enemy.z} facing={enemy.facing} />;
         }
+        if (enemy.kind === "spitter") {
+          return <Spitter key={enemy.id} x={enemy.x} z={enemy.z} facing={enemy.facing} />;
+        }
+        if (enemy.kind === "dasher") {
+          return <Dasher key={enemy.id} x={enemy.x} z={enemy.z} facing={enemy.facing} />;
+        }
+        if (enemy.kind === "brute") {
+          return <Brute key={enemy.id} x={enemy.x} z={enemy.z} facing={enemy.facing} />;
+        }
         return <Sentry key={enemy.id} x={enemy.x} z={enemy.z} facing={enemy.facing} />;
       })}
+      {projectileDraw.map((shot) => (
+        <SolidBox key={shot.id} args={[0.18, 0.18, 0.18]} color="#b39ddb" position={[shot.x, 0.45, shot.z]} castShadow={false} />
+      ))}
       <Wren x={draw.x} z={draw.z} facing={draw.facing} flash={flash && phase === "play"} />
       <Text
         color="#123"
         fontSize={0.18}
-        position={[CLERK.x, 1.15, CLERK.z]}
+        position={[room.clerk.x, 1.15, room.clerk.z]}
         anchorX="center"
       >
         CLERK
@@ -582,7 +800,7 @@ export function CellarWatchGame() {
       <Text
         color="#123"
         fontSize={0.18}
-        position={[WARDEN.x, 1.2, WARDEN.z]}
+        position={[room.warden.x, 1.2, room.warden.z]}
         anchorX="center"
       >
         WARDEN
@@ -614,7 +832,7 @@ export function CellarWatchGame() {
             rotation={[-Math.PI / 2, 0, 0]}
             anchorX="center"
           >
-            {"Clear each cellar floor.\nAttack crawlers and sentries.\nThe clerk heals for 2 score."}
+            {"Clear each cellar floor.\nAttack crawlers, sentries, dashers,\nspitters and the brute.\nBlocks stop spitter shots. The clerk heals for 2 score."}
           </Text>
         </>
       )}

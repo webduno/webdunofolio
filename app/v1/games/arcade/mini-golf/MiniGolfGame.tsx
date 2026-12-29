@@ -1,19 +1,20 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
 import { Plane, Raycaster, Vector2, Vector3, type Mesh, type PerspectiveCamera } from "three";
+import type { OrbitControls as OrbitControlsImpl } from "three/examples/jsm/controls/OrbitControls.js";
 import { clamp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
-import { AimDots, Course, type Aim } from "./MiniGolfActors";
+import { AimDots, Course, SceneTheme, type Aim } from "./MiniGolfActors";
 import {
   BALL,
   BALL_R,
-  HOLES,
+  COURSES,
   MAX_EXTRA_STROKES,
   ballFits,
   ballTouches,
@@ -40,31 +41,57 @@ const SINK_TIME = 0.5;
 const HOLE_DELAY = 1.6;
 const GROUND = new Plane(new Vector3(0, 1, 0), 0);
 const PLAY_PITCH = (62 * Math.PI) / 180;
-const ORBIT_DRAG = 0.008;
 const ORBIT_SPEED = 1.8;
 
 type Phase = "start" | "play" | "over";
 type BallState = { x: number; z: number; vx: number; vz: number; moving: boolean; sunk: boolean };
-type View = {
-  position: [number, number, number];
-  look: [number, number, number];
-  fov: number;
-};
 
 function teeBall(hole: Hole): BallState {
   return { x: hole.tee[0], z: hole.tee[1], vx: 0, vz: 0, moving: false, sunk: false };
 }
 
-// Steps the camera back along its view line until every hole corner fits, then tilts the
-// view so the hole sits in the screen area below the HUD text.
-function fitPlayView(hole: Hole, aspect: number, fov: number, yaw: number) {
+const SAVE_KEY = "minigolf-save-v1";
+
+type CourseSave = { best: number; completed: number };
+type SaveData = { courses: Record<string, CourseSave> };
+
+function emptySave(): SaveData {
+  return { courses: Object.fromEntries(COURSES.map((course) => [course.id, { best: 0, completed: 0 }])) };
+}
+
+function loadSave(): SaveData {
+  const save = emptySave();
+  if (typeof window === "undefined") return save;
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return save;
+    const parsed = JSON.parse(raw) as Partial<SaveData>;
+    for (const course of COURSES) {
+      const entry = parsed.courses?.[course.id];
+      if (entry && typeof entry.best === "number" && typeof entry.completed === "number") {
+        save.courses[course.id] = { best: entry.best, completed: entry.completed };
+      }
+    }
+  } catch {
+    // Corrupt save data; fall back to defaults.
+  }
+  return save;
+}
+
+function persistSave(save: SaveData) {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(save));
+  } catch {
+    // Storage unavailable; ignore.
+  }
+}
+
+// Distance at which the whole hole fits, used only to frame the camera on hole load.
+// Zooming and rotating afterwards are left to OrbitControls.
+function playDistance(hole: Hole, aspect: number, fov: number) {
   const { minX, maxX, minZ, maxZ } = holeBounds(hole);
   const center = new Vector3((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
-  const back = new Vector3(
-    -Math.cos(PLAY_PITCH) * Math.sin(yaw),
-    Math.sin(PLAY_PITCH),
-    -Math.cos(PLAY_PITCH) * Math.cos(yaw)
-  );
+  const back = new Vector3(0, Math.sin(PLAY_PITCH), -Math.cos(PLAY_PITCH));
   const forward = back.clone().negate();
   const right = new Vector3().crossVectors(forward, new Vector3(0, 1, 0)).normalize();
   const up = new Vector3().crossVectors(right, forward);
@@ -80,7 +107,6 @@ function fitPlayView(hole: Hole, aspect: number, fov: number, yaw: number) {
   ];
   const offset = new Vector3();
   let distance = 4;
-  let tilt = 0;
 
   for (; distance < 80; distance += 0.25) {
     const position = center.clone().addScaledVector(back, distance);
@@ -95,103 +121,83 @@ function fitPlayView(hole: Hole, aspect: number, fov: number, yaw: number) {
       return depth > 0 && Math.abs(offset.dot(right) / depth) <= tanX;
     });
     if (!wideFits || high - low > topAngle + bottomAngle) continue;
-    tilt = (high + low) / 2 - (topAngle - bottomAngle) / 2;
     break;
   }
 
-  const position = center.clone().addScaledVector(back, distance);
-  const view = forward.clone().multiplyScalar(Math.cos(tilt)).addScaledVector(up, Math.sin(tilt));
-  const look = position.clone().addScaledVector(view, -position.y / view.y);
-  return { position, look, distance };
+  return distance;
 }
 
-function cameraView(phase: Phase, hole: Hole, aspect: number, yaw: number): View {
-  const mobile = aspect < 0.8;
-  const fov = mobile ? 62 : 50;
-  const { minX, maxX, minZ, maxZ } = holeBounds(hole);
-  const centerX = (minX + maxX) / 2;
-  const centerZ = (minZ + maxZ) / 2;
-  const play = fitPlayView(hole, aspect, fov, phase === "play" ? yaw : 0);
-  const distance = play.distance;
-
-  if (phase === "start") {
-    return mobile
-      ? { position: [-3.2, 9, -9], look: [-0.8, 0, 3.6], fov }
-      : { position: [-6, 4.5, -5], look: [-0.8, 0, 3], fov };
-  }
-
-  if (phase === "play") {
-    return {
-      position: [play.position.x, play.position.y, play.position.z],
-      look: [play.look.x, play.look.y, play.look.z],
-      fov,
-    };
-  }
-
-  return {
-    position: [centerX + distance * 0.5, distance * 0.7, centerZ + distance * 0.6],
-    look: [centerX, 0, centerZ],
-    fov,
-  };
-}
-
+// Keeps the OrbitControls target on the ball. The camera is shifted by the same
+// delta as the target, so the player's zoom distance and angle are never touched.
+// Frames the hole once per hole load, then leaves the camera alone.
 function GolfCamera({
   phase,
   hole,
-  yawRef,
   turnRef,
+  ballRef,
+  resetRef,
 }: {
   phase: Phase;
   hole: Hole;
-  yawRef: RefObject<number>;
   turnRef: RefObject<number>;
+  ballRef: RefObject<BallState>;
+  resetRef: RefObject<number>;
 }) {
-  const camera = useThree((state) => state.camera) as PerspectiveCamera;
   const aspect = useThree((state) => state.size.width / state.size.height);
-  const look = useRef(new Vector3(0, 0, 3));
-  const fitted = useRef<{ yaw: number; view: View } | null>(null);
-  const base = useMemo(() => ({ phase, hole, aspect }), [phase, hole, aspect]);
-  const fittedBase = useRef(base);
+  const framed = useRef(-1);
+  const lastTarget = useRef(new Vector3(0, 0, 3));
+  const delta = useRef(new Vector3());
 
-  // R3F cameras are updated in place inside useFrame.
-  // eslint-disable-next-line react-hooks/immutability
-  useFrame((_, delta) => {
+  useFrame((state) => {
+    if (phase === "start") {
+      framed.current = -1;
+      return;
+    }
+    const controls = state.controls as OrbitControlsImpl | null;
+    if (!controls) return;
+    const camera = state.camera as PerspectiveCamera;
+    const ballState = ballRef.current;
+    if (framed.current !== resetRef.current) {
+      framed.current = resetRef.current;
+      const fov = aspect < 0.8 ? 62 : 50;
+      const distance = playDistance(hole, aspect, fov);
+      const back = new Vector3(0, Math.sin(PLAY_PITCH), -Math.cos(PLAY_PITCH));
+      controls.target.set(ballState.x, 0, ballState.z);
+      camera.position.set(ballState.x, 0, ballState.z).addScaledVector(back, distance);
+      camera.fov += (fov - camera.fov) * 0.08;
+      camera.updateProjectionMatrix();
+      lastTarget.current.copy(controls.target);
+      return;
+    }
     if (phase === "play" && turnRef.current !== 0) {
-      yawRef.current += turnRef.current * ORBIT_SPEED * Math.min(delta, 1 / 30);
+      controls.autoRotate = true;
+      controls.autoRotateSpeed = turnRef.current * ORBIT_SPEED;
+    } else if (controls.autoRotate) {
+      controls.autoRotate = false;
     }
-    if (!fitted.current || fitted.current.yaw !== yawRef.current || fittedBase.current !== base) {
-      fittedBase.current = base;
-      fitted.current = { yaw: yawRef.current, view: cameraView(phase, hole, aspect, yawRef.current) };
+    delta.current.subVectors(new Vector3(ballState.x, 0, ballState.z), lastTarget.current);
+    if (delta.current.lengthSq() > 0) {
+      controls.target.add(delta.current);
+      camera.position.add(delta.current);
+      lastTarget.current.copy(controls.target);
     }
-    const view = fitted.current.view;
-    // eslint-disable-next-line react-hooks/immutability
-    camera.fov += (view.fov - camera.fov) * 0.08;
-    // eslint-disable-next-line react-hooks/immutability
-    camera.position.x += (view.position[0] - camera.position.x) * 0.08;
-    camera.position.y += (view.position[1] - camera.position.y) * 0.08;
-    camera.position.z += (view.position[2] - camera.position.z) * 0.08;
-    look.current.x += (view.look[0] - look.current.x) * 0.08;
-    look.current.y += (view.look[1] - look.current.y) * 0.08;
-    look.current.z += (view.look[2] - look.current.z) * 0.08;
-    camera.lookAt(look.current);
-    camera.updateProjectionMatrix();
   });
 
   return null;
 }
 
 export function MiniGolfGame() {
-  const { playSoundEffect, showSnackbar } = useGameCore();
+  const { playSoundEffect, setOrbitLocked, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const getThree = useThree((state) => state.get);
   const ballMesh = useRef<Mesh>(null);
-  const ball = useRef<BallState>(teeBall(HOLES[0]));
-  const shotFrom = useRef({ x: HOLES[0].tee[0], z: HOLES[0].tee[1] });
+  const ball = useRef<BallState>(teeBall(COURSES[0].holes[0]));
+  const shotFrom = useRef({ x: COURSES[0].holes[0].tee[0], z: COURSES[0].holes[0].tee[1] });
   const aim = useRef<Aim>({ active: false, dirX: 0, dirZ: 1, power: 0 });
   const dragStart = useRef<{ x: number; z: number } | null>(null);
-  const yaw = useRef(0);
   const turn = useRef(0);
-  const orbitFrom = useRef<number | null>(null);
+  const cameraReset = useRef(0);
+  const shootModeRef = useRef(false);
   const time = useRef(0);
   const sinkTimer = useRef(0);
   const holeTimer = useRef(0);
@@ -205,22 +211,59 @@ export function MiniGolfGame() {
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [gameOver, setGameOver] = useState(false);
+  const [shootMode, setShootMode] = useState(false);
+  const [courseIndex, setCourseIndex] = useState(0);
+  const [save, setSave] = useState<SaveData>(() => loadSave());
+  const courseRef = useRef(0);
+  const course = COURSES[courseIndex];
+  const holes = course.holes;
+  const saveRef = useRef(save);
+  const totalCompleted = COURSES.reduce((sum, entry) => sum + (save.courses[entry.id]?.completed ?? 0), 0);
+  const isUnlocked = (entry: (typeof COURSES)[number]) =>
+    entry.unlockAfter === undefined || totalCompleted >= entry.unlockAfter;
   const phase: Phase = gameOver ? "over" : playing ? "play" : "start";
-  const hole = HOLES[holeIndex];
+  const hole = holes[holeIndex];
+
+  const applySave = (next: SaveData) => {
+    saveRef.current = next;
+    setSave(next);
+    persistSave(next);
+  };
 
   const loadHole = (index: number) => {
-    const next = HOLES[index];
+    const next = COURSES[courseRef.current].holes[index];
     holeRef.current = index;
     ball.current = teeBall(next);
     shotFrom.current = { x: next.tee[0], z: next.tee[1] };
     aim.current = { active: false, dirX: 0, dirZ: 1, power: 0 };
     dragStart.current = null;
-    yaw.current = 0;
+    cameraReset.current += 1;
+    shootModeRef.current = false;
+    setOrbitLocked(false);
     strokesRef.current = 0;
     sinkTimer.current = 0;
     holeTimer.current = 0;
+    setShootMode(false);
     setHoleIndex(index);
     setStrokes(0);
+  };
+
+  const pickCourse = (index: number) => {
+    const entry = COURSES[index];
+    if (!isUnlocked(entry)) {
+      playSoundEffect("/v1/sfx/short/badbip.wav");
+      showSnackbar(`Locked — finish ${entry.unlockAfter ?? 0} full games to unlock ${entry.name}`);
+      return;
+    }
+    courseRef.current = index;
+    setCourseIndex(index);
+    setBest(saveRef.current.courses[entry.id]?.best ?? 0);
+    ball.current = teeBall(entry.holes[0]);
+    shotFrom.current = { x: entry.holes[0].tee[0], z: entry.holes[0].tee[1] };
+    setHoleIndex(0);
+    setStrokes(0);
+    setScore(0);
+    showSnackbar(entry.name, 1800);
   };
 
   const handleStart = (event: { stopPropagation: () => void }) => {
@@ -230,23 +273,43 @@ export function MiniGolfGame() {
       showSnackbar("Game is already in progress!");
       return;
     }
+    if (!isUnlocked(course)) {
+      playSoundEffect("/v1/sfx/short/badbip.wav");
+      showSnackbar(`Locked — finish ${course.unlockAfter ?? 0} full games to unlock ${course.name}`);
+      return;
+    }
     startGame();
   };
 
   const startGame = () => {
     scoreRef.current = 0;
     playingRef.current = true;
+    shootModeRef.current = false;
+    setOrbitLocked(false);
     loadHole(0);
     setScore(0);
     setGameOver(false);
     setPlaying(true);
-    showSnackbar("Drag back to putt. Right-drag or A/D to rotate", 3200);
+    showSnackbar("Drag to orbit, scroll to zoom. Press Shoot to aim, then drag back to putt.", 3200);
   };
 
   const endGame = () => {
     playingRef.current = false;
+    shootModeRef.current = false;
+    setOrbitLocked(false);
+    setShootMode(false);
     aim.current.active = false;
-    setBest((current) => keepBest(current, scoreRef.current));
+    const finished = COURSES[courseRef.current];
+    const previous = saveRef.current.courses[finished.id] ?? { best: 0, completed: 0 };
+    const nextBest = keepBest(previous.best, scoreRef.current);
+    const nextSave: SaveData = {
+      courses: {
+        ...saveRef.current.courses,
+        [finished.id]: { best: nextBest, completed: previous.completed + 1 },
+      },
+    };
+    applySave(nextSave);
+    setBest(nextBest);
     setPlaying(false);
     setGameOver(true);
     playSoundEffect("/v1/sfx/short/badbip.wav");
@@ -254,7 +317,7 @@ export function MiniGolfGame() {
   };
 
   const finishHole = (sunk: boolean) => {
-    const current = HOLES[holeRef.current];
+    const current = COURSES[courseRef.current].holes[holeRef.current];
     const result = holeResult(strokesRef.current, current.par);
     const points = sunk ? result.points : 0;
     scoreRef.current += points;
@@ -266,6 +329,10 @@ export function MiniGolfGame() {
   const shoot = () => {
     const shot = aim.current;
     aim.current = { ...shot, active: false };
+    shootModeRef.current = false;
+    setOrbitLocked(false);
+    setShootMode(false);
+    if (!playingRef.current || ball.current.moving || ball.current.sunk) return;
     if (shot.power < MIN_POWER) return;
     const speed = shot.power * MAX_SPEED;
     shotFrom.current = { x: ball.current.x, z: ball.current.z };
@@ -275,7 +342,29 @@ export function MiniGolfGame() {
   };
 
   const canAim = () =>
-    playingRef.current && !ball.current.moving && !ball.current.sunk && holeTimer.current <= 0;
+    playingRef.current &&
+    shootModeRef.current &&
+    !ball.current.moving &&
+    !ball.current.sunk &&
+    holeTimer.current <= 0;
+
+  const toggleShootMode = () => {
+    if (!playingRef.current) return;
+    if (ball.current.moving || ball.current.sunk || holeTimer.current > 0) {
+      showSnackbar("Wait for the ball to stop");
+      return;
+    }
+    const next = !shootModeRef.current;
+    shootModeRef.current = next;
+    setShootMode(next);
+    setOrbitLocked(next);
+    if (!next) {
+      aim.current.active = false;
+      dragStart.current = null;
+    } else {
+      showSnackbar("Shoot mode: drag back to aim, release to putt", 2000);
+    }
+  };
 
   useEffect(() => {
     const raycaster = new Raycaster();
@@ -296,20 +385,16 @@ export function MiniGolfGame() {
 
     const handleDown = (event: PointerEvent) => {
       if (!(event.target instanceof HTMLCanvasElement)) return;
-      if (event.button === 2) {
-        if (playingRef.current) orbitFrom.current = event.clientX;
-        return;
-      }
       if (!canAim()) return;
+      try {
+        event.target.setPointerCapture(event.pointerId);
+      } catch {
+        // Pointer already released; window listeners below still track the drag.
+      }
       dragStart.current = groundPoint(event);
     };
 
     const handleMove = (event: PointerEvent) => {
-      if (orbitFrom.current !== null) {
-        yaw.current -= (event.clientX - orbitFrom.current) * ORBIT_DRAG;
-        orbitFrom.current = event.clientX;
-        return;
-      }
       const start = dragStart.current;
       if (!start || !canAim()) return;
       const now = groundPoint(event);
@@ -327,7 +412,6 @@ export function MiniGolfGame() {
     };
 
     const handleUp = () => {
-      orbitFrom.current = null;
       if (!dragStart.current) return;
       dragStart.current = null;
       if (!canAim()) return;
@@ -398,7 +482,7 @@ export function MiniGolfGame() {
   };
 
   const rollBall = (dt: number) => {
-    const current = HOLES[holeRef.current];
+    const current = COURSES[courseRef.current].holes[holeRef.current];
     const state = ball.current;
     const speed = Math.hypot(state.vx, state.vz);
     const steps = Math.max(1, Math.ceil((speed * dt) / SUB_STEP));
@@ -458,7 +542,7 @@ export function MiniGolfGame() {
       if (holeTimer.current > 0) {
         holeTimer.current -= dt;
         if (holeTimer.current <= 0) {
-          if (holeRef.current >= HOLES.length - 1) endGame();
+          if (holeRef.current >= COURSES[courseRef.current].holes.length - 1) endGame();
           else loadHole(holeRef.current + 1);
         }
       } else if (ball.current.sunk && sinkTimer.current > 0) {
@@ -483,7 +567,7 @@ export function MiniGolfGame() {
           style={{ backdropFilter: "blur(2px)", WebkitBackdropFilter: "blur(2px)" }}
         >
           <p className={styles.gameOverTitle}>Course complete</p>
-          <p className={styles.gameOverCopy}>Points over {HOLES.length} holes</p>
+          <p className={styles.gameOverCopy}>Points over {holes.length} holes</p>
           <p className={styles.gameOverScore}>{toScore(score)}</p>
           {best > 0 && <p className={styles.gameOverBest}>{toScore(best)}</p>}
           <button className={styles.restart} type="button" onClick={startGame}>
@@ -503,10 +587,18 @@ export function MiniGolfGame() {
           {best > 0 && <div className="game-hud-best">{toScore(best)}</div>}
         </div>
         <div className={styles.hole}>
-          Hole {holeIndex + 1}/{HOLES.length} · Par {hole.par}
+          Hole {holeIndex + 1}/{holes.length} · Par {hole.par}
         </div>
         <div className={styles.holeName}>{hole.name}</div>
         <div className={styles.strokes}>Strokes {strokes}</div>
+        <button
+          className={`${styles.shootToggle} ${shootMode ? styles.shootToggleActive : ""}`}
+          type="button"
+          aria-pressed={shootMode}
+          onClick={toggleShootMode}
+        >
+          {shootMode ? "Cancel" : "Shoot"}
+        </button>
         <div className={styles.orbit}>
           {[-1, 1].map((direction) => (
             <button
@@ -535,14 +627,53 @@ export function MiniGolfGame() {
       </div>
     );
     return () => setHud(null);
-  }, [best, gameOver, hole, holeIndex, playing, score, setHud, strokes]);
+  }, [best, gameOver, hole, holeIndex, holes.length, playing, score, setHud, shootMode, strokes]);
+
+  useLayoutEffect(() => {
+    if (playing || gameOver) return;
+    setHud(
+      <div className={styles.coursePicker}>
+        <p className={styles.coursePickerTitle}>Choose a course</p>
+        <div className={styles.courseRow}>
+          {COURSES.map((entry, index) => {
+            const unlocked = isUnlocked(entry);
+            const entrySave = save.courses[entry.id];
+            return (
+              <button
+                key={entry.id}
+                className={`${styles.courseCard} ${index === courseIndex ? styles.courseCardActive : ""}`}
+                type="button"
+                aria-pressed={index === courseIndex}
+                onClick={() => pickCourse(index)}
+              >
+                <span className={styles.courseName}>{unlocked ? entry.name : `🔒 ${entry.name}`}</span>
+                <span className={styles.courseTagline}>{entry.tagline}</span>
+                {unlocked ? (
+                  <span className={styles.courseMeta}>
+                    Best: {entrySave ? toScore(entrySave.best) : "—"} · Games: {entrySave?.completed ?? 0}
+                  </span>
+                ) : (
+                  <span className={styles.courseMeta}>
+                    Finish {entry.unlockAfter} full games to unlock ({totalCompleted}/{entry.unlockAfter})
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <p className={styles.coursePickerHint}>Then click the blue button to play</p>
+      </div>
+    );
+    return () => setHud(null);
+  }, [courseIndex, gameOver, playing, save, totalCompleted]);
 
   return (
     <>
       {phase === "start" ? <GameHud score={0} best={best} playing={false} prompt="Golf" /> : null}
-      <GolfCamera phase={phase} hole={hole} yawRef={yaw} turnRef={turn} />
-      <SolidBox args={[60, 0.2, 60]} color="#eef3f8" position={[0, -0.2, 6]} castShadow={false} />
-      <Course key={holeIndex} hole={hole} time={time} />
+      <SceneTheme theme={course.theme} />
+      <GolfCamera phase={phase} hole={hole} turnRef={turn} ballRef={ball} resetRef={cameraReset} />
+      <SolidBox args={[60, 0.2, 60]} color={course.theme.ground} position={[0, -0.2, 6]} castShadow={false} />
+      <Course key={`${courseIndex}-${holeIndex}`} hole={hole} time={time} theme={course.theme} />
       <SolidBox
         ref={ballMesh}
         args={[BALL, BALL, BALL]}

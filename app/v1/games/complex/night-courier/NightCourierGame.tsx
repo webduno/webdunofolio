@@ -17,17 +17,18 @@ import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import { Town, VanBody } from "./NightCourierActors";
 import {
   DEPOT_RADIUS,
-  DOORS,
+  DISTRICTS,
   DOOR_REACH,
   PLAYER_R,
-  TOWN,
-  blocksCamera,
+  blocksCameraIn,
   bodyBox,
-  hitsBuilding,
+  districtForScore,
+  hitsBuildingIn,
   startVans,
   vanBox,
   vanPlace,
   vanYaw,
+  type District,
   type Van,
 } from "./nightCourierWorld";
 import styles from "./night-courier.module.css";
@@ -39,8 +40,7 @@ const SAFE_TIME = 1.2;
 const LOOK_SPEED = 0.006;
 const FOLLOW_TURN = 2.4;
 const QUOTA_STEP = 5;
-const START_VANS = startVans();
-const PLAYER_START = { x: 0, z: -0.5 };
+const PLAYER_START = DISTRICTS[0].start;
 
 type Phase = "start" | "play" | "over";
 type View = {
@@ -55,8 +55,8 @@ const IDLE_VIEWS: Record<"start" | "over", { desktop: View; mobile: View }> = {
     mobile: { position: [0, 7.5, 4.2], look: [0, 0, 0.5], fov: 64 },
   },
   over: {
-    desktop: { position: [11, 12, 11], look: [0, 0, 0], fov: 52 },
-    mobile: { position: [14, 18, 14], look: [0, 0, 0], fov: 64 },
+    desktop: { position: [22, 24, 22], look: [0, 0, 0], fov: 54 },
+    mobile: { position: [28, 36, 28], look: [0, 0, 0], fov: 66 },
   },
 };
 
@@ -96,9 +96,11 @@ function NightIdleCamera({ phase }: { phase: "start" | "over" }) {
 function NightPlayCamera({
   target,
   yaw,
+  district,
 }: {
   target: { current: { x: number; z: number } };
   yaw: { current: number };
+  district: District;
 }) {
   const [mobile, setMobile] = useState(false);
 
@@ -117,7 +119,7 @@ function NightPlayCamera({
       distance={mobile ? 6.4 : 4.2}
       height={mobile ? 4 : 2.6}
       fov={mobile ? 66 : 60}
-      blocked={blocksCamera}
+      blocked={(x, z) => blocksCameraIn(x, z, district)}
     />
   );
 }
@@ -134,7 +136,8 @@ export function NightCourierGame() {
   const camYaw = useRef(Math.PI);
   const stick = useRef({ x: 0, y: 0 });
   const lookDrag = useRef<{ id: number; x: number } | null>(null);
-  const vans = useRef<Van[]>(startVans());
+  const districtRef = useRef<District>(DISTRICTS[0]);
+  const vans = useRef<Van[]>(startVans(DISTRICTS[0]));
   const carryingRef = useRef(false);
   const targetRef = useRef<number | null>(null);
   const lastDoor = useRef(-1);
@@ -150,6 +153,7 @@ export function NightCourierGame() {
   const [targetDoor, setTargetDoor] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [over, setOver] = useState(false);
+  const [district, setDistrict] = useState<District>(DISTRICTS[0]);
   const phase: Phase = over ? "over" : playing ? "play" : "start";
 
   useEffect(() => {
@@ -190,13 +194,24 @@ export function NightCourierGame() {
     startGame();
   };
 
+  const applyDistrict = (next: District) => {
+    districtRef.current = next;
+    vans.current = startVans(next);
+    carryingRef.current = false;
+    targetRef.current = null;
+    lastDoor.current = -1;
+    setCarrying(false);
+    setTargetDoor(null);
+    setDistrict(next);
+  };
+
   const startGame = () => {
     player.current = { ...PLAYER_START };
     facing.current = Math.PI;
     camYaw.current = Math.PI;
     stick.current = { x: 0, y: 0 };
     lookDrag.current = null;
-    vans.current = startVans();
+    applyDistrict(DISTRICTS[0]);
     carryingRef.current = false;
     targetRef.current = null;
     lastDoor.current = -1;
@@ -223,7 +238,9 @@ export function NightCourierGame() {
   };
 
   const pickUp = () => {
-    const options = DOORS.map((_, index) => index).filter((index) => index !== lastDoor.current);
+    const options = districtRef.current.doors
+      .map((_, index) => index)
+      .filter((index) => index !== lastDoor.current);
     const door = pick(options);
     carryingRef.current = true;
     targetRef.current = door;
@@ -233,7 +250,7 @@ export function NightCourierGame() {
   };
 
   const deliver = (door: number) => {
-    const spot = DOORS[door];
+    const spot = districtRef.current.doors[door];
     const bonus = 8 + Math.round(Math.hypot(spot.spotX, spot.spotZ) / 3);
     timeLeft.current += bonus;
     scoreRef.current += 1;
@@ -243,6 +260,13 @@ export function NightCourierGame() {
     setScore(scoreRef.current);
     setCarrying(false);
     setTargetDoor(null);
+    const nextDistrict = districtForScore(scoreRef.current);
+    if (nextDistrict.id !== districtRef.current.id) {
+      player.current = { ...nextDistrict.start };
+      applyDistrict(nextDistrict);
+      showSnackbar(`${nextDistrict.name} unlocked. New district, vans reset`);
+      return;
+    }
     if (scoreRef.current % QUOTA_STEP === 0) {
       showSnackbar(`Quota ${scoreRef.current} met. Vans speed up`);
       return;
@@ -251,11 +275,11 @@ export function NightCourierGame() {
   };
 
   const tryMove = (dx: number, dz: number) => {
-    const edge = TOWN - PLAYER_R;
-    const nextX = clamp(player.current.x + dx, -edge, edge);
-    if (!hitsBuilding(nextX, player.current.z)) player.current.x = nextX;
-    const nextZ = clamp(player.current.z + dz, -edge, edge);
-    if (!hitsBuilding(player.current.x, nextZ)) player.current.z = nextZ;
+    const districtNow = districtRef.current;
+    const nextX = clamp(player.current.x + dx, districtNow.minX + PLAYER_R, districtNow.maxX - PLAYER_R);
+    if (!hitsBuildingIn(nextX, player.current.z, districtNow)) player.current.x = nextX;
+    const nextZ = clamp(player.current.z + dz, districtNow.minZ + PLAYER_R, districtNow.maxZ - PLAYER_R);
+    if (!hitsBuildingIn(player.current.x, nextZ, districtNow)) player.current.z = nextZ;
   };
 
   const hitByVan = (van: Van) => {
@@ -300,11 +324,13 @@ export function NightCourierGame() {
     }
 
     const rush = Math.min(2, scoreRef.current * 0.15);
-    const edge = TOWN - 0.8;
+    const districtNow = districtRef.current;
     for (const van of vans.current) {
       van.pos += van.dir * (van.speed + rush) * dt;
-      if (Math.abs(van.pos) <= edge) continue;
-      van.pos = clamp(van.pos, -edge, edge);
+      const lo = van.axis === "x" ? districtNow.minX + 0.8 : districtNow.minZ + 0.8;
+      const hi = van.axis === "x" ? districtNow.maxX - 0.8 : districtNow.maxZ - 0.8;
+      if (van.pos >= lo && van.pos <= hi) continue;
+      van.pos = clamp(van.pos, lo, hi);
       van.dir *= -1;
     }
 
@@ -323,7 +349,8 @@ export function NightCourierGame() {
     }
     const door = targetRef.current;
     if (!carryingRef.current || door === null) return;
-    if (Math.hypot(x - DOORS[door].spotX, z - DOORS[door].spotZ) < DOOR_REACH) deliver(door);
+    const spot = districtRef.current.doors[door];
+    if (Math.hypot(x - spot.spotX, z - spot.spotZ) < DOOR_REACH) deliver(door);
   };
 
   useFrame((_, delta) => {
@@ -347,8 +374,9 @@ export function NightCourierGame() {
     body.visible = safeTimer.current <= 0 || Math.floor(safeTimer.current * 10) % 2 === 0;
 
     const door = targetRef.current;
-    const goalX = door === null ? 0 : DOORS[door].spotX;
-    const goalZ = door === null ? 0 : DOORS[door].spotZ;
+    const goal = door === null ? null : districtRef.current.doors[door];
+    const goalX = goal === null ? 0 : goal.spotX;
+    const goalZ = goal === null ? 0 : goal.spotZ;
     arrow.visible = playingRef.current;
     arrow.position.set(x, 2, z);
     arrow.rotation.y = Math.atan2(goalX - x, goalZ - z);
@@ -375,11 +403,16 @@ export function NightCourierGame() {
 
     if (!playing) return;
 
+    const nextDistrict = DISTRICTS.find((d) => d.unlockAt > score);
     setHud(
       <div className={styles.hud}>
         <div className={styles.time}>{toScore(seconds)}</div>
         <div className={styles.goal}>
           {carrying ? "Deliver to the green door" : "Pick up at the orange depot"}
+        </div>
+        <div className={styles.district}>
+          {district.name}
+          {nextDistrict ? ` · ${nextDistrict.name} at ${nextDistrict.unlockAt}` : ""}
         </div>
         <div className={styles.score}>{toScore(score)}</div>
         {best > 0 && <div className={styles.best}>{toScore(best)}</div>}
@@ -392,7 +425,7 @@ export function NightCourierGame() {
     );
 
     return () => setHud(null);
-  }, [best, carrying, over, playing, score, seconds, setHud]);
+  }, [best, carrying, district, over, playing, score, seconds, setHud]);
 
   return (
     <>
@@ -400,21 +433,22 @@ export function NightCourierGame() {
         <GameHud score={score} best={best} playing={playing} prompt="Deliver" />
       ) : null}
       {phase === "play" ? (
-        <NightPlayCamera target={player} yaw={camYaw} />
+        <NightPlayCamera target={player} yaw={camYaw} district={district} />
       ) : (
         <NightIdleCamera phase={phase} />
       )}
-      <Town targetDoor={phase === "play" ? targetDoor : null} />
-      {START_VANS.map((van, index) => {
+      <Town district={district} targetDoor={phase === "play" ? targetDoor : null} />
+      {district.vans.map((van, index) => {
         const place = vanPlace(van);
         return (
           <VanBody
-            key={index}
+            key={`${district.id}-${index}`}
             ref={(mesh) => {
               vanMeshes.current[index] = mesh;
             }}
             position={[place.x, 0, place.z]}
             yaw={vanYaw(van)}
+            color={district.vanColor}
           />
         );
       })}
@@ -456,7 +490,7 @@ export function NightCourierGame() {
             rotation={[-Math.PI / 2, 0, 0]}
             anchorX="center"
           >
-            {"Pick up packages at the orange depot.\nDeliver them to the green door before time runs out."}
+            {"Pick up packages at the orange depot.\nDeliver them to the green door before time runs out.\n10 deliveries unlock the Harbor Strip."}
           </Text>
         </>
       )}

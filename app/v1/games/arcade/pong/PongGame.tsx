@@ -1,17 +1,17 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
+import { Text } from "@react-three/drei";
 import { Plane, Vector3, type Mesh } from "three";
 import { clamp, keepBest, randRange } from "@/lib/v1/math/scalar.js";
 import { overlaps2 } from "@/lib/v1/math/aabb.js";
+import { Button3D } from "@/components/v1/Button3D";
 import { Cabinet } from "@/components/v1/Cabinet";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore } from "@/components/v1/GameCore";
-import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
-import styles from "./pong.module.css";
 
 const GAME_ID = "pong";
 
@@ -34,6 +34,12 @@ const DIFFICULTIES: Record<Difficulty, DifficultySettings> = {
   hard: { label: "Hard", ballSpeed: 0.0075, rivalWidth: 0.38, rivalSpeed: 0.055, rivalError: 0.12 },
 };
 const DIFFICULTY_ORDER: Difficulty[] = ["easy", "medium", "hard"];
+// Buttons lie flat on the cabinet slab (the HTML picker sat here before).
+// Cabinet children are at z=+1, so slab top is y=-1.04; buttons sit at z=0.68,
+// clear of the blue start button (ends at z=0.45).
+const DIFFICULTY_BUTTON_Y = -1.04;
+const DIFFICULTY_BUTTON_Z = 0.68;
+const DIFFICULTY_BUTTON_X = [-0.28, 0.13, 0.54];
 
 const MIN_VX = 0.012;
 const MAX_FLATNESS = 2;
@@ -78,7 +84,6 @@ function hitPaddle(ball: BallState, x: number, y: number, width = PADDLE.w) {
 
 export function PongGame() {
   const { playSoundEffect, showSnackbar, setOrbitLocked } = useGameCore();
-  const setHud = useGameHudSetter();
   const { moveLeft, moveRight } = useKeyboardControls();
   const ballMesh = useRef<Mesh>(null);
   const playerMesh = useRef<Mesh>(null);
@@ -150,37 +155,10 @@ export function PongGame() {
     showSnackbar("Game over");
   };
 
-  useLayoutEffect(() => {
-    if (playing) {
-      setHud(
-        <div className={styles.difficultyTag}>{DIFFICULTIES[difficulty].label}</div>
-      );
-      return () => setHud(null);
-    }
-
-    setHud(
-      <div className={styles.difficultyPicker} aria-label="Difficulty">
-        <span className={styles.difficultyLabel}>Difficulty</span>
-        {DIFFICULTY_ORDER.map((option) => (
-          <button
-            key={option}
-            type="button"
-            aria-pressed={option === difficulty}
-            className={`${styles.difficultyButton} ${
-              option === difficulty ? styles.difficultyButtonSelected : ""
-            }`}
-            onClick={() => {
-              difficultyRef.current = option;
-              setDifficulty(option);
-            }}
-          >
-            {DIFFICULTIES[option].label}
-          </button>
-        ))}
-      </div>
-    );
-    return () => setHud(null);
-  }, [difficulty, playing, setHud]);
+  const pickDifficulty = (option: Difficulty) => {
+    difficultyRef.current = option;
+    setDifficulty(option);
+  };
 
   useFrame((state, delta) => {
     const step = Math.min(delta, 1 / 30) * 60;
@@ -279,6 +257,45 @@ export function PongGame() {
         color="#ff0000"
         position={[0, PADDLE.y, 0]}
       />
+      {!playing && (
+        <group>
+          <Text
+            color="#456"
+            fontSize={0.08}
+            position={[-0.1, DIFFICULTY_BUTTON_Y + 0.03, 0.48]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            anchorX="center"
+            anchorY="middle"
+          >
+            DIFFICULTY
+          </Text>
+          {DIFFICULTY_ORDER.map((option, index) => (
+            <Button3D
+              key={option}
+              args={[0.38, 0.28, 0.06]}
+              position={[DIFFICULTY_BUTTON_X[index], DIFFICULTY_BUTTON_Y + 0.03, DIFFICULTY_BUTTON_Z]}
+              rotation={[-Math.PI / 2, 0, 0]}
+              color={option === difficulty ? "#0099ff" : "#fff"}
+              ink={option === difficulty ? "#fff" : "#123"}
+              label={DIFFICULTIES[option].label}
+              fontSize={0.1}
+              onPress={() => pickDifficulty(option)}
+            />
+          ))}
+        </group>
+      )}
+      {playing && (
+        <Text
+          color="#456"
+          fontSize={0.12}
+          position={[0.85, -1.02, DIFFICULTY_BUTTON_Z]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          anchorX="right"
+          anchorY="middle"
+        >
+          {DIFFICULTIES[difficulty].label.toUpperCase()}
+        </Text>
+      )}
     </Cabinet>
   );
 }

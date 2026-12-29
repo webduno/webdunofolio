@@ -6,6 +6,20 @@
   font-family: "Segoe UI", sans-serif;
 }
 
+.levelInfo {
+  position: fixed;
+  top: 52px;
+  left: 16px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #123;
+  font-size: 18px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
 .pad {
   position: fixed;
   inset: 0;

@@ -15,6 +15,7 @@ import {
   BOARD_HALF,
   SHOOTER_POS,
   SPACING,
+  TOTAL_NAMED_LEVELS,
   buildSpiralPath,
   chainBallAt,
   insertBall,
@@ -172,7 +173,13 @@ export function BallSerpentGame() {
     setBest(nextBest);
     setPhase(won ? "won" : "over");
     playSoundEffect(won ? "/v1/sfx/short/cheer.mp3" : "/v1/sfx/short/badbip.wav");
-    showSnackbar(won ? `Level ${levelRef.current} clear!` : "The serpent reached the pit!");
+    if (won && levelRef.current >= TOTAL_NAMED_LEVELS) {
+      showSnackbar(`All ${TOTAL_NAMED_LEVELS} levels cleared! Final Coil mastered`, 2600);
+    } else if (won) {
+      showSnackbar(`Level ${levelRef.current} (${levelConfig(levelRef.current).name}) clear!`, 2200);
+    } else {
+      showSnackbar("The serpent reached the pit!");
+    }
   };
 
   const handleStart = (event: { stopPropagation: () => void }) => {
@@ -497,14 +504,22 @@ export function BallSerpentGame() {
       return () => setHud(null);
     }
     if (phase === "won") {
+      const isFinal = level >= TOTAL_NAMED_LEVELS;
       setHud(
         <div className={styles.gameOver} style={{ backdropFilter: "blur(2px)", WebkitBackdropFilter: "blur(2px)" }}>
-          <p className={styles.gameOverTitle}>Level clear!</p>
-          <p className={styles.gameOverCopy}>Score {toScore(score)}</p>
+          <p className={styles.gameOverTitle}>{isFinal ? "All levels cleared!" : "Level clear!"}</p>
+          <p className={styles.gameOverCopy}>
+            Level {level} · {levelConfig(level).name} — Score {toScore(score)}
+          </p>
+          {!isFinal && (
+            <p className={styles.gameOverCopy}>
+              Next: Level {level + 1} · {levelConfig(level + 1).name}
+            </p>
+          )}
           <p className={styles.gameOverScore}>{toScore(score)}</p>
           {best > 0 && <p className={styles.gameOverBest}>Best {toScore(best)}</p>}
           <button className={styles.restart} type="button" onClick={nextLevel}>
-            Next level
+            {isFinal ? "Endless levels" : "Next level"}
           </button>
           <button className={styles.secondaryRestart} type="button" onClick={startGame}>
             Restart from level 1
@@ -524,7 +539,7 @@ export function BallSerpentGame() {
           {best > 0 && <div className="game-hud-best">{toScore(best)}</div>}
         </div>
         <div className={styles.level}>
-          Level {level}
+          Level {level} · {levelConfig(level).name}
           <span className={styles.levelTag}>{cleared} popped</span>
         </div>
         <div className={styles.progressWrap}>
@@ -560,7 +575,7 @@ export function BallSerpentGame() {
   const nextLevel = () => {
     dealLevel(levelRef.current + 1);
     setPhase("play");
-    showSnackbar(`Level ${levelRef.current}`);
+    showSnackbar(`Level ${levelRef.current}: ${levelConfig(levelRef.current).name}`);
   };
 
   const trackPoints = useMemo(() => {

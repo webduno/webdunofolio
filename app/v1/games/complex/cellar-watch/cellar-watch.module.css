@@ -8,6 +8,7 @@
 
 .health,
 .floor,
+.roomName,
 .score,
 .best {
   position: fixed;
@@ -30,6 +31,13 @@
   font-size: 14px;
 }
 
+.roomName {
+  top: 94px;
+  left: 16px;
+  color: #78909c;
+  font-size: 13px;
+}
+
 .score {
   top: 16px;
   right: 16px;
@@ -44,59 +52,17 @@
   font-size: 22px;
 }
 
-.pad {
+.attack {
   position: fixed;
-  left: 16px;
+  right: 16px;
   bottom: 18px;
   z-index: 7;
-  display: grid;
-  grid-template-columns: 58px 58px 58px;
-  grid-template-rows: 58px 58px 58px;
-  gap: 6px;
-  pointer-events: none;
-}
-
-.pad button,
-.attack {
   pointer-events: auto;
   border: 0;
   background: #0099ff;
   color: #fff;
   box-shadow: 4px 4px 0 #b4c0ce;
   touch-action: none;
-}
-
-.pad button {
-  width: 58px;
-  height: 58px;
-  font-size: 22px;
-}
-
-.up {
-  grid-column: 2;
-  grid-row: 1;
-}
-
-.left {
-  grid-column: 1;
-  grid-row: 2;
-}
-
-.right {
-  grid-column: 3;
-  grid-row: 2;
-}
-
-.down {
-  grid-column: 2;
-  grid-row: 3;
-}
-
-.attack {
-  position: fixed;
-  right: 16px;
-  bottom: 18px;
-  z-index: 7;
   min-width: 112px;
   height: 58px;
   padding: 0 16px;

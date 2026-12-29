@@ -112,15 +112,15 @@ export const V1_GAMES: V1Game[] = [
     category: "complex",
     stack: "r3f",
     href: "/v1/games/complex/dock-door",
-    parts: ["r3f-stage", "keyboard", "solid-box", "pointer"],
+    parts: ["r3f-stage", "keyboard", "solid-box", "pointer", "storage"],
     status: "playable",
   },
   {
-    id: "good-shot",
-    title: "Good Good Shot",
+    id: "tank-golf",
+    title: "Tank Golf",
     category: "arcade",
     stack: "r3f",
-    href: "/v1/games/arcade/good-shot",
+    href: "/v1/games/arcade/tank-golf",
     parts: ["r3f-stage", "keyboard", "solid-box", "pointer", "low-poly-person"],
     status: "playable",
   },
@@ -256,7 +256,7 @@ export const V1_GAMES: V1Game[] = [
     category: "runner",
     stack: "r3f",
     href: "/v1/games/runner/grapple-swing",
-    parts: ["r3f-stage", "capsule", "spawner", "keyboard", "solid-box", "pointer", "game-hud"],
+    parts: ["r3f-stage", "capsule", "spawner", "keyboard", "solid-box", "solid-cylinder", "pointer", "game-hud", "storage"],
     status: "playable",
   },
   {
@@ -309,6 +309,14 @@ export const V1_SHARED_PARTS: V1SharedPart[] = [
     summary:
       "A boxy mesh used for paddles, balls, bricks, tiles, lanes, runners, and simple props.",
     canBuild: "Arcade tables, boards, tracks, and blocky characters.",
+  },
+  {
+    id: "solid-cylinder",
+    title: "SolidCylinder",
+    group: "world",
+    summary:
+      "A cylinder mesh with the same color, shadow, and opacity props as SolidBox. Rotate it on X to face the camera as a round pickup, such as a coin.",
+    canBuild: "Coins, wheels, barrels, and any round prop that SolidBox cannot round.",
   },
   {
     id: "cabinet",

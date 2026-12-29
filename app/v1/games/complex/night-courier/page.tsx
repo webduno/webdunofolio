@@ -7,7 +7,7 @@ export const metadata = {
 
 export default function NightCourierPage() {
   return (
-    <V1PlayShell camera={{ fov: 54, position: [0, 6.5, 5.2] }} fog={[22, 44]} orbit={false}>
+    <V1PlayShell camera={{ fov: 54, position: [0, 6.5, 5.2] }} fog={[30, 70]} orbit={false}>
       <NightCourierGame />
     </V1PlayShell>
   );

@@ -22,6 +22,18 @@
   pointer-events: none;
 }
 
+.biomeChip {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: #123;
+  font-size: 12px;
+  font-weight: 700;
+  vertical-align: 1px;
+  pointer-events: none;
+}
+
 .gameOver {
   position: fixed;
   inset: 0;

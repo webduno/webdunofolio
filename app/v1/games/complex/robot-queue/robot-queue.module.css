@@ -10,6 +10,7 @@
 
 .level,
 .info,
+.tip,
 .score,
 .best {
   position: fixed;
@@ -33,6 +34,19 @@
   color: #456;
   font-size: 14px;
   font-weight: 600;
+}
+
+.tip {
+  top: 102px;
+  left: 16px;
+  max-width: min(280px, calc(100vw - 110px));
+  color: #456;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  background: rgba(255, 255, 255, 0.8);
+  border-left: 3px solid #ff9900;
+  padding: 6px 8px;
 }
 
 .score {
@@ -116,7 +130,8 @@
 
 .cmd,
 .edit,
-.run {
+.run,
+.hint {
   border: 0;
   font-family: inherit;
   font-weight: 700;
@@ -170,9 +185,18 @@
   font-size: 18px;
 }
 
+.hint {
+  min-width: 60px;
+  padding: 8px 10px;
+  background: #ff9900;
+  color: #fff;
+  font-size: 14px;
+}
+
 .cmd:disabled,
 .edit:disabled,
-.run:disabled {
+.run:disabled,
+.hint:disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -246,5 +270,9 @@
 
   .run {
     min-width: 72px;
+  }
+
+  .hint {
+    min-width: 52px;
   }
 }

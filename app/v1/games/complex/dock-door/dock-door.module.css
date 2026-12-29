@@ -35,6 +35,29 @@
   font-weight: 600;
 }
 
+.manifest {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 5px 9px;
+  background: rgba(255, 255, 255, 0.88);
+  color: #123;
+  font-size: 12px;
+  font-weight: 700;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.manifestDot {
+  width: 10px;
+  height: 10px;
+  flex: 0 0 auto;
+  pointer-events: none;
+}
+
 .score {
   top: 16px;
   color: #0099ff;

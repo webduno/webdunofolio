@@ -2,17 +2,26 @@
 
 import { useMemo, useRef, type RefObject } from "react";
 import { useFrame } from "@react-three/fiber";
-import type { Group, Mesh } from "three";
+import { Color, Fog, type Group, type Mesh } from "three";
 import { damp } from "@/lib/v1/math/scalar.js";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { gateDown, wallSegments, type Gate, type Hole } from "./miniGolfHoles";
+import { gateDown, wallSegments, type CourseTheme, type Gate, type Hole } from "./miniGolfHoles";
 
 const GATE_H = 0.35;
 const AIM_DOTS = 10;
 
 export type Aim = { active: boolean; dirX: number; dirZ: number; power: number };
 
-function GateBar({ gate, time }: { gate: Gate; time: RefObject<number> }) {
+// Applies the course theme to the scene background and fog.
+export function SceneTheme({ theme }: { theme: CourseTheme }) {
+  useFrame(({ scene }) => {
+    scene.background = new Color(theme.background);
+    scene.fog = new Fog(theme.fog, 30, 70);
+  });
+  return null;
+}
+
+function GateBar({ gate, time, color }: { gate: Gate; time: RefObject<number>; color: string }) {
   const mesh = useRef<Mesh>(null);
 
   useFrame((_, delta) => {
@@ -27,13 +36,13 @@ function GateBar({ gate, time }: { gate: Gate; time: RefObject<number> }) {
     <SolidBox
       ref={mesh}
       args={[gate.w, GATE_H, gate.d]}
-      color="#456"
+      color={color}
       position={[gate.x, GATE_H / 2, gate.z]}
     />
   );
 }
 
-export function Course({ hole, time }: { hole: Hole; time: RefObject<number> }) {
+export function Course({ hole, time, theme }: { hole: Hole; time: RefObject<number>; theme: CourseTheme }) {
   const walls = useMemo(() => wallSegments(hole), [hole]);
   const [cupX, cupZ] = hole.cup;
 
@@ -43,7 +52,7 @@ export function Course({ hole, time }: { hole: Hole; time: RefObject<number> }) 
         <SolidBox
           key={`green-${index}`}
           args={[rect.w, 0.1, rect.d]}
-          color="#7dce82"
+          color={theme.green}
           position={[rect.x, -0.05, rect.z]}
           castShadow={false}
         />
@@ -52,7 +61,7 @@ export function Course({ hole, time }: { hole: Hole; time: RefObject<number> }) 
         <SolidBox
           key={`wall-${index}`}
           args={[wall.w, 0.3, wall.d]}
-          color="#ff9900"
+          color={theme.wall}
           position={[wall.x, 0.1, wall.z]}
         />
       ))}
@@ -60,7 +69,7 @@ export function Course({ hole, time }: { hole: Hole; time: RefObject<number> }) 
         <SolidBox
           key={`sand-${index}`}
           args={[rect.w, 0.02, rect.d]}
-          color="#e8d2b0"
+          color={theme.sand}
           position={[rect.x, 0.01, rect.z]}
           castShadow={false}
         />
@@ -69,7 +78,7 @@ export function Course({ hole, time }: { hole: Hole; time: RefObject<number> }) 
         <SolidBox
           key={`water-${index}`}
           args={[rect.w, 0.02, rect.d]}
-          color="#0099ff"
+          color={theme.water}
           position={[rect.x, 0.01, rect.z]}
           castShadow={false}
         />
@@ -78,12 +87,12 @@ export function Course({ hole, time }: { hole: Hole; time: RefObject<number> }) 
         <SolidBox
           key={`block-${index}`}
           args={[rect.w, 0.35, rect.d]}
-          color="#ff0000"
+          color={theme.block}
           position={[rect.x, 0.175, rect.z]}
         />
       ))}
       {hole.gates?.map((gate, index) => (
-        <GateBar key={`gate-${index}`} gate={gate} time={time} />
+        <GateBar key={`gate-${index}`} gate={gate} time={time} color={theme.gate} />
       ))}
       <SolidBox args={[0.42, 0.02, 0.42]} color="#123" position={[cupX, 0.012, cupZ]} castShadow={false} />
       <SolidBox args={[0.04, 1.3, 0.04]} color="#d9dde3" position={[cupX, 0.65, cupZ]} />

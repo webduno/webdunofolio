@@ -5,6 +5,7 @@ export type Pose = { x: number; z: number; dir: number };
 export type Crash = "wall" | "pit" | null;
 export type Level = {
   name: string;
+  tip: string;
   w: number;
   h: number;
   tiles: Tile[][];
@@ -13,6 +14,7 @@ export type Level = {
   batteries: Spot[];
   par: number;
   slots: number;
+  solution: Cmd[];
 };
 
 export const CMDS: Cmd[] = ["F", "L", "R", "J"];
@@ -22,9 +24,10 @@ export const MAX_SLOTS = 14;
 
 const START_DIRS: Record<string, number> = { "^": 0, ">": 1, v: 2, "<": 3 };
 
-const HANDMADE: { name: string; rows: string[] }[] = [
+const HANDMADE: { name: string; tip: string; rows: string[] }[] = [
   {
     name: "Forward",
+    tip: "Jump covers 2 tiles — one jump reaches the pad.",
     rows: [
       ".....",
       "..G..",
@@ -35,6 +38,7 @@ const HANDMADE: { name: string; rows: string[] }[] = [
   },
   {
     name: "Turn",
+    tip: "Turn left, hop across, then turn right toward the pad.",
     rows: [
       "......",
       ".G....",
@@ -45,6 +49,7 @@ const HANDMADE: { name: string; rows: string[] }[] = [
   },
   {
     name: "Crate hop",
+    tip: "Jump clears crates — walk under them and turn left.",
     rows: [
       "..G....",
       "ccccc..",
@@ -54,6 +59,7 @@ const HANDMADE: { name: string; rows: string[] }[] = [
   },
   {
     name: "Battery",
+    tip: "You must touch the orange battery first. Jump is faster than walking — walking takes 12 moves, but you only have 10 slots!",
     rows: [
       ".......",
       ".b...G.",
@@ -64,6 +70,7 @@ const HANDMADE: { name: string; rows: string[] }[] = [
   },
   {
     name: "Mind the pit",
+    tip: "Jump the pits, grab the battery, then land on the pad.",
     rows: [
       "G.o.b",
       ".###.",
@@ -73,6 +80,7 @@ const HANDMADE: { name: string; rows: string[] }[] = [
   },
   {
     name: "Maze run",
+    tip: "Jump the gaps and slip past the crates.",
     rows: [
       ".o.#..G",
       ".#.c.#.",
@@ -81,9 +89,76 @@ const HANDMADE: { name: string; rows: string[] }[] = [
       "...^...",
     ],
   },
+  {
+    name: "Twin charge",
+    tip: "Two batteries this time — collect both before the pad. Walking takes 12 moves; jumping fits in 14 with room to spare.",
+    rows: [
+      "G..b...",
+      ".......",
+      "..#....",
+      ".b.....",
+      "..^....",
+    ],
+  },
+  {
+    name: "Crate ring",
+    tip: "The battery is locked inside the crates. Jump in, grab it, jump out.",
+    rows: [
+      "..G....",
+      ".ccccc.",
+      ".c.bc..",
+      ".c...c.",
+      ".ccccc.",
+      "..^....",
+    ],
+  },
+  {
+    name: "Detour",
+    tip: "The wall blocks the direct route — go around the left side first.",
+    rows: [
+      "....G..",
+      "....#.#",
+      "....#..",
+      "b...#..",
+      "..^....",
+    ],
+  },
+  {
+    name: "Zigzag",
+    tip: "Weave between the walls: left jump, right hop, then sprint to the pad.",
+    rows: [
+      "b....G.",
+      "..##...",
+      ".......",
+      "...##..",
+      "..^....",
+    ],
+  },
+  {
+    name: "Key corner",
+    tip: "Short and sweet — turn left, jump the wall line, turn right.",
+    rows: [
+      "G.....",
+      "......",
+      ".####.",
+      "......",
+      "..^...",
+    ],
+  },
+  {
+    name: "Staircase",
+    tip: "Two jumps up, then across. Jumps land 2 tiles away — count carefully.",
+    rows: [
+      ".....G",
+      "......",
+      "..#...",
+      "..#...",
+      ".^....",
+    ],
+  },
 ];
 
-export function parseLevel(name: string, rows: string[], extra = 2): Level {
+export function parseLevel(name: string, rows: string[], extra = 2, tip = ""): Level {
   const tiles: Tile[][] = [];
   const batteries: Spot[] = [];
   let start: Pose = { x: 0, z: 0, dir: 0 };
@@ -104,8 +179,9 @@ export function parseLevel(name: string, rows: string[], extra = 2): Level {
       })
     );
   });
-  const level: Level = { name, w: rows[0].length, h: rows.length, tiles, start, goal, batteries, par: 0, slots: 0 };
-  level.par = solve(level);
+  const level: Level = { name, tip, w: rows[0].length, h: rows.length, tiles, start, goal, batteries, par: 0, slots: 0, solution: [] };
+  level.solution = solve(level);
+  level.par = level.solution.length;
   level.slots = Math.min(MAX_SLOTS, level.par + extra);
   return level;
 }
@@ -144,9 +220,10 @@ export function solved(level: Level, pose: Pose, mask: number) {
   return pose.x === level.goal.x && pose.z === level.goal.z && mask === (1 << level.batteries.length) - 1;
 }
 
-export function solve(level: Level, maxDepth = MAX_SLOTS) {
-  const seen = new Set<string>();
-  let frontier = [{ pose: level.start, mask: 0 }];
+export function solve(level: Level, maxDepth = MAX_SLOTS): Cmd[] {
+  if (solved(level, level.start, 0)) return [];
+  const seen = new Set<string>([`${level.start.x},${level.start.z},${level.start.dir},0`]);
+  let frontier = [{ pose: level.start, mask: 0, path: [] as Cmd[] }];
   for (let depth = 1; depth <= maxDepth; depth += 1) {
     const next: typeof frontier = [];
     for (const state of frontier) {
@@ -154,16 +231,52 @@ export function solve(level: Level, maxDepth = MAX_SLOTS) {
         const result = step(level, state.pose, cmd);
         if (result.crash) continue;
         const mask = collect(level, result.pose, state.mask);
-        if (solved(level, result.pose, mask)) return depth;
+        const path = [...state.path, cmd];
+        if (solved(level, result.pose, mask)) return path;
         const key = `${result.pose.x},${result.pose.z},${result.pose.dir},${mask}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        next.push({ pose: result.pose, mask });
+        next.push({ pose: result.pose, mask, path });
       }
     }
     frontier = next;
   }
-  return -1;
+  return [];
+}
+
+// First move of a shortest solving program continuing the player's queued
+// commands, or null when the queue already solves it / cannot be fixed within slots.
+export function nextHint(level: Level, queue: Cmd[]): Cmd | null {
+  let pose = level.start;
+  let mask = 0;
+  for (const cmd of queue) {
+    const result = step(level, pose, cmd);
+    if (result.crash) return null;
+    pose = result.pose;
+    mask = collect(level, pose, mask);
+  }
+  if (solved(level, pose, mask) || queue.length >= level.slots) return null;
+  const seen = new Set<string>([`${pose.x},${pose.z},${pose.dir},${mask}`]);
+  let frontier = [{ pose, mask, path: [] as Cmd[] }];
+  const budget = level.slots - queue.length;
+  for (let depth = 1; depth <= budget; depth += 1) {
+    const next: typeof frontier = [];
+    for (const state of frontier) {
+      for (const cmd of CMDS) {
+        const result = step(level, state.pose, cmd);
+        if (result.crash) continue;
+        const nextMask = collect(level, result.pose, state.mask);
+        const path = [...state.path, cmd];
+        if (solved(level, result.pose, nextMask)) return path[0];
+        const key = `${result.pose.x},${result.pose.z},${result.pose.dir},${nextMask}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        next.push({ pose: result.pose, mask: nextMask, path });
+      }
+    }
+    frontier = next;
+  }
+  return null;
 }
 
 function randomRows(w: number, h: number) {
@@ -197,8 +310,8 @@ function randomRows(w: number, h: number) {
 
 export function levelAt(index: number): Level {
   if (index < HANDMADE.length) {
-    const { name, rows } = HANDMADE[index];
-    return parseLevel(name, rows, index < 2 ? 3 : 2);
+    const { name, tip, rows } = HANDMADE[index];
+    return parseLevel(name, rows, index < 2 ? 3 : 2, tip);
   }
   for (let attempt = 0; attempt < 300; attempt += 1) {
     const level = parseLevel(`Sector ${index + 1}`, randomRows(6, 7));

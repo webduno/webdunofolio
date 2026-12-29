@@ -23,7 +23,7 @@ Then open:
 - Snake: `http://127.0.0.1:3000/v1/games/arcade/snake`
 - Last Stamp: `http://127.0.0.1:3000/v1/games/runner/last-stamp`
 - Dock Door: `http://127.0.0.1:3000/v1/games/complex/dock-door`
-- Good Good Shot: `http://127.0.0.1:3000/v1/games/arcade/good-shot`
+- Tank Golf: `http://127.0.0.1:3000/v1/games/arcade/tank-golf`
 - Cellar Watch: `http://127.0.0.1:3000/v1/games/complex/cellar-watch`
 - Bomb Maze: `http://127.0.0.1:3000/v1/games/arcade/bomb-maze`
 - Corner Shop: `http://127.0.0.1:3000/v1/games/sim/corner-shop`
@@ -75,7 +75,7 @@ Keep game-only logic in that game folder. Put reused pieces in `components/v1` o
 | Snake | `app/v1/games/arcade/snake` | R3F |
 | Last Stamp | `app/v1/games/runner/last-stamp` | R3F |
 | Dock Door | `app/v1/games/complex/dock-door` | R3F |
-| Good Good Shot | `app/v1/games/arcade/good-shot` | R3F |
+| Tank Golf | `app/v1/games/arcade/tank-golf` | R3F |
 | Cellar Watch | `app/v1/games/complex/cellar-watch` | R3F |
 | Bomb Maze | `app/v1/games/arcade/bomb-maze` | R3F |
 | Corner Shop | `app/v1/games/sim/corner-shop` | R3F |
