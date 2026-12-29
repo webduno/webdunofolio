@@ -70,6 +70,7 @@ const CAL_DEAD_ZONE_DEG = 6; // ignore total drift inside this band
 const ROLL_START_MIN_DEG = 9; // a real roll must be this far from zero first
 const ROLL_RATE_MIN_DEG_S = 140; // …and moving at least this fast (a flick, not a lean)
 const GYRO_FLIP_MIN_DEG_S = 240; // airborne gyro spin needed to start/count a flip
+const GYRO_FLIP_LOCK_MIN_DEG_S = 120; // spin needed to lock the flip direction vector
 // a tossed phone is in free-fall: |accel incl. gravity| sits near 0 while a
 // held phone always reads ~9.8 m/s² no matter how it rotates.
 const FREE_FALL_MAX_G = 4.0; // below this (m/s²) the phone is not in the hand
@@ -262,6 +263,9 @@ export function FlipSkateGame() {
     tossOllieAt: 0, // when the toss launched the skater (0 = not yet)
     tossSpinAxis: 0 as -1 | 0 | 1, // dominate gyro axis captured when the throw started
     tossSpinSign: 0,
+    gyroSeenAt: 0, // last rotationRate sample — while fresh, gyro owns airborne flips
+    gyroFlipUx: 0, // locked flip direction in the (gamma, beta) gyro plane, unit vector
+    gyroFlipUy: 0,
     pitchRate: 0,
     stream: "none" as "none" | "orientation" | "motion", // the ONE stream feeding tricks
     noSensors: false, // desktop / denied: touch+keyboard only
@@ -302,6 +306,10 @@ export function FlipSkateGame() {
     s.shoving = false;
     s.shoveAngle = 0;
     s.shoveDir = 0;
+    s.tossSpinAxis = 0;
+    s.tossSpinSign = 0;
+    s.gyroFlipUx = 0;
+    s.gyroFlipUy = 0;
     setFlipPct(0);
   };
 
@@ -345,6 +353,8 @@ export function FlipSkateGame() {
     flightRef.current = { flipPeak: 0, shovePeak: 0, rollDir: 0, shoveDir: 0 };
 
     const s = sensorRef.current;
+    s.gyroFlipUx = 0;
+    s.gyroFlipUy = 0;
     // Every NEW flight starts with a clean flip slate (see standalone fixes):
     // adopt only a flip that is rolling RIGHT NOW and just started. A thrown
     // phone is already spinning before it leaves the hand, so that window is
@@ -550,6 +560,7 @@ export function FlipSkateGame() {
     s.gyroRollRate = smooth(s.gyroRollRate, rr.gamma);
     s.gyroPitchRate = smooth(s.gyroPitchRate, rr.beta);
     s.gyroYawRate = smooth(s.gyroYawRate, rr.alpha);
+    s.gyroSeenAt = now;
     if (dt <= 0 || !s.calibrated || !playingRef.current) return;
 
     // --- thrown phone: free-fall + spin, integrated straight from the gyro ---
@@ -597,10 +608,11 @@ export function FlipSkateGame() {
           heightRef.current = 0;
           vyRef.current = 0;
           land();
-          // The gyro is still spinning down from the throw — stop the
-          // pitch-flick path from instantly re-ollieing on the catch.
-          lastOllieAtRef.current = now;
         }
+        // The gyro is still spinning down from the throw — stop the
+        // pitch-flick path from instantly re-ollieing on the catch,
+        // even when gravity already landed the skater before the catch.
+        lastOllieAtRef.current = now;
       } else if (gMag >= FREE_FALL_MAX_G) {
         s.tossSince = 0;
       }
@@ -635,15 +647,52 @@ export function FlipSkateGame() {
       // Roll/pitch spin = flip. Yaw spin = shove-it (below) — never both:
       // feeding yaw into flipAngle too made every shove-it land as a flip.
       if (spinAxis !== 0) {
+        // Integrate along the locked spin DIRECTION, not just the largest
+        // axis: a diagonal throw (gamma+beta together) otherwise loses
+        // ~30% of its rotation and lands just under the flip threshold.
+        // The direction is locked when the spin actually starts, not at
+        // toss-confirm time (which still shows the launch flick).
         if (!s.flipping && spinAbs >= GYRO_FLIP_MIN_DEG_S && sameDirection) {
           s.flipping = true;
+          const mag = Math.hypot(s.gyroRollRate, s.gyroPitchRate);
+          if (mag >= GYRO_FLIP_LOCK_MIN_DEG_S) {
+            s.gyroFlipUx = s.gyroRollRate / mag;
+            s.gyroFlipUy = s.gyroPitchRate / mag;
+          }
           s.flipDir = s.tossSpinSign === 0 ? Math.sign(spinRate) : s.tossSpinSign;
           s.flipAngle = 0;
           s.flipPeak = 0;
           s.flipStart = now;
         }
         if (s.flipping) {
-          s.flipAngle += clamp(spinRate * dt, -60, 60);
+          // A flip started by the launch pitch flick locks onto the
+          // flick's direction (pure pitch) — then the real roll
+          // (gamma) projects to ~0 against it and the flip freezes
+          // mid-air at whatever angle the flick accumulated. Detect
+          // that: current spin dominant on a DIFFERENT axis than the
+          // lock while the projection onto the lock is near zero.
+          // Carry the accumulated angle over and re-lock (flipPeak is
+          // a max, so already-counted travel is never lost).
+          const lockProj = s.gyroRollRate * s.gyroFlipUx + s.gyroPitchRate * s.gyroFlipUy;
+          const lockStale =
+            (s.gyroFlipUx === 0 && s.gyroFlipUy === 0) ||
+            (spinAxis === 1 && Math.abs(s.gyroFlipUy) > Math.abs(s.gyroFlipUx) && Math.abs(lockProj) < GYRO_FLIP_LOCK_MIN_DEG_S) ||
+            (spinAxis === -1 && Math.abs(s.gyroFlipUx) > Math.abs(s.gyroFlipUy) && Math.abs(lockProj) < GYRO_FLIP_LOCK_MIN_DEG_S);
+          if (
+            lockStale &&
+            spinAbs >= GYRO_FLIP_LOCK_MIN_DEG_S
+          ) {
+            const mag = Math.hypot(s.gyroRollRate, s.gyroPitchRate);
+            if (mag >= GYRO_FLIP_LOCK_MIN_DEG_S) {
+              s.gyroFlipUx = s.gyroRollRate / mag;
+              s.gyroFlipUy = s.gyroPitchRate / mag;
+            }
+          }
+          const proj =
+            s.gyroFlipUx !== 0 || s.gyroFlipUy !== 0
+              ? s.gyroRollRate * s.gyroFlipUx + s.gyroPitchRate * s.gyroFlipUy
+              : spinRate;
+          s.flipAngle += clamp(proj * dt, -60, 60);
           s.flipLastAt = now;
           s.flipPeak = Math.max(s.flipPeak, Math.abs(s.flipAngle) / 360);
           if (inAirRef.current) {
@@ -775,7 +824,13 @@ export function FlipSkateGame() {
       }
       if (!inAirRef.current) return;
     }
-    onRollDelta(dRoll, now, rel.roll);
+    // While airborne with a live gyro, the gyro owns the flip total.
+    // Euler gamma folds past ~90° of roll and past ±180°, so its deltas
+    // run BACKWARDS mid-flip and unwind the gyro's accumulated travel —
+    // kickflips landed as half-flips while yaw shove-its (no folding)
+    // worked fine. Yaw/Euler shove-it is unaffected either way.
+    const gyroOwnsFlip = inAirRef.current && now - s.gyroSeenAt < 250;
+    if (!gyroOwnsFlip) onRollDelta(dRoll, now, rel.roll);
     if (Math.abs(rel.yaw) > CAL_DEAD_ZONE_DEG) onYawDelta(dYaw, now, rel.yaw);
   };
 
