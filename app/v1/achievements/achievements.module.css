@@ -244,6 +244,205 @@
   text-align: center;
 }
 
+.treeBtn {
+  margin-top: 16px;
+  border: 0;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: var(--hard-sm);
+  padding: 8px 16px;
+  background: var(--orange);
+  color: #fff;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.treeBtn:hover,
+.treeBtn:focus-visible {
+  filter: brightness(1.05);
+}
+
+.treeBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(27, 39, 54, 0.55);
+}
+
+.treeDialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(1100px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow: hidden;
+  padding: 18px 20px;
+  background-color: var(--clay);
+  background-image: var(--facet);
+  border-radius: 6px;
+  box-shadow: var(--hard);
+}
+
+.treeHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.treeHead h2 {
+  margin: 0 0 4px;
+  font-family: var(--font-lilita), sans-serif;
+  font-weight: 400;
+  font-size: clamp(24px, 4vw, 36px);
+}
+
+.treeSummary {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.45;
+  max-width: 640px;
+}
+
+.treeActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.treeClose {
+  border: 0;
+  border-radius: 999px;
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: var(--hard-sm);
+  padding: 0;
+  background: #fff;
+  color: var(--ink);
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.treeClose:hover,
+.treeClose:focus-visible {
+  color: var(--blue);
+}
+
+.treeStage {
+  position: relative;
+  width: 100%;
+  height: min(58vh, 560px);
+  min-height: 320px;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: var(--hard-in);
+  background: var(--clay);
+}
+
+.treeStage canvas {
+  touch-action: none;
+}
+
+.treeTip {
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 170px;
+  max-width: 240px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff;
+  border: 2px solid var(--orange);
+  box-shadow: var(--hard-sm);
+  color: var(--ink);
+  font-family: var(--font-raleway), "Segoe UI", sans-serif;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.treeTip strong {
+  font-size: 13px;
+}
+
+.treeTip span {
+  color: var(--muted);
+}
+
+.treePanel {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 72px;
+  padding: 12px 16px;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: var(--hard-in);
+}
+
+.treePanelBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  font-size: 26px;
+  background: var(--clay);
+  box-shadow: var(--hard-in);
+  flex: 0 0 auto;
+}
+
+.treePanelBody h3 {
+  margin: 0 0 2px;
+  font-family: var(--font-lilita), sans-serif;
+  font-weight: 400;
+}
+
+.treePanelBody .how {
+  margin: 2px 0 0;
+}
+
+@media (max-width: 640px) {
+  .treeBackdrop {
+    padding: 8px;
+  }
+
+  .treeDialog {
+    padding: 14px;
+    max-height: calc(100vh - 16px);
+  }
+
+  .treeHead {
+    flex-direction: column;
+  }
+
+  .treeStage {
+    height: 52vh;
+    min-height: 280px;
+  }
+}
+
 @media (max-width: 640px) {
   .top {
     flex-direction: column;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   ACHIEVEMENTS,
@@ -13,6 +14,13 @@ import {
 } from "@/lib/v1/achievements";
 import styles from "./achievements.module.css";
 
+// The 3D tree modal pulls in the R3F Canvas; load it on demand so the
+// shelf page itself stays light until the button is pressed.
+const TrophyTreeModal = dynamic(
+  () => import("./TrophyTreeModal").then((mod) => mod.TrophyTreeModal),
+  { ssr: false }
+);
+
 const FILTERS = [
   { id: "all", label: "All" },
   { id: "earned", label: "Earned" },
@@ -23,6 +31,7 @@ type FilterId = (typeof FILTERS)[number]["id"];
 
 export default function AchievementsPage() {
   const [filter, setFilter] = useState<FilterId>("all");
+  const [treeOpen, setTreeOpen] = useState(false);
   // Snapshot once on mount: localStorage is the source of truth, and this
   // page never mutates it.
   const [unlocked] = useState(() => readAchievements());
@@ -100,7 +109,12 @@ export default function AchievementsPage() {
               </button>
             ))}
           </div>
+          <button type="button" className={styles.treeBtn} onClick={() => setTreeOpen(true)}>
+            🌳 View trophy tree
+          </button>
         </section>
+
+        {treeOpen ? <TrophyTreeModal unlocked={unlocked} onClose={() => setTreeOpen(false)} /> : null}
 
         {groups.length === 0 ? (
           <p className={styles.empty}>Nothing here yet — go earn something.</p>

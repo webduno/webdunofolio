@@ -78,7 +78,10 @@ export function RedstoneLabGame() {
   const clearedRef = useRef(false);
   const phaseRef = useRef<Phase>("start");
   // Achievement bookkeeping (shared shelf in lib/v1/achievements).
+  // Camera views visited this session (orbit counts from the start), plus a
+  // separate spin flag — spin is a toggle, not a CameraMode.
   const cameraSeenRef = useRef<Set<CameraMode>>(new Set(["orbit"]));
+  const spinSeenRef = useRef(false);
   const flipsRef = useRef(0);
 
   const [phase, setPhase] = useState<Phase>("start");
@@ -130,14 +133,21 @@ export function RedstoneLabGame() {
     // Trophy shelf: first clear, the gate lesson of THIS level, level
     // milestones, and a clean solve ($20+ left).
     const trophyIds = ["rs-first-spark", "site-first-step"];
+    if (clearedLevel === 2) trophyIds.push("rs-long-haul");
+    if (clearedLevel === 3) trophyIds.push("rs-twin-lamps");
     if (clearedLevel === 4) trophyIds.push("rs-dark-room");
+    if (clearedLevel === 5) trophyIds.push("rs-signal-relay");
+    if (clearedLevel === 6) trophyIds.push("rs-caldera");
     if (clearedLevel === 7) trophyIds.push("rs-double-lock");
     if (clearedLevel === 8) trophyIds.push("rs-either-or");
+    if (clearedLevel === 9) trophyIds.push("rs-locked-out");
+    if (clearedLevel === 10) trophyIds.push("rs-double-dark");
     if (clearedLevel === 11) trophyIds.push("rs-vault");
     if (clearedLevel === 12) trophyIds.push("rs-grand-circuit");
     if (clearedLevel >= 5) trophyIds.push("rs-master-builder");
     if (clearedLevel >= 10) trophyIds.push("rs-circuit-bend", "site-decade");
     if (cashRef.current >= 20) trophyIds.push("rs-clean-solve");
+    if (cfg.budget <= 5) trophyIds.push("rs-thrifty");
     announceAchievements(trophyIds);
     scoreRef.current += gain;
     setScore(scoreRef.current);
@@ -346,11 +356,21 @@ export function RedstoneLabGame() {
     if (seen.has("top") && seen.has("iso") && seen.has("side")) {
       announceAchievements(["rs-camera-tour"]);
     }
+    if (seen.has("top") && seen.has("iso") && seen.has("side") && seen.has("orbit") && spinSeenRef.current) {
+      announceAchievements(["rs-full-tour"]);
+    }
   };
 
   const setSpinBoth = (next: boolean) => {
     spinRef.current = next;
     setSpin(next);
+    if (!next) return;
+    spinSeenRef.current = true;
+    announceAchievements(["rs-spin-doctor"]);
+    const seen = cameraSeenRef.current;
+    if (seen.has("top") && seen.has("iso") && seen.has("side") && seen.has("orbit")) {
+      announceAchievements(["rs-full-tour"]);
+    }
   };
 
   const clearBoard = () => {

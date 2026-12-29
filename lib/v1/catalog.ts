@@ -50,7 +50,7 @@ export const V1_GAMES: V1Game[] = [
     category: "arcade",
     stack: "r3f",
     href: "/v1/games/arcade/pong",
-    parts: ["r3f-stage", "paddle", "ball", "cabinet", "storage"],
+    parts: ["r3f-stage", "paddle", "ball", "cabinet", "storage", "achievements"],
     status: "playable",
   },
   {
@@ -59,7 +59,7 @@ export const V1_GAMES: V1Game[] = [
     category: "arcade",
     stack: "r3f",
     href: "/v1/games/arcade/breakout",
-    parts: ["r3f-stage", "paddle", "ball", "bricks", "cabinet", "storage"],
+    parts: ["r3f-stage", "paddle", "ball", "bricks", "cabinet", "storage", "achievements"],
     status: "playable",
   },
   {
@@ -95,7 +95,7 @@ export const V1_GAMES: V1Game[] = [
     category: "arcade",
     stack: "r3f",
     href: "/v1/games/arcade/snake",
-    parts: ["r3f-stage", "keyboard", "solid-box", "look-at", "storage"],
+    parts: ["r3f-stage", "keyboard", "solid-box", "look-at", "storage", "achievements"],
     status: "playable",
   },
   {
@@ -158,7 +158,7 @@ export const V1_GAMES: V1Game[] = [
     category: "arcade",
     stack: "r3f",
     href: "/v1/games/arcade/stack-tower",
-    parts: ["r3f-stage", "keyboard", "solid-box", "pointer", "game-hud"],
+    parts: ["r3f-stage", "keyboard", "solid-box", "pointer", "game-hud", "achievements"],
     status: "playable",
   },
   {
@@ -203,7 +203,7 @@ export const V1_GAMES: V1Game[] = [
     category: "arcade",
     stack: "r3f",
     href: "/v1/games/arcade/bowling",
-    parts: ["r3f-stage", "solid-box", "pointer", "game-hud", "storage"],
+    parts: ["r3f-stage", "solid-box", "pointer", "game-hud", "storage", "achievements"],
     status: "playable",
   },
   {
@@ -212,7 +212,7 @@ export const V1_GAMES: V1Game[] = [
     category: "arcade",
     stack: "r3f",
     href: "/v1/games/arcade/mini-golf",
-    parts: ["r3f-stage", "solid-box", "pointer", "game-hud", "storage"],
+    parts: ["r3f-stage", "solid-box", "pointer", "game-hud", "storage", "achievements"],
     status: "playable",
   },
   {
@@ -257,7 +257,7 @@ export const V1_GAMES: V1Game[] = [
     category: "sim",
     stack: "r3f",
     href: "/v1/games/sim/fishing",
-    parts: ["r3f-stage", "solid-box", "low-poly-person", "pointer", "game-hud", "storage"],
+    parts: ["r3f-stage", "solid-box", "low-poly-person", "pointer", "game-hud", "storage", "achievements"],
     status: "playable",
   },
   {

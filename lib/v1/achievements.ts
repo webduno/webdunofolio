@@ -17,9 +17,15 @@
 //
 // Adding an achievement to a game: add a row here, then call
 // unlockAchievements([...ids]) at the moment the feat happens. Done.
+// Game-specific rows are unlocked directly by that game; rows under the
+// "Site-wide (derived…)" banner have no game caller — derivedToUnlock
+// evaluates them from the whole shelf (trophy count, games played,
+// best/progress highs) inside every unlockAchievements call. The
+// /v1/achievements page also offers a 3D trophy tree (app/v1/achievements/
+// TrophyTree.tsx) that lays these rows out by game and tier.
 
 import { V1_GAMES } from "./catalog";
-import { gameStorageKey, listGameProgress } from "./storage";
+import { gameStorageKey, listGameProgress, type GameProgress } from "./storage";
 
 export type AchievementTier = "bronze" | "silver" | "gold" | "platinum";
 
@@ -136,6 +142,78 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: "🔀",
     tier: "bronze",
   },
+  {
+    id: "rs-long-haul",
+    gameId: "redstone-lab",
+    name: "Long Haul",
+    how: "Clear Long Haul (Level 2) — route around the wall with a repeater",
+    icon: "🛣️",
+    tier: "bronze",
+  },
+  {
+    id: "rs-twin-lamps",
+    gameId: "redstone-lab",
+    name: "Twin Lamps",
+    how: "Clear Twin Lamps (Level 3) — one source, two lamps",
+    icon: "🪔",
+    tier: "bronze",
+  },
+  {
+    id: "rs-signal-relay",
+    gameId: "redstone-lab",
+    name: "Signal Relay",
+    how: "Clear Signal Relay (Level 5) — snake through both wall gaps",
+    icon: "📡",
+    tier: "silver",
+  },
+  {
+    id: "rs-caldera",
+    gameId: "redstone-lab",
+    name: "Caldera",
+    how: "Clear Caldera (Level 6) — light all three lamps",
+    icon: "🌋",
+    tier: "silver",
+  },
+  {
+    id: "rs-locked-out",
+    gameId: "redstone-lab",
+    name: "Locked Out",
+    how: "Clear Locked Out (Level 9) — split one source into an AND gate",
+    icon: "🚪",
+    tier: "silver",
+  },
+  {
+    id: "rs-double-dark",
+    gameId: "redstone-lab",
+    name: "Double Dark",
+    how: "Clear Double Dark (Level 10) — kill both feeds to the NOT gate",
+    icon: "🌚",
+    tier: "gold",
+  },
+  {
+    id: "rs-thrifty",
+    gameId: "redstone-lab",
+    name: "Thrifty",
+    how: "Clear a level on a $5 budget (Dark Room or Double Dark)",
+    icon: "🪙",
+    tier: "gold",
+  },
+  {
+    id: "rs-spin-doctor",
+    gameId: "redstone-lab",
+    name: "Spin Doctor",
+    how: "Turn on auto-spin in Redstone Lab",
+    icon: "🌀",
+    tier: "bronze",
+  },
+  {
+    id: "rs-full-tour",
+    gameId: "redstone-lab",
+    name: "Full Tour",
+    how: "Use Top, Iso, Side, free orbit and auto-spin in Redstone Lab",
+    icon: "🎥",
+    tier: "silver",
+  },
   // ---- Site-wide (called directly by games) ----
   {
     id: "site-first-step",
@@ -153,6 +231,221 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: "🔟",
     tier: "silver",
   },
+  // ---- Bottle Sort (called by BottleSortGame) ----
+  {
+    id: "bs-first-pour",
+    gameId: "bottle-sort",
+    name: "First Pour",
+    how: "Sort your first bottle in Fill the Bottle",
+    icon: "🧴",
+    tier: "bronze",
+  },
+  {
+    id: "bs-level-5",
+    gameId: "bottle-sort",
+    name: "Getting Mixed Up",
+    how: "Reach level 5 in Fill the Bottle",
+    icon: "🎨",
+    tier: "silver",
+  },
+  {
+    id: "bs-hidden-colors",
+    gameId: "bottle-sort",
+    name: "Hidden Colors",
+    how: "Clear a hidden-colors level in Fill the Bottle",
+    icon: "🫣",
+    tier: "gold",
+  },
+  // ---- Stack Tower (called by StackTowerGame) ----
+  {
+    id: "st-first-block",
+    gameId: "stack-tower",
+    name: "First Block",
+    how: "Clear level 1 in Stack Tower",
+    icon: "🧱",
+    tier: "bronze",
+  },
+  {
+    id: "st-level-5",
+    gameId: "stack-tower",
+    name: "Feeling Gusty",
+    how: "Clear level 5 in Stack Tower",
+    icon: "💨",
+    tier: "silver",
+  },
+  {
+    id: "st-skyline",
+    gameId: "stack-tower",
+    name: "Skyline",
+    how: "Clear level 10 in Stack Tower",
+    icon: "🏙️",
+    tier: "gold",
+  },
+  {
+    id: "st-perfect",
+    gameId: "stack-tower",
+    name: "Perfect Fit",
+    how: "Land a perfect block in Stack Tower",
+    icon: "🎯",
+    tier: "bronze",
+  },
+  // ---- Snake (called by SnakeGame) ----
+  {
+    id: "sn-first-snack",
+    gameId: "snake",
+    name: "First Snack",
+    how: "Eat your first snack in Snake",
+    icon: "🍎",
+    tier: "bronze",
+  },
+  {
+    id: "sn-level-1",
+    gameId: "snake",
+    name: "Appetite",
+    how: "Advance to level 2 in Snake",
+    icon: "🐍",
+    tier: "silver",
+  },
+  {
+    id: "sn-full-board",
+    gameId: "snake",
+    name: "Full Board",
+    how: "Fill the board in Snake (eat every last cell)",
+    icon: "🏆",
+    tier: "platinum",
+  },
+  // ---- Pong (called by PongGame) ----
+  {
+    id: "po-first-return",
+    gameId: "pong",
+    name: "First Return",
+    how: "Return the ball 10 times in one Pong rally",
+    icon: "🏓",
+    tier: "bronze",
+  },
+  {
+    id: "po-rally-25",
+    gameId: "pong",
+    name: "Long Rally",
+    how: "Return the ball 25 times in one Pong rally",
+    icon: "↔️",
+    tier: "silver",
+  },
+  {
+    id: "po-hard-mode",
+    gameId: "pong",
+    name: "Hard Mode",
+    how: "Start a Pong game on Hard difficulty",
+    icon: "🔥",
+    tier: "bronze",
+  },
+  {
+    id: "po-score-50",
+    gameId: "pong",
+    name: "Paddle Master",
+    how: "Score 50 points in one Pong run",
+    icon: "🏆",
+    tier: "gold",
+  },
+  // ---- Breakout (called by BreakoutGame) ----
+  {
+    id: "bo-first-brick",
+    gameId: "breakout",
+    name: "First Brick",
+    how: "Smash your first brick in Breakout",
+    icon: "🧱",
+    tier: "bronze",
+  },
+  {
+    id: "bo-level-5",
+    gameId: "breakout",
+    name: "Wall Breaker",
+    how: "Reach level 5 in Breakout",
+    icon: "💥",
+    tier: "silver",
+  },
+  {
+    id: "bo-perfect-board",
+    gameId: "breakout",
+    name: "Perfect Board",
+    how: "Clear a Breakout board without losing a life",
+    icon: "✨",
+    tier: "gold",
+  },
+  {
+    id: "bo-all-levels",
+    gameId: "breakout",
+    name: "Demolition Expert",
+    how: "Clear every Breakout level",
+    icon: "🏆",
+    tier: "platinum",
+  },
+  // ---- Mini Golf (called by MiniGolfGame) ----
+  {
+    id: "mg-first-hole",
+    gameId: "mini-golf",
+    name: "First Hole",
+    how: "Sink your first hole in Mini Golf",
+    icon: "⛳",
+    tier: "bronze",
+  },
+  {
+    id: "mg-hole-in-1",
+    gameId: "mini-golf",
+    name: "Hole in One",
+    how: "Sink a Mini Golf hole in a single stroke",
+    icon: "🕳️",
+    tier: "gold",
+  },
+  {
+    id: "mg-course-clear",
+    gameId: "mini-golf",
+    name: "Course Clear",
+    how: "Finish a full Mini Golf course",
+    icon: "🏌️",
+    tier: "silver",
+  },
+  {
+    id: "mg-tourist",
+    gameId: "mini-golf",
+    name: "Golf Tourist",
+    how: "Finish the Neon Night course in Mini Golf",
+    icon: "🌃",
+    tier: "gold",
+  },
+  // ---- Fishing (called by FishingGame) ----
+  {
+    id: "fi-first-catch",
+    gameId: "fishing",
+    name: "First Catch",
+    how: "Land your first fish in Fishing",
+    icon: "🐟",
+    tier: "bronze",
+  },
+  {
+    id: "fi-ten-caught",
+    gameId: "fishing",
+    name: "Old Salt",
+    how: "Catch 10 fish in one Fishing run",
+    icon: "🧂",
+    tier: "silver",
+  },
+  {
+    id: "fi-golden-koi",
+    gameId: "fishing",
+    name: "Golden Touch",
+    how: "Catch the rare Golden Koi in Fishing",
+    icon: "🌟",
+    tier: "platinum",
+  },
+  {
+    id: "fi-far-cast",
+    gameId: "fishing",
+    name: "Long Cast",
+    how: "Reach the far zone with a full-power cast in Fishing",
+    icon: "🎣",
+    tier: "bronze",
+  },
   // ---- Site-wide (derived automatically — see derivedToUnlock) ----
   {
     id: "site-explorer",
@@ -161,6 +454,14 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     how: "Play at least 3 different games",
     icon: "🧭",
     tier: "bronze",
+  },
+  {
+    id: "site-globetrotter",
+    gameId: null,
+    name: "Globetrotter",
+    how: "Play at least 8 different games",
+    icon: "🌍",
+    tier: "silver",
   },
   {
     id: "site-halfway",
@@ -176,6 +477,102 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     name: "Completionist",
     how: "Earn every achievement of a single game",
     icon: "👑",
+    tier: "platinum",
+  },
+  {
+    id: "site-high-scorer",
+    gameId: null,
+    name: "High Scorer",
+    how: "Score 100 or more in any game",
+    icon: "💯",
+    tier: "bronze",
+  },
+  {
+    id: "site-record-breaker",
+    gameId: null,
+    name: "Record Breaker",
+    how: "Score 500 or more in any game",
+    icon: "🚀",
+    tier: "gold",
+  },
+  {
+    id: "site-well-versed",
+    gameId: null,
+    name: "Well Versed",
+    how: "Reach level 10 or more in two different games",
+    icon: "📚",
+    tier: "silver",
+  },
+  {
+    id: "site-grand-tour",
+    gameId: null,
+    name: "Grand Tour",
+    how: "Play at least 15 different games",
+    icon: "🧳",
+    tier: "gold",
+  },
+  {
+    id: "site-quarter",
+    gameId: null,
+    name: "Quarter There",
+    how: "Earn a quarter of all achievements on the shelf",
+    icon: "🌱",
+    tier: "bronze",
+  },
+  {
+    id: "site-three-quarters",
+    gameId: null,
+    name: "Almost There",
+    how: "Earn three-quarters of all achievements on the shelf",
+    icon: "🚀",
+    tier: "gold",
+  },
+  {
+    id: "site-full-shelf",
+    gameId: null,
+    name: "Full Shelf",
+    how: "Earn every achievement on the shelf",
+    icon: "🏆",
+    tier: "platinum",
+  },
+  {
+    id: "site-legend",
+    gameId: null,
+    name: "Legend",
+    how: "Score 1,000 or more in any game",
+    icon: "👑",
+    tier: "platinum",
+  },
+  {
+    id: "site-points-500",
+    gameId: null,
+    name: "500 Club",
+    how: "Earn 500 trophy points",
+    icon: "💠",
+    tier: "silver",
+  },
+  {
+    id: "site-points-1000",
+    gameId: null,
+    name: "1,000 Club",
+    how: "Earn 1,000 trophy points",
+    icon: "💎",
+    tier: "gold",
+  },
+  {
+    id: "site-double-completionist",
+    gameId: null,
+    name: "Double Completionist",
+    how: "Complete every achievement of two different games",
+    icon: "✖️",
+    tier: "platinum",
+  },
+  {
+    id: "site-shelf-clearer",
+    gameId: null,
+    name: "Shelf Clearer",
+    how: "Earn every achievement of every game on the shelf",
+    icon: "🌌",
     tier: "platinum",
   },
 ];
@@ -255,14 +652,32 @@ export function tierCounts(state: AchievementState = readAchievements()): Record
 
 // Derived site-wide badges: satisfied by the shelf as a whole, so they
 // unlock themselves inside unlockAchievements. Pure over (state,
-// gamesPlayed) so any caller — or a future server — can evaluate it.
-export function derivedToUnlock(state: AchievementState, gamesPlayed: number): string[] {
+// progress) so any caller — or a future server — can evaluate it.
+// `progress` is every game's stored record (best/progress highs), so a
+// badge can also be earned by past play that predates the trophy.
+// Completion badges count fully-earned GAMES (see the completion check at
+// the bottom) rather than the shelf as a whole.
+export function derivedToUnlock(state: AchievementState, progress: GameProgress[]): string[] {
   const out: string[] = [];
   const ids = ACHIEVEMENTS.map((achievement) => achievement.id);
   const earned = ids.filter((id) => id in state).length;
+  if (earned >= Math.ceil(ids.length / 4)) out.push("site-quarter");
   if (earned >= Math.ceil(ids.length / 2)) out.push("site-halfway");
-  if (gamesPlayed >= 3) out.push("site-explorer");
-  // Completionist: every achievement of any one game.
+  if (earned >= Math.ceil((ids.length * 3) / 4)) out.push("site-three-quarters");
+  if (ids.length > 0 && earned >= ids.length) out.push("site-full-shelf");
+  if (progress.length >= 3) out.push("site-explorer");
+  if (progress.length >= 8) out.push("site-globetrotter");
+  if (progress.length >= 15) out.push("site-grand-tour");
+  const bestHigh = Math.max(0, ...progress.map((row) => row.best));
+  if (bestHigh >= 100) out.push("site-high-scorer");
+  if (bestHigh >= 500) out.push("site-record-breaker");
+  if (bestHigh >= 1000) out.push("site-legend");
+  const deepGames = progress.filter((row) => row.progress >= 10).length;
+  if (deepGames >= 2) out.push("site-well-versed");
+  const points = earnedPoints(state);
+  if (points >= 500) out.push("site-points-500");
+  if (points >= 1000) out.push("site-points-1000");
+  // Completion badges count games whose every achievement is earned.
   const byGame = new Map<string, string[]>();
   for (const def of ACHIEVEMENTS) {
     if (!def.gameId) continue;
@@ -270,12 +685,13 @@ export function derivedToUnlock(state: AchievementState, gamesPlayed: number): s
     list.push(def.id);
     byGame.set(def.gameId, list);
   }
-  for (const list of byGame.values()) {
-    if (list.length > 0 && list.every((id) => id in state)) {
-      out.push("site-completionist");
-      break;
-    }
-  }
+  const gameLists = [...byGame.values()];
+  const completedGames = gameLists.filter(
+    (list) => list.length > 0 && list.every((id) => id in state)
+  ).length;
+  if (completedGames >= 1) out.push("site-completionist");
+  if (completedGames >= 2) out.push("site-double-completionist");
+  if (gameLists.length > 0 && completedGames >= gameLists.length) out.push("site-shelf-clearer");
   return out.filter((id) => !(id in state));
 }
 
@@ -311,7 +727,7 @@ export function unlockAchievements(ids: string[]): AchievementDef[] {
   while (added && guard < 4) {
     added = false;
     guard += 1;
-    for (const id of derivedToUnlock(state, listGameProgress().length)) {
+    for (const id of derivedToUnlock(state, listGameProgress())) {
       if (add(id)) added = true;
     }
   }

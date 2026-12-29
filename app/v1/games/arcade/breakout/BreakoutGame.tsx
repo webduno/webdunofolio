@@ -11,6 +11,7 @@ import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
+import { unlockAchievements } from "@/lib/v1/achievements";
 
 const GAME_ID = "breakout";
 
@@ -147,6 +148,9 @@ export function BreakoutGame() {
 
   const advanceLevel = () => {
     const nextLevel = levelRef.current + 1;
+    // Trophy shelf: clearing a board (level 5 is the milestone).
+    if (livesRef.current >= 3) unlockAchievements(["bo-perfect-board"]);
+    if (nextLevel >= 4) unlockAchievements(["bo-level-5", "site-first-step"]);
     const nextBricks = makeBricks(nextLevel);
     levelRef.current = nextLevel;
     setLevel(nextLevel);
@@ -239,11 +243,16 @@ export function BreakoutGame() {
         else next.vy *= -1;
         scoreRef.current += 10;
         setScore(scoreRef.current);
+        unlockAchievements(["bo-first-brick"]);
       }
       if (changed) setBricks([...bricksRef.current]);
 
       if (bricksRef.current.every((brick) => !brick.alive)) {
-        if (levelRef.current >= LEVELS.length - 1) endGame("All levels cleared");
+        if (levelRef.current >= LEVELS.length - 1) {
+          if (livesRef.current >= 3) unlockAchievements(["bo-perfect-board"]);
+          unlockAchievements(["bo-all-levels"]);
+          endGame("All levels cleared");
+        }
         else advanceLevel();
       } else if (next.y < TABLE.minY) {
         livesRef.current -= 1;

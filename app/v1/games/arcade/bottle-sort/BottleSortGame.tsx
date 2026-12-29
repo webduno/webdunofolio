@@ -6,6 +6,7 @@ import { Text } from "@react-three/drei";
 import { Vector3, type Group, type PerspectiveCamera } from "three";
 import { damp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
+import { unlockAchievements } from "@/lib/v1/achievements";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
@@ -491,6 +492,12 @@ export function BottleSortGame() {
       setScore(scoreRef.current);
       clearTimer.current = CLEAR_DELAY;
       showSnackbar(`Level ${levelRef.current} clear`);
+      // Trophy shelf: first sort, a level-5 milestone, and hidden-color
+      // stages (stageFor flags them; level 6 is the first mystery stage).
+      const trophyIds = ["bs-first-pour", "site-first-step"];
+      if (levelRef.current >= 5) trophyIds.push("bs-level-5");
+      if (stageFor(levelRef.current).mystery) trophyIds.push("bs-hidden-colors");
+      unlockAchievements(trophyIds);
       return;
     }
 

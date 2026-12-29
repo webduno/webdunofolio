@@ -7,6 +7,7 @@ import { Plane, Raycaster, Vector2, Vector3, type Mesh, type PerspectiveCamera }
 import type { OrbitControls as OrbitControlsImpl } from "three/examples/jsm/controls/OrbitControls.js";
 import { clamp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { migrateLegacyGame, readGameRecord, writeGameRecord } from "@/lib/v1/storage";
+import { unlockAchievements } from "@/lib/v1/achievements";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
@@ -311,6 +312,9 @@ export function MiniGolfGame() {
     };
     applySave(nextSave);
     setBest(nextBest);
+    // Trophy shelf: finishing a course, and the Neon Night tourist run.
+    unlockAchievements(["mg-course-clear", "site-first-step"]);
+    if (finished.id === "neon") unlockAchievements(["mg-tourist"]);
     setPlaying(false);
     setGameOver(true);
     playSoundEffect("/v1/sfx/short/badbip.wav");
@@ -323,6 +327,11 @@ export function MiniGolfGame() {
     const points = sunk ? result.points : 0;
     scoreRef.current += points;
     setScore(scoreRef.current);
+    // Trophy shelf: first sunk hole, and the single-stroke hole-in-one.
+    if (sunk) {
+      unlockAchievements(["mg-first-hole"]);
+      if (strokesRef.current === 1) unlockAchievements(["mg-hole-in-1"]);
+    }
     holeTimer.current = HOLE_DELAY;
     showSnackbar(sunk ? `${result.label} +${points}` : "Max strokes. +0", 1500);
   };

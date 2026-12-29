@@ -12,6 +12,7 @@ import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
+import { unlockAchievements } from "@/lib/v1/achievements";
 
 const GAME_ID = "pong";
 
@@ -134,6 +135,7 @@ export function PongGame() {
   }, [setOrbitLocked]);
 
   const startGame = () => {
+    if (difficultyRef.current === "hard") unlockAchievements(["po-hard-mode"]);
     ball.current = serveBall(DIFFICULTIES[difficultyRef.current]);
     playerX.current = 0;
     computerX.current = 0;
@@ -148,6 +150,7 @@ export function PongGame() {
   const endGame = () => {
     playingRef.current = false;
     setOrbitLocked(false);
+    if (scoreRef.current >= 50) unlockAchievements(["po-score-50"]);
     const nextBest = keepBest(readGameRecord(GAME_ID)?.best || 0, scoreRef.current);
     writeGameRecord(GAME_ID, { best: nextBest, progress: nextBest });
     setBest(nextBest);
@@ -238,6 +241,9 @@ export function PongGame() {
         keepPlayableAngle(next, Math.sign(offset) || Math.sign(next.vx) || 1);
         scoreRef.current += 1;
         setScore(scoreRef.current);
+        // Trophy shelf: rally length (returns this run — score resets each game).
+        if (scoreRef.current >= 10) unlockAchievements(["po-first-return"]);
+        if (scoreRef.current >= 25) unlockAchievements(["po-rally-25"]);
       } else if (next.y < TABLE.minY) {
         endGame();
       }

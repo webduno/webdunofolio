@@ -7,6 +7,7 @@ import type { PerspectiveCamera, Vector3 } from "three";
 import { keepBest, pick, toScore } from "@/lib/v1/math/scalar.js";
 import { overlaps2 } from "@/lib/v1/math/aabb.js";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
+import { unlockAchievements } from "@/lib/v1/achievements";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
@@ -284,6 +285,8 @@ export function SnakeGame() {
   const advanceLevel = () => {
     const nextLevel = levelRef.current + 1;
     levelRef.current = nextLevel;
+    // Trophy shelf: reaching level 2 (index 1) is the first level-up.
+    unlockAchievements(["sn-level-1", "site-first-step"]);
     setLevel(nextLevel);
     snakeRef.current = startSnake();
     foodRef.current = spawnFood(snakeRef.current, LEVELS[nextLevel]);
@@ -442,6 +445,7 @@ export function SnakeGame() {
     snakeRef.current = [next, ...body];
     if (ate) {
       scoreRef.current += 1;
+      unlockAchievements(["sn-first-snack"]);
       const lastLevel = levelRef.current >= LEVELS.length - 1;
       if (!lastLevel && scoreRef.current % FOOD_PER_LEVEL === 0) {
         advanceLevel();
@@ -451,6 +455,7 @@ export function SnakeGame() {
       foodRef.current = spawnFood(snakeRef.current, obstacles);
       if (!foodRef.current) {
         syncView();
+        unlockAchievements(["sn-full-board"]);
         endGame("Board filled");
         return;
       }

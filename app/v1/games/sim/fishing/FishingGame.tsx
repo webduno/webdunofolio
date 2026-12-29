@@ -6,6 +6,7 @@ import { Line, Text } from "@react-three/drei";
 import { Vector3, type Group, type PerspectiveCamera } from "three";
 import { clamp, damp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
+import { unlockAchievements } from "@/lib/v1/achievements";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
@@ -209,6 +210,8 @@ export function FishingGame() {
 
   const landCast = () => {
     const zone = zoneForPower(clamp(powerRef.current, POWER_MIN, 1));
+    // Trophy shelf: a full-power cast that reaches the far (Deep Pool) zone.
+    if (zone >= 2 && powerRef.current >= 1) unlockAchievements(["fi-far-cast"]);
     hookedFish.current = fishForZone(zone);
     setBobber({ x: castTo.current.x, z: castTo.current.z, visible: true });
     biteTimer.current = randomBiteDelay();
@@ -256,6 +259,10 @@ export function FishingGame() {
     const points = Math.round(fish.points * (1 + Math.max(0, 1 - active!.tension) * 0.25));
     scoreRef.current += points;
     caughtCountRef.current += 1;
+    // Trophy shelf: first catch, a 10-fish run, and the rare Golden Koi.
+    if (caughtCountRef.current === 1) unlockAchievements(["fi-first-catch", "site-first-step"]);
+    if (caughtCountRef.current >= 10) unlockAchievements(["fi-ten-caught"]);
+    if (fish.id === "golden") unlockAchievements(["fi-golden-koi"]);
     setScore(scoreRef.current);
     setCaughtCount(caughtCountRef.current);
     setLastFish(fish);

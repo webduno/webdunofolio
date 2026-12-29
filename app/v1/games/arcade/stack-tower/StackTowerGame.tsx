@@ -6,6 +6,7 @@ import { Text } from "@react-three/drei";
 import { Vector3, type Mesh, type PerspectiveCamera } from "three";
 import { keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
+import { unlockAchievements } from "@/lib/v1/achievements";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
@@ -288,6 +289,7 @@ export function StackTowerGame() {
 
     const placed: Block = { ...moving };
     if (Math.abs(offset) <= PERFECT) {
+      unlockAchievements(["st-perfect"]);
       placed[along] = top[along];
       if (cfg.shrinkPerfect > 0) {
         placed[size] = Math.max(0.12, placed[size] - cfg.shrinkPerfect);
@@ -322,6 +324,11 @@ export function StackTowerGame() {
       setPlaying(false);
       setLevelClear(true);
       saveBest(carried, clearedLevel + 1);
+      // Trophy shelf: level clears (level 1 is also the site-wide first step).
+      const trophyIds = ["st-first-block", "site-first-step"];
+      if (clearedLevel >= 5) trophyIds.push("st-level-5");
+      if (clearedLevel >= 10) trophyIds.push("st-skyline", "site-decade");
+      unlockAchievements(trophyIds);
       showSnackbar(`Level ${clearedLevel} clear!`, 1600);
       return;
     }
