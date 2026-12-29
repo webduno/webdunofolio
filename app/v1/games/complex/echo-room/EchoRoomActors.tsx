@@ -3,28 +3,36 @@
 import type { RefObject } from "react";
 import type { Mesh } from "three";
 import { SolidBox } from "@/components/v1/SolidBox";
-import { DOOR_W, EXIT, GATE_COLORS, ROOM, START, type Room } from "./echoRoomWorld";
+import { DOOR_W, EXIT, GATE_COLORS, GHOST_OPACITY, ROOM, SPEED_COLOR, START, TOGGLE_COLORS, type Room } from "./echoRoomWorld";
 
 export const DOOR_PLATE = { idle: "#9be59b", held: "#00ff00" };
 export const GATE_PLATE_IDLE = ["#ffd8a8", "#e6c2ff"];
+export const GHOST_PLATE = { idle: "#d7f0ff", held: "#7ad7ff" };
 
 const WALL_H = 0.9;
 const GATE_H = 1.2;
 
-export function plateColor(opens: "door" | number, held: boolean) {
+export function plateColor(opens: "door" | number, held: boolean, ghost = false) {
+  if (ghost) return held ? GHOST_PLATE.held : GHOST_PLATE.idle;
   if (opens === "door") return held ? DOOR_PLATE.held : DOOR_PLATE.idle;
   return held ? GATE_COLORS[opens] : GATE_PLATE_IDLE[opens];
+}
+
+export function toggleColor(opens: number, active: boolean) {
+  return active ? TOGGLE_COLORS[0] : TOGGLE_COLORS[1];
 }
 
 export function RoomScene({
   room,
   gateMeshes,
   plateMeshes,
+  toggleMeshes,
   doorMesh,
 }: {
   room: Room;
   gateMeshes: RefObject<(Mesh | null)[]>;
   plateMeshes: RefObject<(Mesh | null)[]>;
+  toggleMeshes: RefObject<(Mesh | null)[]>;
   doorMesh: RefObject<Mesh | null>;
 }) {
   const size = ROOM * 2;
@@ -83,8 +91,42 @@ export function RoomScene({
             plateMeshes.current[index] = mesh;
           }}
           args={[1.1, 0.08, 1.1]}
-          color={plateColor(plate.opens, false)}
+          color={plateColor(plate.opens, false, plate.ghost)}
           position={[plate.x, 0.04, plate.z]}
+          opacity={plate.ghost ? GHOST_OPACITY : 1}
+        />
+      ))}
+      {room.plates.map((plate, index) => {
+        if (plate.gateTwin === undefined || index > plate.gateTwin) return null;
+        const twin = room.plates[plate.gateTwin];
+        const dx = twin.x - plate.x;
+        const dz = twin.z - plate.z;
+        const length = Math.hypot(dx, dz);
+        const angle = Math.atan2(dz, dx);
+        return (
+          <group key={`link-${index}`} position={[(plate.x + twin.x) / 2, 0.06, (plate.z + twin.z) / 2]} rotation={[0, -angle, 0]}>
+            <SolidBox args={[length, 0.04, 0.18]} color={GATE_COLORS[plate.opens as number]} position={[0, 0, 0]} castShadow={false} />
+          </group>
+        );
+      })}
+      {(room.toggles ?? []).map((toggle, index) => (
+        <SolidBox
+          key={`toggle-${index}`}
+          ref={(mesh) => {
+            toggleMeshes.current[index] = mesh;
+          }}
+          args={[0.9, 0.14, 0.9]}
+          color={toggleColor(toggle.opens, false)}
+          position={[toggle.x, 0.07, toggle.z]}
+        />
+      ))}
+      {(room.speedPads ?? []).map((pad, index) => (
+        <SolidBox
+          key={`pad-${index}`}
+          args={[pad.w, 0.03, pad.d]}
+          color={SPEED_COLOR}
+          position={[pad.x, 0.015, pad.z]}
+          castShadow={false}
         />
       ))}
     </>

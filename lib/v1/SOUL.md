@@ -158,6 +158,16 @@ A complex game is not ready if play is one action and then the round is over. Co
 - Score grows as the loop continues. A finished complex round can score more than 1.
 - Best keeps the strongest run, so the long-term goal still matters after the first win.
 
+## Achievements
+
+One shared trophy shelf for every game (`lib/v1/achievements.ts`), stored under `v1:achievements` (the colon keeps it out of `listGameProgress`).
+
+- Definitions live in the `ACHIEVEMENTS` array: stable id, owning game (or `null` for site-wide), name, one-line how-to, icon, and tier (bronze/silver/gold/platinum = 10/25/50/100 points).
+- A game earns by calling `unlockAchievements([...ids])` at the feat moment — that's all. It returns only the newly-unlocked definitions, dispatches each as `v1:achievement-unlocked`, and the global `AchievementToast` (root layout) pops the badge. Games never snackbar trophies themselves.
+- Site-wide badges can be **derived**: `derivedToUnlock(state, gamesPlayed)` is evaluated inside `unlockAchievements` (halfway, explorer, completionist), so they unlock themselves with no per-game code.
+- `/v1/achievements` lists the whole shelf with points, tier counts, and a progress bar; the hub nav shows an earned-count chip (`AchievementBadge`).
+- To add trophies to a game: add rows to the registry, then call `unlockAchievements` from the game's clear/milestone handlers. Redstone Lab is the reference wiring.
+
 ## Score
 
 Scores are whole numbers on screen and in best.

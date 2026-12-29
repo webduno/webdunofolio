@@ -50,7 +50,7 @@ export const V1_GAMES: V1Game[] = [
     category: "arcade",
     stack: "r3f",
     href: "/v1/games/arcade/pong",
-    parts: ["r3f-stage", "paddle", "ball"],
+    parts: ["r3f-stage", "paddle", "ball", "cabinet", "storage"],
     status: "playable",
   },
   {
@@ -59,7 +59,7 @@ export const V1_GAMES: V1Game[] = [
     category: "arcade",
     stack: "r3f",
     href: "/v1/games/arcade/breakout",
-    parts: ["r3f-stage", "paddle", "ball", "bricks"],
+    parts: ["r3f-stage", "paddle", "ball", "bricks", "cabinet", "storage"],
     status: "playable",
   },
   {
@@ -122,7 +122,7 @@ export const V1_GAMES: V1Game[] = [
     category: "complex",
     stack: "r3f",
     href: "/v1/games/complex/redstone-lab",
-    parts: ["r3f-stage", "solid-box", "pointer", "game-hud", "storage"],
+    parts: ["r3f-stage", "solid-box", "pointer", "game-hud", "storage", "achievements"],
     status: "playable",
   },
   {
@@ -185,7 +185,7 @@ export const V1_GAMES: V1Game[] = [
     category: "arcade",
     stack: "r3f",
     href: "/v1/games/arcade/circuit-racer",
-    parts: ["r3f-stage", "third-person-camera", "keyboard", "solid-box", "pointer", "game-hud"],
+    parts: ["r3f-stage", "third-person-camera", "keyboard", "solid-box", "pointer", "game-hud", "storage"],
     status: "playable",
   },
   {
@@ -212,7 +212,16 @@ export const V1_GAMES: V1Game[] = [
     category: "arcade",
     stack: "r3f",
     href: "/v1/games/arcade/mini-golf",
-    parts: ["r3f-stage", "solid-box", "pointer", "game-hud"],
+    parts: ["r3f-stage", "solid-box", "pointer", "game-hud", "storage"],
+    status: "playable",
+  },
+  {
+    id: "contour-golf",
+    title: "Contour Golf",
+    category: "arcade",
+    stack: "r3f",
+    href: "/v1/games/arcade/contour-golf",
+    parts: ["r3f-stage", "solid-box", "pointer", "game-hud", "storage"],
     status: "playable",
   },
   {
@@ -521,6 +530,14 @@ export const V1_SHARED_PARTS: V1SharedPart[] = [
     summary:
       "localStorage records live under the v1: prefix, one key per game. Each record keeps best, progress, and an optional save, and listGameProgress reads every game for the same player.",
     canBuild: "Saved runs and cross-game progress checks, such as Pizza Garden reading Fridge Tower or bottle progress.",
+  },
+  {
+    id: "achievements",
+    title: "Achievements",
+    group: "goal",
+    summary:
+      "One shared trophy shelf (v1:achievements) for every game. Definitions live in lib/v1/achievements.ts; games call unlockAchievements and announce what is new, and /v1/achievements lists the shelf.",
+    canBuild: "First-clear, milestone, and skill trophies that carry across games.",
   },
 ];
 

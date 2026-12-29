@@ -10,11 +10,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Text } from "@react-three/drei";
 import { keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
+import { unlockAchievements } from "@/lib/v1/achievements";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
-import { ERASE_TOOL, ELEMENTS, elementById, isRotatable, type ToolId } from "./logic/elements";
+import { ERASE_TOOL, ELEMENTS, ROLE_LABELS, SHOP_ELEMENTS, elementById, isRotatable, isToggle, type ToolId } from "./logic/elements";
 import {
   GRID,
   allLampsLit,
@@ -65,7 +66,7 @@ export function RedstoneLabGame() {
   const setHud = useGameHudSetter();
 
   const gridRef = useRef<Grid>(buildBoard(1));
-  const cashRef = useRef(40);
+  const cashRef = useRef(goldFor(1));
   const scoreRef = useRef(0);
   const levelRef = useRef(1);
   const toolRef = useRef<ToolId>("wire");
@@ -76,10 +77,13 @@ export function RedstoneLabGame() {
   const dragToolRef = useRef<ToolId>("wire");
   const clearedRef = useRef(false);
   const phaseRef = useRef<Phase>("start");
+  // Achievement bookkeeping (shared shelf in lib/v1/achievements).
+  const cameraSeenRef = useRef<Set<CameraMode>>(new Set(["orbit"]));
+  const flipsRef = useRef(0);
 
   const [phase, setPhase] = useState<Phase>("start");
   const [grid, setGrid] = useState<Grid>(() => buildBoard(1));
-  const [cash, setCash] = useState(40);
+  const [cash, setCash] = useState(() => goldFor(1));
   const [score, setScore] = useState(0);
   const [level, setLevel] = useState(1);
   const [tool, setTool] = useState<ToolId>("wire");
@@ -96,6 +100,13 @@ export function RedstoneLabGame() {
   const cfg = levelConfig(level);
   const toolDef = tool === ERASE_TOOL ? null : elementById(tool);
   const selectedDef = toolDef ?? ELEMENTS[0];
+  // Per-level shop: fixtures are never sold, and a level may hide tools it
+  // hasn't taught yet (cfg.shop) so its lesson can't be bypassed.
+  const shopElements = cfg.shop
+    ? SHOP_ELEMENTS.filter((element) => cfg.shop?.includes(element.id))
+    : SHOP_ELEMENTS;
+  const shopAllows = (id: ToolId) =>
+    id === ERASE_TOOL || shopElements.some((element) => element.id === id);
 
   const setCashBoth = (next: number) => {
     cashRef.current = next;
@@ -107,10 +118,27 @@ export function RedstoneLabGame() {
     setPhase(next);
   };
 
+  // Unlock trophies on the shared shelf; the global AchievementToast
+  // announces whatever landed (lib/v1/achievements).
+  const announceAchievements = (ids: string[]) => unlockAchievements(ids);
+
   const clearLevel = () => {
     if (clearedRef.current) return;
     clearedRef.current = true;
-    const gain = scoreFor(levelRef.current, cashRef.current);
+    const clearedLevel = levelRef.current;
+    const gain = scoreFor(clearedLevel, cashRef.current);
+    // Trophy shelf: first clear, the gate lesson of THIS level, level
+    // milestones, and a clean solve ($20+ left).
+    const trophyIds = ["rs-first-spark", "site-first-step"];
+    if (clearedLevel === 4) trophyIds.push("rs-dark-room");
+    if (clearedLevel === 7) trophyIds.push("rs-double-lock");
+    if (clearedLevel === 8) trophyIds.push("rs-either-or");
+    if (clearedLevel === 11) trophyIds.push("rs-vault");
+    if (clearedLevel === 12) trophyIds.push("rs-grand-circuit");
+    if (clearedLevel >= 5) trophyIds.push("rs-master-builder");
+    if (clearedLevel >= 10) trophyIds.push("rs-circuit-bend", "site-decade");
+    if (cashRef.current >= 20) trophyIds.push("rs-clean-solve");
+    announceAchievements(trophyIds);
     scoreRef.current += gain;
     setScore(scoreRef.current);
     const record = readGameRecord(GAME_ID);
@@ -143,6 +171,14 @@ export function RedstoneLabGame() {
     gridRef.current = board;
     setGrid(cloneGrid(board));
     setCashBoth(goldFor(nextLevel));
+    // A tool this level doesn't sell can't stay selected.
+    const nextShop = levelConfig(nextLevel).shop;
+    const nextAllowed =
+      nextShop === undefined || toolRef.current === ERASE_TOOL || nextShop.includes(toolRef.current);
+    if (!nextAllowed) {
+      toolRef.current = "wire";
+      setTool("wire");
+    }
     if (!keepScore) {
       scoreRef.current = 0;
       setScore(0);
@@ -185,6 +221,9 @@ export function RedstoneLabGame() {
     }
     const def = toolId === ERASE_TOOL ? null : elementById(toolId);
     if (!def && toolId !== ERASE_TOOL) return;
+    // A tool the level doesn't sell can't be placed (also guards stray
+    // drags after a level switch with a stale tool selected).
+    if (!shopAllows(toolId)) return;
 
     if (toolId === ERASE_TOOL) {
       if (!current.el) return;
@@ -206,7 +245,7 @@ export function RedstoneLabGame() {
     }
     if (current.el === def.id) return;
     const next = cloneGrid(gridRef.current);
-    next[z][x] = { el: def.id, rot: rotRef.current, on: def.kind === "switch", fixed: false };
+    next[z][x] = { el: def.id, rot: rotRef.current, on: def.kind === "toggle", fixed: false };
     gridRef.current = next;
     setGrid(cloneGrid(next));
     setCashBoth(cashRef.current - def.cost);
@@ -216,18 +255,19 @@ export function RedstoneLabGame() {
   const cellDown = (x: number, z: number) => {
     if (pausedRef.current || phaseRef.current !== "build") return;
     const cell = gridRef.current[z][x];
-    // Clicking a placed switch flips it. Clicking a rotatable with the same
-    // tool rotates in place (handy on touch, where R is unavailable).
-    if (cell.el === "switch" && toolRef.current !== ERASE_TOOL) {
-      if (cell.fixed) {
-        showSnackbar("That switch is fixed by the level", 1200);
-        return;
-      }
+    // Clicking a placed toggle (switch/lever) flips it — including
+    // level-placed ones, which stay locked against erase/replace but are
+    // exactly what the NOT puzzles ask you to flip. Clicking a rotatable
+    // with the same tool rotates in place (handy on touch, where R is
+    // unavailable).
+    if (cell.el && isToggle(cell.el) && toolRef.current !== ERASE_TOOL) {
       const next = cloneGrid(gridRef.current);
       next[z][x] = { ...next[z][x], on: !next[z][x].on };
       gridRef.current = next;
       setGrid(cloneGrid(next));
       playSoundEffect(SFX.door, 0.4);
+      flipsRef.current += 1;
+      if (flipsRef.current >= 10) announceAchievements(["rs-flip-flop"]);
       return;
     }
     if (cell.el && isRotatable(cell.el) && toolRef.current === cell.el) {
@@ -285,6 +325,7 @@ export function RedstoneLabGame() {
 
   const pickTool = (next: ToolId) => {
     if (pausedRef.current || phaseRef.current !== "build") return;
+    if (!shopAllows(next)) return;
     toolRef.current = next;
     setTool(next);
     playSoundEffect(SFX.click, 0.4);
@@ -300,6 +341,11 @@ export function RedstoneLabGame() {
     cameraRef.current = next;
     setCameraMode(next);
     playSoundEffect(SFX.click, 0.4);
+    cameraSeenRef.current.add(next);
+    const seen = cameraSeenRef.current;
+    if (seen.has("top") && seen.has("iso") && seen.has("side")) {
+      announceAchievements(["rs-camera-tour"]);
+    }
   };
 
   const setSpinBoth = (next: boolean) => {
@@ -349,7 +395,7 @@ export function RedstoneLabGame() {
   }, []);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  // Autosave while building so a refresh keeps the circuit.
+    // Autosave while building so a refresh keeps the circuit.
   useEffect(() => {
     if (phase !== "build") return;
     writeGameRecord(GAME_ID, {
@@ -358,6 +404,18 @@ export function RedstoneLabGame() {
       save: { level, grid, cash, score, tool, rot, camera: cameraMode, spin } satisfies Save,
     });
   }, [best, cameraMode, cash, grid, level, phase, rot, score, spin, tool]);
+
+  // If a level's shop hides the selected tool, fall back to wire so the
+  // toolbar always has a valid, visible selection.
+  /* eslint-disable react-hooks/set-state-in-effect */
+  useEffect(() => {
+    if (tool !== ERASE_TOOL && !shopAllows(tool)) {
+      toolRef.current = "wire";
+      setTool("wire");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- shopAllows derives from cfg.shop, listed here
+  }, [cfg.shop, tool]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   useLayoutEffect(() => {
     if (phase === "clear") {
@@ -399,7 +457,7 @@ export function RedstoneLabGame() {
         <div className={styles.levelGoal}>
           {cfg.goal}
           <br />
-          Bonus +{cfg.bonus} · tap a placed switch to flip it
+          Bonus +{cfg.bonus} · tap a placed switch or lever to flip it
         </div>
 
         <div className={styles.camRow} onMouseDown={(event) => event.preventDefault()}>
@@ -430,7 +488,7 @@ export function RedstoneLabGame() {
         </div>
 
         <div className={styles.toolbar} onMouseDown={(event) => event.preventDefault()}>
-          {ELEMENTS.map((element) => {
+          {shopElements.map((element) => {
             const selected = tool === element.id;
             const afford = cash >= element.cost;
             return (
@@ -443,10 +501,16 @@ export function RedstoneLabGame() {
                 onClick={() => pickTool(element.id)}
               >
                 <span>{element.name}</span>
-                <span className={styles.toolSmall}>${element.cost}</span>
+                <span className={styles.toolSmall}>{ROLE_LABELS[element.role]} · ${element.cost}</span>
               </button>
             );
           })}
+          {SHOP_ELEMENTS.filter((element) => !shopAllows(element.id)).map((element) => (
+            <span key={element.id} className={`${styles.tool} ${styles.toolStock}`} aria-hidden="true">
+              <span>{element.name}</span>
+              <span className={styles.toolSmall}>Not stocked here</span>
+            </span>
+          ))}
           <button
             className={`${styles.tool} ${tool === ERASE_TOOL ? styles.toolSelected : ""} ${styles.toolDanger}`}
             type="button"
@@ -467,7 +531,10 @@ export function RedstoneLabGame() {
   }, [best, cameraMode, cash, cfg, grid, lamps.length, level, litCount, phase, rot, score, selectedDef, setHud, spin, tool]);
 
   const hoverCell = hover ? grid[hover.z][hover.x] : null;
-  const hoverOk = !hoverCell?.fixed;
+  // Red only where placing is truly blocked: a fixed cell is fine to flip
+  // when it's a toggle (preset switches stay flippable by design).
+  const hoverOk =
+    !hoverCell?.fixed || (hoverCell.el !== null && isToggle(hoverCell.el));
 
   return (
     <>
@@ -478,7 +545,7 @@ export function RedstoneLabGame() {
       {/* Board cells (rendered only when occupied) */}
       {grid.map((row, z) =>
         row.map((cell, x) =>
-          cell.el ? <CellBlock key={`${x}-${z}`} cell={cell} x={x} z={z} power={power[z][x]} /> : null,
+          cell.el ? <CellBlock key={`${x}-${z}`} cell={cell} x={x} z={z} power={power[z][x]} grid={grid} powerMap={power} /> : null,
         ),
       )}
 
@@ -527,7 +594,7 @@ export function RedstoneLabGame() {
             Click the BLUE Button to Play
           </Text>
           <Text color="#123" fontSize={0.2} maxWidth={4.6} textAlign="center" position={[-2.6, 1.7, -1.5]} rotation={[-0.35, 0, 0]} anchorX="center" anchorY="middle">
-            {"Place wires, torches and gates.\nSpin the camera freely — Top, Iso or Side.\nLight every lamp to clear the level."}
+            {"Place wires, switches and gates.\nSpin the camera freely — Top, Iso or Side.\nLight every lamp to clear the level."}
           </Text>
         </>
       )}

@@ -1,0 +1,17 @@
+{
+  "generatedAt": "2026-12-29T06:59:15.138Z",
+  "baseUrl": "http://localhost:47364",
+  "width": 1280,
+  "height": 720,
+  "format": "png",
+  "images": [
+    {
+      "id": "contour-golf",
+      "title": "Contour Golf",
+      "href": "/v1/games/arcade/contour-golf",
+      "file": "contour-golf.png",
+      "url": "/thumbnails/contour-golf.png",
+      "status": "ok"
+    }
+  ]
+}

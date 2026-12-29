@@ -2,6 +2,12 @@
 // Pattern: sim/city-builder + composite CityActors (SolidBox tile bodies,
 // damp-driven camera rig). Signal color is the pure simulation's power
 // level mapped to a hot red; the board itself never changes shape.
+//
+// Every element reads instantly: the Power Block wears a ⚡ badge, toggles
+// stand up (on) or lie flat (off), rotatables (Repeater / NOT / AND / XOR)
+// carry a chevron on the face they feed, AND/XOR show their two input
+// posts, and wires grow arms toward powered neighbours so a circuit reads
+// as one connected run at any camera angle.
 
 "use client";
 
@@ -13,7 +19,7 @@ import type { OrbitControls as OrbitControlsImpl } from "three/examples/jsm/cont
 import { damp } from "@/lib/v1/math/scalar.js";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { elementById } from "./logic/elements";
-import { GRID, MAX_POWER, kindOf, type Cell } from "./logic/simulation";
+import { DIRS, GRID, MAX_POWER, kindOf, type Cell, type Grid } from "./logic/simulation";
 
 export const TILE = 1;
 export const BOARD_EXTENT = GRID * TILE;
@@ -40,17 +46,17 @@ export function BoardBase() {
   );
 }
 
-type BlockProps = { cell: Cell; x: number; z: number; power: number };
+type BlockProps = { cell: Cell; x: number; z: number; power: number; grid?: Grid; powerMap?: number[][] };
 
-function Torch({ cell, power }: BlockProps) {
-  const yaw = cell.rot * (Math.PI / 2);
-  const hot = signalColor(power);
+function PowerBlock({ cell }: BlockProps) {
+  const def = elementById(cell.el ?? "power");
   return (
     <group>
-      <SolidBox args={[0.22, 0.5, 0.22]} color="#8a5a2b" position={[0, 0.32, -0.22]} castShadow={false} />
-      <group rotation={[0, yaw, 0]}>
-        <SolidBox args={[0.3, 0.22, 0.3]} color={hot} position={[0, 0.66, 0.12]} castShadow={false} />
-      </group>
+      <SolidBox args={[0.66, 0.56, 0.66]} color={def?.color ?? "#e63946"} position={[0, 0.35, 0]} />
+      <SolidBox args={[0.34, 0.2, 0.34]} color="#fff" position={[0, 0.7, 0]} castShadow={false} />
+      <Text color="#7f1d1d" fontSize={0.2} position={[0, 0.7, 0.18]} anchorX="center" anchorY="middle">
+        ⚡
+      </Text>
     </group>
   );
 }
@@ -69,14 +75,40 @@ function Lamp({ cell, power }: BlockProps) {
   );
 }
 
-function SwitchBlock({ cell }: BlockProps) {
+// Toggles: the Switch is a flat paddle that tips up when on; the Lever is
+// a stick on a pivot (pulled toward -z = on, pushed to +z = off) so the
+// two read differently at a glance.
+function Toggle({ cell }: BlockProps) {
   const def = elementById(cell.el ?? "switch");
+  const isLever = cell.el === "lever";
+  if (isLever) {
+    return (
+      <group>
+        <SolidBox args={[0.56, 0.36, 0.56]} color={def?.color ?? "#c9b896"} position={[0, 0.26, 0]} />
+        <group rotation={[cell.on ? -0.9 : 0.9, 0, 0]} position={[0, 0.46, 0]}>
+          <SolidBox args={[0.12, 0.44, 0.12]} color="#8a5a2b" position={[0, 0.2, 0]} castShadow={false} />
+          <SolidBox args={[0.22, 0.14, 0.22]} color={cell.on ? "#e63946" : "#374151"} position={[0, 0.44, 0]} castShadow={false} />
+        </group>
+      </group>
+    );
+  }
   return (
     <group>
       <SolidBox args={[0.56, 0.42, 0.56]} color={def?.color ?? "#d9dde3"} position={[0, 0.28, 0]} />
       <group rotation={[(cell.on ? -1 : 1) * 0.5, 0, 0]} position={[0, 0.54, cell.on ? -0.14 : 0.14]}>
         <SolidBox args={[0.5, 0.1, 0.18]} color={cell.on ? "#e63946" : "#374151"} castShadow={false} />
       </group>
+    </group>
+  );
+}
+
+// Directional arrow head: a small wedge sitting on the face the element
+// feeds (+z in the element's local frame, before the yaw rotation).
+function FacingArrow({ color }: { color: string }) {
+  return (
+    <group>
+      <SolidBox args={[0.24, 0.1, 0.16]} color={color} position={[0, 0.5, 0.34]} castShadow={false} />
+      <SolidBox args={[0.12, 0.1, 0.18]} color={color} position={[0, 0.5, 0.48]} castShadow={false} />
     </group>
   );
 }
@@ -89,7 +121,7 @@ function Repeater({ cell, power }: BlockProps) {
     <group rotation={[0, yaw, 0]}>
       <SolidBox args={[0.7, 0.3, 0.5]} color={def?.color ?? "#9aa3ad"} position={[0, 0.22, 0]} />
       <SolidBox args={[0.5, 0.12, 0.2]} color={hot} position={[0, 0.42, 0]} castShadow={false} />
-      <SolidBox args={[0.16, 0.18, 0.06]} color={def?.accent ?? "#e63946"} position={[0.28, 0.4, 0.28]} castShadow={false} />
+      <FacingArrow color={def?.accent ?? "#e63946"} />
     </group>
   );
 }
@@ -103,29 +135,74 @@ function NotGate({ cell, power }: BlockProps) {
       <SolidBox args={[0.62, 0.34, 0.62]} color={def?.color ?? "#456"} position={[0, 0.24, 0]} />
       <SolidBox args={[0.3, 0.14, 0.3]} color={hot} position={[0, 0.46, 0]} castShadow={false} />
       <SolidBox args={[0.12, 0.12, 0.12]} color={def?.accent ?? "#ffca3a"} position={[0, 0.5, 0.3]} castShadow={false} />
+      <FacingArrow color="#ffca3a" />
     </group>
   );
 }
 
-function Wire({ power }: BlockProps) {
-  const hot = signalColor(power);
+// AND / XOR: a squat slab with an amber nub on the output face and two
+// input posts on the sides. The posts are tinted by the live power of the
+// side cells they read, so the truth table is visible on the board. A
+// letter badge (& / ⊕) names the gate.
+function LogicGate({ cell, x, z, grid, powerMap }: BlockProps) {
+  const def = elementById(cell.el ?? "and");
+  const isAnd = cell.el === "and";
+  const yaw = cell.rot * (Math.PI / 2);
+  const accent = def?.accent ?? (isAnd ? "#d9f99d" : "#e9d5ff");
+  const inputHot = (dx: number, dz: number): string => {
+    if (!grid || !powerMap) return "#374151";
+    const nx = x + dx;
+    const nz = z + dz;
+    const p = powerMap[nz]?.[nx] ?? 0;
+    return p > 0 ? "#e63946" : "#374151";
+  };
+  // Side cells in world space: local ±x are the perpendicular directions.
+  const sideA = DIRS[((cell.rot + 1) % 4 + 4) % 4];
+  const sideB = DIRS[((cell.rot + 3) % 4 + 4) % 4];
+  return (
+    <group rotation={[0, yaw, 0]}>
+      <SolidBox args={[0.62, 0.34, 0.62]} color={def?.color ?? "#2f6f4e"} position={[0, 0.24, 0]} />
+      <SolidBox args={[0.18, 0.16, 0.18]} color={inputHot(sideA.x, sideA.z)} position={[0.36, 0.3, 0]} castShadow={false} />
+      <SolidBox args={[0.18, 0.16, 0.18]} color={inputHot(sideB.x, sideB.z)} position={[-0.36, 0.3, 0]} castShadow={false} />
+      <SolidBox args={[0.12, 0.12, 0.12]} color={accent} position={[0, 0.5, 0.3]} castShadow={false} />
+      <FacingArrow color={accent} />
+      <Text color="#fff" fontSize={0.22} position={[0, 0.56, 0]} rotation={[-Math.PI / 2, 0, 0]} anchorX="center" anchorY="middle">
+        {isAnd ? "&" : "⊕"}
+      </Text>
+    </group>
+  );
+}
+
+// The wire slab plus arms toward every powered occupied neighbour, so a
+// live run reads as one connected path. Arms inherit the wire's color
+// gradient at their end cell's power.
+function Wire({ x, z, grid, powerMap }: { x: number; z: number; grid?: Grid; powerMap?: number[][] }) {
+  const hot = signalColor(powerMap?.[z]?.[x] ?? 0);
+  const arms: { dx: number; dz: number; color: string }[] = [];
+  if (grid && powerMap) {
+    for (const dir of DIRS) {
+      const nx = x + dir.x;
+      const nz = z + dir.z;
+      if (nx < 0 || nz < 0 || nx >= GRID || nz >= GRID) continue;
+      if (!grid[nz][nx].el) continue;
+      const p = powerMap[nz][nx];
+      if (p <= 0) continue;
+      arms.push({ dx: dir.x, dz: dir.z, color: signalColor(p) });
+    }
+  }
   return (
     <group>
       <SolidBox args={[0.78, 0.07, 0.78]} color="#7f1d1d" position={[0, 0.06, 0]} castShadow={false} />
       <SolidBox args={[0.6, 0.09, 0.6]} color={hot} position={[0, 0.1, 0]} castShadow={false} />
-    </group>
-  );
-}
-
-function PowerBlock({ cell }: BlockProps) {
-  const def = elementById(cell.el ?? "power");
-  return (
-    <group>
-      <SolidBox args={[0.66, 0.56, 0.66]} color={def?.color ?? "#e63946"} position={[0, 0.35, 0]} />
-      <SolidBox args={[0.34, 0.2, 0.34]} color="#fff" position={[0, 0.7, 0]} castShadow={false} />
-      <Text color="#7f1d1d" fontSize={0.2} position={[0, 0.7, 0.18]} anchorX="center" anchorY="middle">
-        ⚡
-      </Text>
+      {arms.map((arm, index) => (
+        <SolidBox
+          key={index}
+          args={arm.dx !== 0 ? [0.42, 0.07, 0.2] : [0.2, 0.07, 0.42]}
+          color={arm.color}
+          position={[arm.dx * 0.48, 0.1, arm.dz * 0.48]}
+          castShadow={false}
+        />
+      ))}
     </group>
   );
 }
@@ -137,20 +214,21 @@ function Solid({ cell }: BlockProps) {
   );
 }
 
-export function CellBlock({ cell, x, z, power }: { cell: Cell; x: number; z: number; power: number }) {
+export function CellBlock({ cell, x, z, power, grid, powerMap }: { cell: Cell; x: number; z: number; power: number; grid?: Grid; powerMap?: number[][] }) {
   const [wx, wz] = toWorld(x, z);
   const kind = kindOf(cell);
   if (!cell.el) return null;
+  const props: BlockProps = { cell, x, z, power, grid, powerMap };
   return (
     <group position={[wx, 0, wz]}>
-      {kind === "torch" ? <Torch cell={cell} x={x} z={z} power={power} /> : null}
-      {kind === "lamp" ? <Lamp cell={cell} x={x} z={z} power={power} /> : null}
-      {kind === "switch" ? <SwitchBlock cell={cell} x={x} z={z} power={power} /> : null}
-      {kind === "repeater" ? <Repeater cell={cell} x={x} z={z} power={power} /> : null}
-      {kind === "not" ? <NotGate cell={cell} x={x} z={z} power={power} /> : null}
-      {kind === "wire" ? <Wire cell={cell} x={x} z={z} power={power} /> : null}
-      {kind === "source" ? <PowerBlock cell={cell} x={x} z={z} power={power} /> : null}
-      {kind === "solid" ? <Solid cell={cell} x={x} z={z} power={power} /> : null}
+      {kind === "lamp" ? <Lamp {...props} /> : null}
+      {kind === "toggle" ? <Toggle {...props} /> : null}
+      {kind === "repeater" ? <Repeater {...props} /> : null}
+      {kind === "not" ? <NotGate {...props} /> : null}
+      {kind === "and" || kind === "xor" ? <LogicGate {...props} /> : null}
+      {kind === "wire" ? <Wire x={x} z={z} grid={grid} powerMap={powerMap} /> : null}
+      {kind === "source" ? <PowerBlock {...props} /> : null}
+      {kind === "solid" ? <Solid {...props} /> : null}
     </group>
   );
 }
@@ -172,10 +250,10 @@ export function HoverGhost({ x, z, rot, ok }: { x: number; z: number; rot: numbe
 export type CameraMode = "orbit" | "top" | "iso" | "side";
 
 export const CAMERA_MODES: { id: CameraMode; label: string }[] = [
-  { id: "orbit", label: "Orbit" },
   { id: "top", label: "Top" },
   { id: "iso", label: "Iso" },
   { id: "side", label: "Side" },
+  { id: "orbit", label: "Orbit" },
 ];
 
 const PRESETS: Record<Exclude<CameraMode, "orbit">, { position: [number, number, number]; target: [number, number, number]; fov: number }> = {

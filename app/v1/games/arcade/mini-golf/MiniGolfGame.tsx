@@ -6,6 +6,7 @@ import { Text } from "@react-three/drei";
 import { Plane, Raycaster, Vector2, Vector3, type Mesh, type PerspectiveCamera } from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three/examples/jsm/controls/OrbitControls.js";
 import { clamp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
+import { migrateLegacyGame, readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { GameHud } from "@/components/v1/GameHud";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
@@ -50,7 +51,9 @@ function teeBall(hole: Hole): BallState {
   return { x: hole.tee[0], z: hole.tee[1], vx: 0, vz: 0, moving: false, sunk: false };
 }
 
-const SAVE_KEY = "minigolf-save-v1";
+const GAME_ID = "mini-golf";
+// Legacy bespoke key, kept only to migrate existing saves into the shared record.
+const LEGACY_SAVE_KEY = "minigolf-save-v1";
 
 type CourseSave = { best: number; completed: number };
 type SaveData = { courses: Record<string, CourseSave> };
@@ -59,31 +62,28 @@ function emptySave(): SaveData {
   return { courses: Object.fromEntries(COURSES.map((course) => [course.id, { best: 0, completed: 0 }])) };
 }
 
-function loadSave(): SaveData {
+function normalizeSave(parsed: Partial<SaveData> | null | undefined): SaveData {
   const save = emptySave();
-  if (typeof window === "undefined") return save;
-  try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return save;
-    const parsed = JSON.parse(raw) as Partial<SaveData>;
-    for (const course of COURSES) {
-      const entry = parsed.courses?.[course.id];
-      if (entry && typeof entry.best === "number" && typeof entry.completed === "number") {
-        save.courses[course.id] = { best: entry.best, completed: entry.completed };
-      }
+  if (!parsed?.courses) return save;
+  for (const course of COURSES) {
+    const entry = parsed.courses[course.id];
+    if (entry && typeof entry.best === "number" && typeof entry.completed === "number") {
+      save.courses[course.id] = { best: entry.best, completed: entry.completed };
     }
-  } catch {
-    // Corrupt save data; fall back to defaults.
   }
   return save;
 }
 
+function loadSave(): SaveData {
+  if (typeof window === "undefined") return emptySave();
+  migrateLegacyGame(GAME_ID, { saveKey: LEGACY_SAVE_KEY });
+  return normalizeSave(readGameRecord<SaveData>(GAME_ID)?.save);
+}
+
 function persistSave(save: SaveData) {
-  try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(save));
-  } catch {
-    // Storage unavailable; ignore.
-  }
+  const best = Math.max(0, ...COURSES.map((course) => save.courses[course.id]?.best ?? 0));
+  const completed = COURSES.reduce((sum, course) => sum + (save.courses[course.id]?.completed ?? 0), 0);
+  writeGameRecord<SaveData>(GAME_ID, { best, progress: completed, save });
 }
 
 // Distance at which the whole hole fits, used only to frame the camera on hole load.

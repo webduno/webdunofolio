@@ -2,23 +2,27 @@
 // Pattern: pure step functions like composite logic modules (no React).
 //
 // Power is an integer 0..15. Sources inject 15. Wire decay is 1 per cell,
-// so a plain wire dies after 15 cells — a repeater refreshes to 15, a solid
-// block leaks weakly (half strength) around its sides. Directional elements
-// (torch, repeater, NOT gate) only feed the cell they face. Iteration runs
-// to a fixed point (max ticks) so splits, loops and gates settle every frame.
+// so a plain wire dies after 15 cells — a repeater refreshes to 15, and a
+// solid block is a pure insulator (walls truly wall things off). Directional elements
+// (repeater, NOT gate) only feed the cell they face; AND/XOR gates read
+// their two side cells and feed only the faced cell. Iteration runs to a
+// fixed point (max ticks) so splits, loops and gates settle every frame.
 
 import { elementById } from "./elements";
 
 export const GRID = 12;
 export const MAX_POWER = 15;
-export const SOLID_LEAK = 7;
 export const MAX_TICKS = 40;
+
+// Fixed-point settle typically converges in a handful of ticks; allow an
+// early exit once the board has been stable this many ticks in a row.
+export const SETTLE_QUIET_TICKS = 3;
 
 export type Cell = {
   el: string | null;
   rot: number; // 0..3 (0 = +z, 1 = +x, 2 = -z, 3 = -x)
-  on: boolean; // switch state (ignored for other kinds)
-  fixed: boolean; // level preset: cannot be erased or overwritten
+  on: boolean; // toggle state (switch / lever; ignored for other kinds)
+  fixed: boolean; // level preset: cannot be erased or overwritten (toggles stay clickable)
 };
 
 export type Grid = Cell[][];
@@ -58,13 +62,24 @@ export function backCell(x: number, z: number, rot: number) {
   return faceCell(x, z, rot + 2);
 }
 
+// The two cells perpendicular to a facing — the input sides of AND/XOR gates.
+export function sideCells(x: number, z: number, rot: number) {
+  return [faceCell(x, z, rot + 1), faceCell(x, z, rot + 3)];
+}
+
 export function kindOf(cell: Cell | null): string {
   if (!cell?.el) return "";
   return elementById(cell.el)?.kind ?? "";
 }
 
+function gateInput(power: number[][], x: number, z: number) {
+  return inBounds(x, z) ? power[z][x] : 0;
+}
+
 // Power emitted by cell (x,z) into a specific neighbour (tx,tz).
 // Directional elements only feed the cell they face; the rest radiate.
+// Toggles (switch/lever) and the power-block fixture radiate. Gates read
+// their input cells from the shared `power` snapshot this tick.
 // `power` is every cell's level from the previous tick.
 function contributionTo(
   grid: Grid,
@@ -82,30 +97,46 @@ function contributionTo(
   switch (kind) {
     case "source":
       return MAX_POWER;
-    case "switch":
+    case "toggle":
       return cell.on ? MAX_POWER : 0;
-    case "torch": {
-      const face = faceCell(x, z, cell.rot);
-      return face.x === tx && face.z === tz ? MAX_POWER : 0;
-    }
     case "wire":
       return here > 0 ? here - 1 : 0;
     case "repeater": {
       const face = faceCell(x, z, cell.rot);
       if (face.x !== tx || face.z !== tz) return 0;
       const back = backCell(x, z, cell.rot);
-      const input = inBounds(back.x, back.z) ? power[back.z][back.x] : 0;
+      const input = gateInput(power, back.x, back.z);
       return input > 0 ? MAX_POWER - 1 : 0;
     }
     case "not": {
       const face = faceCell(x, z, cell.rot);
       if (face.x !== tx || face.z !== tz) return 0;
       const back = backCell(x, z, cell.rot);
-      const input = inBounds(back.x, back.z) ? power[back.z][back.x] : 0;
+      const input = gateInput(power, back.x, back.z);
       return input === 0 ? MAX_POWER - 1 : 0;
     }
+    case "and": {
+      const face = faceCell(x, z, cell.rot);
+      if (face.x !== tx || face.z !== tz) return 0;
+      const [left, right] = sideCells(x, z, cell.rot);
+      const a = gateInput(power, left.x, left.z) > 0;
+      const b = gateInput(power, right.x, right.z) > 0;
+      return a && b ? MAX_POWER - 1 : 0;
+    }
+    case "xor": {
+      const face = faceCell(x, z, cell.rot);
+      if (face.x !== tx || face.z !== tz) return 0;
+      const [left, right] = sideCells(x, z, cell.rot);
+      const a = gateInput(power, left.x, left.z) > 0;
+      const b = gateInput(power, right.x, right.z) > 0;
+      return a !== b ? MAX_POWER - 1 : 0;
+    }
     case "solid":
-      return here > SOLID_LEAK ? SOLID_LEAK : 0;
+      // Insulator: a solid cell stores whatever power flows in (so it can
+      // be read as "this side is live") but never passes any on. Without
+      // this, powered seal blocks leak around corners into lamps and
+      // multi-cell walls conduct straight through.
+      return 0;
     default:
       return 0;
   }
@@ -117,9 +148,12 @@ export function simulate(grid: Grid): number[][] {
     Array.from({ length: GRID }, () => 0),
   );
 
+  let quietTicks = 0;
+
   for (let tick = 0; tick < MAX_TICKS; tick += 1) {
-    // Seed source cells to their emission so back-reads (repeater / NOT) and
-    // wire decay see what a source actually puts out, not what fed into it.
+    // Seed source/toggle cells to their emission so back-reads (repeater /
+    // NOT), gate side-reads and wire decay see what a source actually puts
+    // out, not what fed into it.
     const seeded: number[][] = power.map((row) => [...row]);
     for (let z = 0; z < GRID; z += 1) {
       for (let x = 0; x < GRID; x += 1) {
@@ -127,8 +161,7 @@ export function simulate(grid: Grid): number[][] {
         if (!cell.el) continue;
         const kind = kindOf(cell);
         if (kind === "source") seeded[z][x] = MAX_POWER;
-        else if (kind === "switch") seeded[z][x] = cell.on ? MAX_POWER : 0;
-        else if (kind === "torch") seeded[z][x] = MAX_POWER;
+        else if (kind === "toggle") seeded[z][x] = cell.on ? MAX_POWER : 0;
       }
     }
 
@@ -161,7 +194,12 @@ export function simulate(grid: Grid): number[][] {
     }
 
     power = next;
-    if (!changed) break;
+    if (!changed) {
+      quietTicks += 1;
+      if (quietTicks >= SETTLE_QUIET_TICKS) break;
+    } else {
+      quietTicks = 0;
+    }
   }
 
   return power;

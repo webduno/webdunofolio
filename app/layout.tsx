@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Lilita_One, Raleway } from "next/font/google";
+import { AchievementToast } from "@/components/v1/AchievementToast";
 import "./globals.css";
 
 const lilita = Lilita_One({
@@ -26,7 +27,10 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${lilita.variable} ${raleway.variable}`}>
-      <body>{children}</body>
+      <body>
+        {children}
+        <AchievementToast />
+      </body>
     </html>
   );
 }

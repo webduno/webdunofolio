@@ -12,14 +12,17 @@ import { TouchJoystick } from "@/components/v1/TouchJoystick";
 import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
-import { RoomScene, plateColor } from "./EchoRoomActors";
+import { RoomScene, plateColor, toggleColor } from "./EchoRoomActors";
 import {
+  BOOST_MULT,
+  BOOST_TIME,
   EXIT,
   EXIT_REACH,
   PLAYER_R,
   ROOM,
   START,
   echoSpot,
+  onSpeedPad,
   plateHeld,
   roomAt,
   touches,
@@ -97,6 +100,7 @@ export function EchoRoomGame() {
   const echoMeshes = useRef<(Group | null)[]>([]);
   const gateMeshes = useRef<(Mesh | null)[]>([]);
   const plateMeshes = useRef<(Mesh | null)[]>([]);
+  const toggleMeshes = useRef<(Mesh | null)[]>([]);
   const doorMesh = useRef<Mesh | null>(null);
   const player = useRef({ ...START });
   const facing = useRef(START_YAW);
@@ -112,6 +116,9 @@ export function EchoRoomGame() {
   const echoesLeftRef = useRef(0);
   const gateOpen = useRef<boolean[]>([]);
   const platesHeld = useRef<boolean[]>([]);
+  const toggleActive = useRef<boolean[]>([]);
+  const toggleHeldPrev = useRef<boolean[]>([]);
+  const boostUntil = useRef(0);
   const doorHeldRef = useRef(0);
   const scoreRef = useRef(0);
   const playingRef = useRef(false);
@@ -125,7 +132,7 @@ export function EchoRoomGame() {
   usePauseGate(playing);
   const [over, setOver] = useState(false);
   const phase: Phase = over ? "over" : playing ? "play" : "start";
-  const { room, lap } = roomAt(roomIndex);
+  const { room, lap, world } = roomAt(roomIndex);
   const doorNeed = room.plates.filter((plate) => plate.opens === "door").length;
 
   const resetLoop = () => {
@@ -134,6 +141,9 @@ export function EchoRoomGame() {
     facing.current = START_YAW;
     samples.current = [{ t: 0, x: START.x, z: START.z, yaw: START_YAW }];
     loopT.current = 0;
+    boostUntil.current = 0;
+    toggleActive.current = (roomAt(roomRef.current).room.toggles ?? []).map(() => false);
+    toggleHeldPrev.current = (roomAt(roomRef.current).room.toggles ?? []).map(() => false);
     for (const echo of echoes.current) {
       echo.cursor = 0;
       echo.broken = false;
@@ -214,11 +224,14 @@ export function EchoRoomGame() {
     setScore(scoreRef.current);
     playSoundEffect("/v1/sfx/short/cheer.mp3");
     const next = roomRef.current + 1;
-    const nextLap = roomAt(next).lap;
+    const prevWorld = roomAt(roomRef.current);
+    const nextInfo = roomAt(next);
     showSnackbar(
-      nextLap > roomAt(roomRef.current).lap
-        ? `All rooms cleared +${points}. Loops get shorter`
-        : `Room cleared +${points}`
+      nextInfo.world > prevWorld.world
+        ? `World 1 cleared +${points}. Welcome to world 2: new mechanics`
+        : nextInfo.lap > prevWorld.lap
+          ? `All rooms cleared +${points}. Loops get shorter`
+          : `Room cleared +${points}`
     );
     loadRoom(next);
   };
@@ -261,6 +274,13 @@ export function EchoRoomGame() {
       return;
     }
 
+    // Speed pads: standing on one (re)starts a boost window; the boost
+    // applies to this and later movement until it expires. Echoes replaying
+    // a boosted run move at the recorded speed between samples.
+    const boosted = loopT.current < boostUntil.current;
+    if (onSpeedPad(current, player.current.x, player.current.z)) boostUntil.current = loopT.current + BOOST_TIME;
+    const speedNow = boosted || loopT.current < boostUntil.current ? SPEED * BOOST_MULT : SPEED;
+
     const keyX = (keys.moveRight ? 1 : 0) - (keys.moveLeft ? 1 : 0);
     const keyY = (keys.moveForward ? 1 : 0) - (keys.moveBackward ? 1 : 0);
     const sideways = clamp(keyX + stick.current.x, -1, 1);
@@ -269,24 +289,47 @@ export function EchoRoomGame() {
     if (amount > 0.12) {
       const length = Math.hypot(sideways, ahead) || 1;
       facing.current = Math.atan2(sideways, -ahead);
-      tryMove((sideways / length) * amount * SPEED * dt, (-ahead / length) * amount * SPEED * dt);
+      tryMove((sideways / length) * amount * speedNow * dt, (-ahead / length) * amount * speedNow * dt);
     }
     samples.current.push({ t: loopT.current, x: player.current.x, z: player.current.z, yaw: facing.current });
 
     echoSpots.current = echoes.current.map((echo) => (echo.broken ? null : echoSpot(echo, loopT.current)));
-    const spots: { x: number; z: number }[] = [player.current];
+    const echoPositions: { x: number; z: number }[] = [];
     for (const spot of echoSpots.current) {
-      if (spot) spots.push(spot);
+      if (spot) echoPositions.push(spot);
     }
-    platesHeld.current = current.plates.map((plate) => plateHeld(plate, spots));
+    const spots: { x: number; z: number }[] = [player.current, ...echoPositions];
+
+    // Toggle switches latch on the rising edge of being held by anyone.
+    (current.toggles ?? []).forEach((toggle, toggleIndex) => {
+      const heldNow = plateHeld(toggle, spots);
+      if (heldNow && !toggleHeldPrev.current[toggleIndex]) {
+        toggleActive.current[toggleIndex] = !toggleActive.current[toggleIndex];
+        playSoundEffect("/v1/sfx/short/bop.mp3", 0.6);
+      }
+      toggleHeldPrev.current[toggleIndex] = heldNow;
+    });
+
+    // Plates: raw hold, then twin link (both must be held), then ghost
+    // filter (echoes only - the live player cannot hold a ghost plate).
+    const rawHeld = current.plates.map((plate) => plateHeld(plate, spots));
+    platesHeld.current = current.plates.map((plate, index) => {
+      if (!rawHeld[index]) return false;
+      if (plate.gateTwin !== undefined && !rawHeld[plate.gateTwin]) return false;
+      if (plate.ghost) return plateHeld(plate, echoPositions);
+      return true;
+    });
     gateOpen.current = current.gates.map((_, index) =>
-      current.plates.some((plate, plateIndex) => plate.opens === index && platesHeld.current[plateIndex])
+      current.plates.some((plate, plateIndex) => plate.opens === index && platesHeld.current[plateIndex]) ||
+      (current.toggles ?? []).some((toggle, toggleIndex) => toggle.opens === index && toggleActive.current[toggleIndex])
     );
 
+    // Echoes ignore ghost gates entirely (they pass through them).
+    const ghostGates = new Set(current.ghostGates ?? []);
     echoes.current.forEach((echo, index) => {
       const spot = echoSpots.current[index];
       if (!spot) return;
-      const blocked = current.gates.some((gate, gateIndex) => !gateOpen.current[gateIndex] && touches(spot.x, spot.z, gate, 0.2));
+      const blocked = current.gates.some((gate, gateIndex) => !gateOpen.current[gateIndex] && !ghostGates.has(gateIndex) && touches(spot.x, spot.z, gate, 0.2));
       if (!blocked) return;
       echo.broken = true;
       echoSpots.current[index] = null;
@@ -324,8 +367,16 @@ export function EchoRoomGame() {
       const mesh = plateMeshes.current[index];
       if (!mesh) return;
       const held = Boolean(platesHeld.current[index]);
-      (mesh.material as MeshStandardMaterial).color.set(plateColor(plate.opens, held));
+      (mesh.material as MeshStandardMaterial).color.set(plateColor(plate.opens, held, plate.ghost));
       mesh.position.y = held ? 0.015 : 0.04;
+    });
+
+    (current.toggles ?? []).forEach((toggle, index) => {
+      const mesh = toggleMeshes.current[index];
+      if (!mesh) return;
+      const active = Boolean(toggleActive.current[index]);
+      (mesh.material as MeshStandardMaterial).color.set(toggleColor(toggle.opens, active));
+      mesh.position.y = active ? 0.04 : 0.07;
     });
 
     current.gates.forEach((_, index) => {
@@ -365,18 +416,23 @@ export function EchoRoomGame() {
     if (!playing) return;
 
     const doorOpen = doorHeld >= doorNeed;
+    const goal = doorOpen
+      ? "Door open. Reach the exit"
+      : room.ghostGates?.length
+        ? `Ghost gate: leave an echo on the pale plate. Green ${doorHeld}/${doorNeed}. Echoes ${echoesLeft}`
+        : room.toggles?.length
+          ? `Flip ${doorHeld >= doorNeed ? "the switch" : "a switch"} to latch the gate. Green ${doorHeld}/${doorNeed}. Echoes ${echoesLeft}`
+          : room.speedPads?.length
+            ? `Yellow pads boost your speed. Green ${doorHeld}/${doorNeed}. Echoes ${echoesLeft}`
+            : `Green plates ${doorHeld}/${doorNeed}. Echoes left ${echoesLeft}`;
     setHud(
       <div className={styles.hud}>
         <div className={styles.time}>{toScore(seconds)}</div>
         <div className={styles.room}>
-          Room {roomIndex + 1}: {room.name}
+          {world === 2 ? "World 2 · Relay: " : ""}Room {roomIndex + 1}: {room.name}
           {lap > 0 ? ` (lap ${lap + 1})` : ""}
         </div>
-        <div className={styles.goal}>
-          {doorOpen
-            ? "Door open. Reach the exit"
-            : `Green plates ${doorHeld}/${doorNeed}. Echoes left ${echoesLeft}`}
-        </div>
+        <div className={styles.goal}>{goal}</div>
         <div className={styles.score}>{toScore(score)}</div>
         {best > 0 && <div className={styles.best}>{toScore(best)}</div>}
         <TouchJoystick
@@ -399,7 +455,7 @@ export function EchoRoomGame() {
     );
 
     return () => setHud(null);
-  }, [best, doorHeld, doorNeed, echoesLeft, lap, over, playing, room.name, roomIndex, score, seconds, setHud]);
+  }, [best, doorHeld, doorNeed, echoesLeft, lap, over, playing, room, roomIndex, score, seconds, setHud, world]);
 
   return (
     <>
@@ -412,6 +468,7 @@ export function EchoRoomGame() {
         room={room}
         gateMeshes={gateMeshes}
         plateMeshes={plateMeshes}
+        toggleMeshes={toggleMeshes}
         doorMesh={doorMesh}
       />
       {Array.from({ length: MAX_ECHOES }, (_, index) => (
@@ -454,7 +511,9 @@ export function EchoRoomGame() {
             anchorX="center"
           >
             {
-              "Press Echo to save your run. Next loop your echo replays it.\nHold every green plate to open the door. Orange plates open gates."
+              world === 2
+                ? "World 2 introduces new mechanics each room.\nLinked plates need both held. Ghost plates only count echoes.\nSwitches latch gates. Yellow pads boost your speed."
+                : "Press Echo to save your run. Next loop your echo replays it.\nHold every green plate to open the door. Orange plates open gates."
             }
           </Text>
         </>

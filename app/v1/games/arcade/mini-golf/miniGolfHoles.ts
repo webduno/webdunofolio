@@ -463,6 +463,117 @@ const VOLCANO_HOLES: Hole[] = [
   },
 ];
 
+const FROST_HOLES: Hole[] = [
+  {
+    name: "First Frost",
+    par: 2,
+    tee: [0, 0],
+    cup: [0, 10],
+    greens: [{ x: 0, z: 5.5, w: 3.6, d: 13 }],
+    water: [{ x: 0, z: 3.2, w: 3.6, d: 1.8 }],
+  },
+  {
+    name: "Ice Lane",
+    par: 3,
+    tee: [0, 0],
+    cup: [0, 12.5],
+    greens: [{ x: 0, z: 6.5, w: 4.6, d: 15 }],
+    water: [
+      { x: -1.3, z: 5.5, w: 2, d: 3 },
+      { x: 1.3, z: 9.5, w: 2, d: 3 },
+    ],
+    blocks: [{ x: 0, z: 7.5, w: 1.8, d: 0.4 }],
+  },
+  {
+    name: "Glacier",
+    par: 3,
+    tee: [0, 0],
+    cup: [0, 13],
+    greens: [{ x: 0, z: 7, w: 5.2, d: 16 }],
+    sand: [
+      { x: 0, z: 4.5, w: 5.2, d: 2.2 },
+      { x: 0, z: 11, w: 5.2, d: 2.2 },
+    ],
+    blocks: [{ x: 0, z: 7.7, w: 3, d: 0.4 }],
+  },
+  {
+    name: "Iceberg",
+    par: 4,
+    tee: [0, 0],
+    cup: [5.5, 12.5],
+    greens: [
+      { x: 0, z: 4.5, w: 3.2, d: 11 },
+      { x: 2.9, z: 9.5, w: 9, d: 3.2 },
+      { x: 5.5, z: 10, w: 3.2, d: 10 },
+    ],
+    water: [{ x: 2.9, z: 9.5, w: 2.8, d: 3.2 }],
+    sand: [{ x: 5.5, z: 12.5, w: 3.2, d: 2 }],
+  },
+  {
+    name: "Frost Gates",
+    par: 3,
+    tee: [0, 0],
+    cup: [0, 13],
+    greens: [{ x: 0, z: 7, w: 4.8, d: 16 }],
+    gates: [
+      { x: 0, z: 5, w: 4.8, d: 0.35, period: 2.2, offset: 0 },
+      { x: 0, z: 9.5, w: 4.8, d: 0.35, period: 2.2, offset: 0.5 },
+    ],
+  },
+  {
+    name: "Crevasse",
+    par: 3,
+    tee: [0, 0],
+    cup: [0, 13.5],
+    greens: [{ x: 0, z: 7, w: 5.4, d: 16 }],
+    blocks: [
+      { x: -1.5, z: 4.8, w: 3, d: 0.4 },
+      { x: 1.5, z: 8, w: 3, d: 0.4 },
+      { x: -1.5, z: 11.2, w: 3, d: 0.4 },
+    ],
+  },
+  {
+    name: "Aurora Rim",
+    par: 4,
+    tee: [0, 0],
+    cup: [-5.5, 12],
+    greens: [
+      { x: 0, z: 4.5, w: 3.2, d: 11 },
+      { x: -2.9, z: 10, w: 9, d: 3.2 },
+      { x: -5.5, z: 6, w: 3.2, d: 12 },
+    ],
+    water: [{ x: -2.9, z: 10, w: 3, d: 3.2 }],
+    sand: [{ x: -5.5, z: 6, w: 3.2, d: 2 }],
+  },
+  {
+    name: "Whiteout",
+    par: 4,
+    tee: [0, 0],
+    cup: [0, 1],
+    greens: [
+      { x: 0, z: 5, w: 3.2, d: 12 },
+      { x: 3.9, z: 10.5, w: 11, d: 3 },
+      { x: 7.8, z: 5.5, w: 3.2, d: 12 },
+    ],
+    water: [{ x: 3.9, z: 10.5, w: 3.2, d: 3 }],
+    sand: [{ x: 7.8, z: 2.4, w: 3.2, d: 1.8 }],
+    gates: [{ x: 3.9, z: 10.5, w: 0.35, d: 3, period: 2, offset: 0.25 }],
+  },
+  {
+    name: "Polar Finale",
+    par: 4,
+    tee: [0, 0],
+    cup: [0, 14.5],
+    greens: [{ x: 0, z: 7.5, w: 5.8, d: 17 }],
+    water: [
+      { x: -1.8, z: 5.5, w: 2.4, d: 3 },
+      { x: 1.8, z: 9.5, w: 2.4, d: 3 },
+      { x: -1.8, z: 13.4, w: 2.4, d: 2.2 },
+    ],
+    gates: [{ x: 0, z: 11.4, w: 5.8, d: 0.35, period: 2.4, offset: 0.2 }],
+  },
+];
+
 export const COURSES: CourseDef[] = [
   {
     id: "meadow",
@@ -534,6 +645,24 @@ export const COURSES: CourseDef[] = [
     },
     holes: VOLCANO_HOLES,
     unlockAfter: 5,
+  },
+  {
+    id: "frostbite",
+    name: "Frostbite",
+    tagline: "Icy lakes and whiteout putts",
+    theme: {
+      green: "#a5d8e6",
+      wall: "#2563eb",
+      ground: "#f0f9ff",
+      background: "#e0f2fe",
+      fog: "#e0f2fe",
+      sand: "#ffffff",
+      water: "#0284c7",
+      block: "#38bdf8",
+      gate: "#0369a1",
+    },
+    holes: FROST_HOLES,
+    unlockAfter: 7,
   },
 ];
 
