@@ -64,7 +64,31 @@ import {
 } from "./pizzaGardenEconomy";
 import styles from "./pizza-garden.module.css";
 
-const BAD = "/v1/sfx/short/badbip.wav";
+// Trimmed cuts from the v1-sfx library (public/v1-sfx/pizza). The raw files are
+// long stereo recordings, so scripts/_prep-pizza-sfx.mjs trims each event to a
+// short mono clip; playSoundEffect just plays the file at the given volume.
+const SFX = {
+  seed: "/v1-sfx/pizza/seed.wav",
+  plant: "/v1-sfx/pizza/plant.wav",
+  water: "/v1-sfx/pizza/water.wav",
+  harvest: ["/v1-sfx/pizza/harvest1.wav", "/v1-sfx/pizza/harvest2.wav", "/v1-sfx/pizza/harvest3.wav"],
+  prize: "/v1-sfx/pizza/prize.wav",
+  ding: "/v1-sfx/pizza/ding.wav",
+  toppings: "/v1-sfx/pizza/toppings.wav",
+  oven: "/v1-sfx/pizza/oven.wav",
+  sale: "/v1-sfx/pizza/sale.wav",
+  coin: "/v1-sfx/pizza/coin.wav",
+  snap: "/v1-sfx/pizza/snap.wav",
+  clap: "/v1-sfx/pizza/clap.wav",
+  step: "/v1-sfx/pizza/step.wav",
+  door: "/v1-sfx/pizza/door.wav",
+  error: "/v1-sfx/pizza/error.wav",
+  leave: "/v1-sfx/pizza/leave.wav",
+  page: "/v1-sfx/pizza/page.wav",
+  tick: "/v1-sfx/pizza/tick.wav",
+  bad: "/v1/sfx/short/badbip.wav",
+};
+const GARDEN_AMBIENCE = "/v1-sfx/pizza/garden-ambience.wav";
 const WALK_SPEED = 2.2;
 const CHEF_SPEED = 4;
 const QUEUE: [number, number][] = [
@@ -370,6 +394,15 @@ export function PizzaGardenGame() {
   const gardenSpot = useRef<[number, number] | null>(null);
   const chefBody = useRef<Group>(null);
   const ovenBars = useRef(new Map<number, Mesh>());
+  // Looping ambience needs its own element: playSoundEffect creates a fresh
+  // Audio per call and cannot loop or stop it.
+  const ambienceRef = useRef<HTMLAudioElement | null>(null);
+  const harvestIndex = useRef(0);
+  // Footstep cadence is distance-based; see useFrame.
+  const prevChefPos = useRef<{ x: number; z: number } | null>(null);
+  const stepAccum = useRef(0);
+  // Last clock second already ticked, so the final-seconds tick fires once per second.
+  const tickedSecond = useRef(-1);
   const [carrying, setCarrying] = useState<Carry>(null);
   const [oven, setOven] = useState<OvenItem[]>([]);
   const [gardenView, setGardenView] = useState(false);
@@ -501,7 +534,7 @@ export function PizzaGardenGame() {
   const handleStart = (event: { stopPropagation: () => void }) => {
     event.stopPropagation();
     if (phaseRef.current === "morning" || phaseRef.current === "open") {
-      playSoundEffect(BAD);
+      playSoundEffect(SFX.bad);
       showSnackbar("Game is already in progress!");
       return;
     }
@@ -513,7 +546,8 @@ export function PizzaGardenGame() {
     setBest((current) => keepBest(current, shop.current.score));
     syncShop();
     goTo("over");
-    playSoundEffect(BAD);
+    // Week complete earns applause; eviction keeps the dull error buzz.
+    playSoundEffect(result === "week" ? SFX.clap : SFX.bad, result === "week" ? 0.7 : 1);
     showSnackbar(message, 3200);
   };
 
@@ -523,12 +557,15 @@ export function PizzaGardenGame() {
     const crop = cropById(plot.crop);
     const room = MAX_PANTRY - state.pantry[crop.id];
     if (room <= 0) {
-      playSoundEffect(BAD, 0.5);
+      playSoundEffect(SFX.error, 0.5);
       showSnackbar(`The pantry is full of ${crop.name}`);
       return;
     }
     const picked = Math.min(room, crop.harvest);
     state.pantry[crop.id] += picked;
+    // Cycle the three fruit pulls so repeated picking does not repeat one clip.
+    harvestIndex.current = (harvestIndex.current + 1) % SFX.harvest.length;
+    playSoundEffect(SFX.harvest[harvestIndex.current], 0.8);
     Object.assign(plot, emptyPlot());
     showSnackbar(`Picked ${picked} ${crop.name}`, 1200);
     syncShop();
@@ -540,6 +577,8 @@ export function PizzaGardenGame() {
     const [x, z] = PLOT_SPOTS[index];
     gardenSpot.current = [x, z - 0.85];
     if (!plot.crop) {
+      // Toggling the seed picker open gets a paper rustle; closing it is silent.
+      if (picking !== index) playSoundEffect(SFX.page, 0.5);
       setPicking((current) => (current === index ? null : index));
       return;
     }
@@ -549,10 +588,12 @@ export function PizzaGardenGame() {
       return;
     }
     if (plot.watered) {
+      playSoundEffect(SFX.tick, 0.4);
       showSnackbar("Already watered. It grows tonight", 1200);
       return;
     }
     plot.watered = true;
+    playSoundEffect(SFX.water, 0.7);
     reachTip(TIP_OPEN);
     syncShop();
   };
@@ -562,7 +603,7 @@ export function PizzaGardenGame() {
     const state = shop.current;
     if (state.plots[index].crop) return;
     if (state.cash < crop.seedCost) {
-      playSoundEffect(BAD, 0.5);
+      playSoundEffect(SFX.error, 0.5);
       showSnackbar("Not enough cash");
       return;
     }
@@ -570,6 +611,8 @@ export function PizzaGardenGame() {
     state.plots[index] = { crop: crop.id, age: 0, watered: false, dry: 0 };
     setPicking(null);
     reachTip(TIP_WATER);
+    playSoundEffect(SFX.plant, 0.7);
+    playSoundEffect(SFX.seed, 0.35);
     showSnackbar(`Planted ${crop.name}. Ready in ${crop.growDays} day${crop.growDays > 1 ? "s" : ""}`, 1400);
     syncShop();
   };
@@ -584,6 +627,7 @@ export function PizzaGardenGame() {
     setPicking(null);
     setGardenView(false);
     reachTip(TIP_SERVE);
+    playSoundEffect(SFX.door, 0.6);
     goTo("open");
     showSnackbar("Open! Customers are coming in", 2400);
   };
@@ -593,12 +637,14 @@ export function PizzaGardenGame() {
     const state = shop.current;
     if (state.ovenSlots >= BIG_OVEN_SLOTS) return;
     if (state.cash < BIG_OVEN_COST) {
-      playSoundEffect(BAD, 0.5);
+      playSoundEffect(SFX.error, 0.5);
       showSnackbar("Not enough cash");
       return;
     }
     state.cash -= BIG_OVEN_COST;
     state.ovenSlots = BIG_OVEN_SLOTS;
+    playSoundEffect(SFX.prize, 0.6);
+    playSoundEffect(SFX.coin, 0.4);
     showSnackbar(`Bigger oven. ${BIG_OVEN_SLOTS} pizzas can bake at once`, 1800);
     syncShop();
     syncCrowd();
@@ -649,16 +695,18 @@ export function PizzaGardenGame() {
     const pizza = pizzaById(id);
     if (orders.current.length >= state.ovenSlots) {
       const limit = state.ovenSlots > 1 ? `${state.ovenSlots} pizzas` : "One pizza";
+      playSoundEffect(SFX.tick, 0.4);
       showSnackbar(`The chef is busy. ${limit} at a time`, 1000);
       return;
     }
     const next = nextToServe();
     if (!next) {
+      playSoundEffect(SFX.tick, 0.4);
       showSnackbar("No one at the counter yet", 1000);
       return;
     }
     if (next.order !== id) {
-      playSoundEffect(BAD, 0.5);
+      playSoundEffect(SFX.error, 0.5);
       next.patience -= 2;
       state.rep = clampRep(state.rep - 1);
       syncShop();
@@ -667,11 +715,12 @@ export function PizzaGardenGame() {
     }
     const missing = missingTopping(pizza, freePantry());
     if (missing) {
-      playSoundEffect(BAD, 0.5);
+      playSoundEffect(SFX.error, 0.5);
       showSnackbar(`Out of ${cropById(missing).name}`, 1200);
       return;
     }
     next.served = true;
+    playSoundEffect(SFX.snap, 0.6);
     gardenSpot.current = null;
     orders.current.push({ pizza: id, customerId: next.id, stage: "wait", bake: 0, slot: 0 });
   };
@@ -683,6 +732,7 @@ export function PizzaGardenGame() {
     const pizza = pizzaById(task.pizza);
     const customer = customers.current.find((item) => item.id === task.customerId && !item.leaving);
     if (!customer) {
+      playSoundEffect(SFX.leave, 0.5);
       showSnackbar(`They left. The ${pizza.name} went cold`, 1200);
       return;
     }
@@ -691,7 +741,8 @@ export function PizzaGardenGame() {
     state.score += pizza.price + tip;
     leave(customer, 2);
     reachTip(TIP_DONE);
-    playSoundEffect(BAD, 0.25);
+    playSoundEffect(SFX.sale, 0.6);
+    if (tip > 0) playSoundEffect(SFX.coin, 0.5);
     showSnackbar(`Sold ${pizza.name} +$${pizza.price}${tip ? ` · $${tip} tip` : ""}`, 1200);
     syncShop();
     syncCrowd();
@@ -712,6 +763,7 @@ export function PizzaGardenGame() {
       if (bar) fillOvenBar(bar, order.bake);
       if (order.bake > 0) return;
       order.stage = "ready";
+      playSoundEffect(SFX.ding, 0.7);
       syncOven();
     });
   };
@@ -727,6 +779,7 @@ export function PizzaGardenGame() {
       held.stage = "bake";
       held.bake = BAKE_SECONDS;
       held.slot = freeSlot();
+      playSoundEffect(SFX.oven, 0.7);
       setCarrying(null);
       syncOven();
       return;
@@ -755,6 +808,7 @@ export function PizzaGardenGame() {
         shop.current.pantry[id] -= 1;
       });
       waiting.stage = "carry";
+      playSoundEffect(SFX.toppings, 0.6);
       setCarrying({ kind: "toppings", colors: pizza.needs.map((id) => cropById(id).color) });
       syncShop();
       return;
@@ -784,6 +838,7 @@ export function PizzaGardenGame() {
       leaving: false,
       path: [DOORWAY],
     });
+    playSoundEffect(SFX.door, 0.35);
     nextId.current += 1;
   };
 
@@ -797,6 +852,11 @@ export function PizzaGardenGame() {
     if (second !== shownSecond.current) {
       shownSecond.current = second;
       setSeconds(second);
+      // Final five seconds tick down audibly, once per second.
+      if (second <= 5 && second > 0 && second !== tickedSecond.current) {
+        tickedSecond.current = second;
+        playSoundEffect(SFX.tick, 0.5);
+      }
     }
     if (timeLeft.current <= 0) {
       closeDay();
@@ -821,6 +881,7 @@ export function PizzaGardenGame() {
       if (!customer.served) customer.patience -= dt;
       if (customer.patience <= 0) {
         leave(customer, -4);
+        playSoundEffect(SFX.leave, 0.6);
         showSnackbar("A customer got tired of waiting", 1400);
         crowdChanged = true;
         shopChanged = true;
@@ -832,7 +893,7 @@ export function PizzaGardenGame() {
       const missing = missingTopping(pizzaById(customer.order), freePantry());
       if (!missing) return;
       leave(customer, -3);
-      playSoundEffect(BAD, 0.5);
+      playSoundEffect(SFX.leave, 0.6);
       showSnackbar(`No ${cropById(missing).name} for a ${pizzaById(customer.order).name}. They left`, 1600);
       crowdChanged = true;
       shopChanged = true;
@@ -858,6 +919,27 @@ export function PizzaGardenGame() {
     if (!pausedRef.current && phaseRef.current === "open") runShop(dt);
     if (!pausedRef.current) runOven(dt);
     if (!pausedRef.current) runChef(dt);
+
+    // Chef footsteps: distance-based, so the cadence follows his speed.
+    // stepChef only moves the chef toward targets, so position deltas are his steps.
+    if (!pausedRef.current) {
+      const pos = prevChefPos.current;
+      if (pos) {
+        stepAccum.current += Math.hypot(chef.current.x - pos.x, chef.current.z - pos.z);
+        if (stepAccum.current >= 0.85) {
+          stepAccum.current = 0;
+          playSoundEffect(SFX.step, 0.35);
+        }
+      }
+      if (!pos) prevChefPos.current = { x: chef.current.x, z: chef.current.z };
+      else {
+        pos.x = chef.current.x;
+        pos.z = chef.current.z;
+      }
+    } else {
+      prevChefPos.current = null;
+      stepAccum.current = 0;
+    }
 
     const chefGroup = chefBody.current;
     if (chefGroup) {
@@ -940,6 +1022,25 @@ export function PizzaGardenGame() {
   useEffect(() => {
     if (best > 0) writeGameRecord(GAME_ID, { best });
   }, [best]);
+
+  // Garden crickets while tending (morning/open). The shared playSoundEffect
+  // helper cannot loop, so this owns a dedicated Audio element.
+  useEffect(() => {
+    const inGardenView = phase === "morning" || (phase === "open" && gardenView);
+    const audio = ambienceRef.current ?? new Audio(GARDEN_AMBIENCE);
+    ambienceRef.current = audio;
+    audio.loop = true;
+    audio.volume = 0.5;
+    if (inGardenView) {
+      audio.play().catch(() => {});
+    } else {
+      audio.pause();
+    }
+    return () => {
+      audio.pause();
+      ambienceRef.current = null;
+    };
+  }, [gardenView, phase]);
 
   useLayoutEffect(() => {
     if (phase === "over") {

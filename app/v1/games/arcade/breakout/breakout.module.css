@@ -1,0 +1,49 @@
+.levelClear {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  font-family: "Segoe UI", sans-serif;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.levelClearTitle {
+  margin: 0;
+  color: #123;
+  font-size: 36px;
+  font-weight: 700;
+}
+
+.levelClearCopy {
+  margin: 0;
+  color: #456;
+  font-size: 16px;
+}
+
+.nextLevel {
+  pointer-events: auto;
+  margin-top: 10px;
+  border: 0;
+  background: #0099ff;
+  color: #fff;
+  padding: 10px 18px;
+  font-size: 18px;
+  cursor: pointer;
+  box-shadow: 6px 6px 0 #b4c0ce;
+  -webkit-touch-callout: none;
+}
+
+.levelClearHint {
+  margin: 0;
+  color: #456;
+  font-size: 14px;
+}

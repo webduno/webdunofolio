@@ -22,6 +22,17 @@ import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { unlockAchievements } from "@/lib/v1/achievements";
+import {
+  buildExportJson,
+  buildGestureProfile,
+  DEFAULT_THRESHOLDS,
+  PRACTICE_PATTERNS,
+  summarizeProfile,
+  type GestureProfile,
+  type PracticePattern,
+  type PracticeSample,
+  type PracticeSaveData,
+} from "./practice";
 import styles from "./flip-skate.module.css";
 
 // ---------------------------------------------------------------------------
@@ -53,9 +64,14 @@ const BIOME_LENGTH_M = 260;
 
 const FLIP_WINDOW_MS = 1500;
 const FLIP_MIN_ANGLE = 45;
-const LANDED_FLIP_MIN = 0.72;
-const SHOVE_MIN = 0.65;
 const COMBO_WINDOW_S = 4;
+
+// Practice sampling: keep a rolling window so the launch flick (which
+// happens just before free-fall) and the catch are both in the recording.
+const PRACTICE_PRE_MS = 350;
+const PRACTICE_POST_MS = 450;
+const PRACTICE_MAX_MS = 6000;
+const PRACTICE_POINT_EVERY_MS = 33;
 
 // slower, calmer pace (was base 6.5 + up to 4.5)
 const SPEED_BASE = 4.2;
@@ -279,6 +295,54 @@ export function FlipSkateGame() {
     shoveDir: 0,
   });
 
+  // practice recorder: armed while a labeled throw is being captured.
+  // Samples accumulate in refs only; React state mirrors the step/result
+  // for the overlay. Recording never drives tricks (sensor handlers early
+  // return from trick logic while practiceRef is set).
+  const practiceRef = useRef<{
+    active: boolean;
+    pattern: PracticePattern | null;
+    startedAt: number;
+    quietSince: number;
+    moved: boolean;
+    ended: boolean;
+    points: PracticeSample["points"];
+    lastPointAt: number;
+    peak: { alpha: number; beta: number; gamma: number };
+    travel: { alpha: number; beta: number; gamma: number };
+    lastRates: { alpha: number; beta: number; gamma: number } | null;
+    lastAt: number;
+    freeFallStart: number;
+    freeFallMaxMs: number;
+    latest: {
+      alpha: number | null;
+      beta: number | null;
+      gamma: number | null;
+      ax: number | null;
+      ay: number | null;
+      az: number | null;
+    };
+  }>({
+    active: false,
+    pattern: null,
+    startedAt: 0,
+    quietSince: 0,
+    moved: false,
+    ended: false,
+    points: [],
+    lastPointAt: 0,
+    peak: { alpha: 0, beta: 0, gamma: 0 },
+    travel: { alpha: 0, beta: 0, gamma: 0 },
+    lastRates: null,
+    lastAt: 0,
+    freeFallStart: 0,
+    freeFallMaxMs: 0,
+    latest: { alpha: null, beta: null, gamma: null, ax: null, ay: null, az: null },
+  });
+  const practiceSamplesRef = useRef<PracticeSample[]>([]);
+  // live-computed thresholds: practice profile when present, else defaults.
+  const thresholdsRef = useRef({ ...DEFAULT_THRESHOLDS });
+
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -294,6 +358,11 @@ export function FlipSkateGame() {
   // calibration UI (start phase only): "idle" = sensors not armed yet,
   // "flat" = waiting for the phone to be laid flat, "tilt" = held but not flat.
   const [calState, setCalState] = useState<"idle" | "flat" | "tilt" | "done">("idle");
+  // practice mode UI (start phase only)
+  const [practiceStep, setPracticeStep] = useState(-1); // -1 = off, else pattern index / summary
+  const [practiceSummary, setPracticeSummary] = useState<string[] | null>(null);
+  const [practiceProfile, setPracticeProfile] = useState<GestureProfile | null>(null);
+  const [practiceCounts, setPracticeCounts] = useState<Record<string, number>>({});
   const phase: Phase = gameOver ? "over" : playing ? "play" : "start";
 
   // ----- helpers that close over refs -----
@@ -320,6 +389,205 @@ export function FlipSkateGame() {
   const refreshComboUi = () => {
     setComboMult(comboMultRef.current);
     setComboTtl(comboTimerRef.current);
+  };
+
+  // ----- practice mode: labeled gesture capture + personal profile -----
+  const persistPractice = (samples: PracticeSample[], profile: GestureProfile | null) => {
+    practiceSamplesRef.current = samples;
+    if (profile) thresholdsRef.current = { ...profile.thresholds };
+    setPracticeProfile(profile);
+    const counts: Record<string, number> = {};
+    for (const smp of samples) counts[smp.pattern] = (counts[smp.pattern] ?? 0) + 1;
+    setPracticeCounts(counts);
+    const save: PracticeSaveData = { profile, samples };
+    writeGameRecord<PracticeSaveData>(GAME_ID, { save });
+  };
+
+  const loadPractice = () => {
+    const rec = readGameRecord<PracticeSaveData>(GAME_ID);
+    const save = rec?.save ?? null;
+    const samples = Array.isArray(save?.samples) ? save!.samples : [];
+    const profile = save?.profile ?? null;
+    practiceSamplesRef.current = samples;
+    if (profile) thresholdsRef.current = { ...profile.thresholds };
+    setPracticeProfile(profile);
+    const counts: Record<string, number> = {};
+    for (const smp of samples) counts[smp.pattern] = (counts[smp.pattern] ?? 0) + 1;
+    setPracticeCounts(counts);
+  };
+
+  const startPracticeCapture = (pattern: PracticePattern) => {
+    const p = practiceRef.current;
+    const now = performance.now();
+    p.active = true;
+    p.pattern = pattern;
+    p.startedAt = now;
+    p.quietSince = now;
+    p.moved = false;
+    p.ended = false;
+    p.points = [];
+    p.lastPointAt = 0;
+    p.peak = { alpha: 0, beta: 0, gamma: 0 };
+    p.travel = { alpha: 0, beta: 0, gamma: 0 };
+    p.lastRates = null;
+    p.lastAt = now;
+    p.freeFallStart = 0;
+    p.freeFallMaxMs = 0;
+  };
+
+  const finishPracticeCapture = () => {
+    const p = practiceRef.current;
+    if (!p.active || p.ended || !p.pattern) return;
+    p.ended = true;
+    p.active = false;
+    if (!p.moved || p.points.length < 3) {
+      showSnackbar("No throw detected — try again, or skip.");
+      return;
+    }
+    const entries: [keyof PracticeSample["peak"], number][] = [
+      ["alpha", p.peak.alpha],
+      ["beta", p.peak.beta],
+      ["gamma", p.peak.gamma],
+    ];
+    const dominant = entries.reduce((best, cur) => (cur[1] > best[1] ? cur : best));
+    const dominantTravel = p.travel[dominant[0]];
+    const sample: PracticeSample = {
+      id: `${p.pattern.id}-${Date.now()}`,
+      pattern: p.pattern.id,
+      capturedAt: new Date().toISOString(),
+      durationMs: Math.round(performance.now() - p.startedAt),
+      peak: { ...p.peak },
+      travel: { ...p.travel },
+      freeFallMs: Math.round(p.freeFallMaxMs),
+      dominantAxis: dominant[0],
+      dominantSign: dominantTravel >= 0 ? 1 : -1,
+      thrown: p.freeFallMaxMs >= FREE_FALL_CONFIRM_MS,
+      points: p.points,
+    };
+    const next = [...practiceSamplesRef.current, sample];
+    const profile = buildGestureProfile(next);
+    persistPractice(next, profile);
+    showSnackbar(
+      `${p.pattern.title} saved — peak ${Math.round(sample.peak[sample.dominantAxis])}°/s on ${sample.dominantAxis}.`,
+      2200,
+    );
+    playSoundEffect("/v1/sfx/short/goodbip.wav", 0.8);
+  };
+
+  const stopPracticeCapture = () => {
+    const p = practiceRef.current;
+    if (p.active && !p.ended) finishPracticeCapture();
+    p.active = false;
+    p.pattern = null;
+  };
+
+  const feedPracticeMotion = (ev: DeviceMotionEvent) => {
+    const p = practiceRef.current;
+    if (!p.active || p.ended) return;
+    const now = performance.now();
+    const rr = ev.rotationRate;
+    const acc = ev.accelerationIncludingGravity;
+    if (acc) {
+      p.latest.ax = acc.x ?? null;
+      p.latest.ay = acc.y ?? null;
+      p.latest.az = acc.z ?? null;
+    }
+    if (rr && rr.alpha != null && rr.beta != null && rr.gamma != null) {
+      const dtMs = p.lastAt ? now - p.lastAt : 0;
+      const dt = clamp(dtMs / 1000, 0, 0.1);
+      if (dt > 0 && p.lastRates) {
+        p.travel.alpha += ((rr.alpha + p.lastRates.alpha) / 2) * dt;
+        p.travel.beta += ((rr.beta + p.lastRates.beta) / 2) * dt;
+        p.travel.gamma += ((rr.gamma + p.lastRates.gamma) / 2) * dt;
+      }
+      p.lastRates = { alpha: rr.alpha, beta: rr.beta, gamma: rr.gamma };
+      p.peak.alpha = Math.max(p.peak.alpha, Math.abs(rr.alpha));
+      p.peak.beta = Math.max(p.peak.beta, Math.abs(rr.beta));
+      p.peak.gamma = Math.max(p.peak.gamma, Math.abs(rr.gamma));
+      const spin = Math.max(Math.abs(rr.alpha), Math.abs(rr.beta), Math.abs(rr.gamma));
+      if (spin >= 120) {
+        p.moved = true;
+        p.quietSince = now;
+      }
+    }
+    if (acc && acc.x != null && acc.y != null && acc.z != null) {
+      const g = Math.sqrt(acc.x * acc.x + acc.y * acc.y + acc.z * acc.z);
+      if (g < FREE_FALL_MAX_G) {
+        if (p.freeFallStart === 0) p.freeFallStart = now;
+        p.freeFallMaxMs = Math.max(p.freeFallMaxMs, now - p.freeFallStart);
+      } else {
+        p.freeFallStart = 0;
+      }
+    }
+    p.lastAt = now;
+    pushPracticePoint(now);
+    if (p.moved && now - p.quietSince >= PRACTICE_POST_MS) finishPracticeCapture();
+    else if (now - p.startedAt >= PRACTICE_MAX_MS) finishPracticeCapture();
+  };
+
+  const feedPracticeOrientation = (yaw: number | null, pitch: number | null, roll: number | null) => {
+    const p = practiceRef.current;
+    if (!p.active || p.ended) return;
+    if (yaw != null) p.latest.alpha = yaw;
+    if (pitch != null) p.latest.beta = pitch;
+    if (roll != null) p.latest.gamma = roll;
+  };
+
+  const pushPracticePoint = (now: number) => {
+    const p = practiceRef.current;
+    if (p.points.length > 0 && now - p.lastPointAt < PRACTICE_POINT_EVERY_MS) return;
+    p.lastPointAt = now;
+    p.points.push([
+      Math.round(now - p.startedAt),
+      p.latest.alpha,
+      p.latest.beta,
+      p.latest.gamma,
+      p.latest.ax,
+      p.latest.ay,
+      p.latest.az,
+      p.lastRates?.alpha ?? null,
+      p.lastRates?.beta ?? null,
+      p.lastRates?.gamma ?? null,
+    ]);
+  };
+
+  const exportPracticeJson = () => {
+    loadPractice();
+    const json = buildExportJson(
+      readGameRecord<PracticeSaveData>(GAME_ID)?.save?.profile ?? null,
+      practiceSamplesRef.current,
+    );
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "flip-skate-practice.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showSnackbar("Practice JSON downloading — send it over and I'll tune defaults from it!");
+  };
+
+  const copyPracticeJson = async () => {
+    loadPractice();
+    const json = buildExportJson(
+      readGameRecord<PracticeSaveData>(GAME_ID)?.save?.profile ?? null,
+      practiceSamplesRef.current,
+    );
+    try {
+      await navigator.clipboard.writeText(json);
+      showSnackbar("Practice JSON copied to clipboard.");
+    } catch {
+      showSnackbar("Clipboard blocked — use Export instead.");
+    }
+  };
+
+  const clearPracticeData = () => {
+    stopPracticeCapture();
+    persistPractice([], null);
+    thresholdsRef.current = { ...DEFAULT_THRESHOLDS };
+    showSnackbar("Practice data cleared — defaults restored.");
   };
 
   const spawnObstacle = (z: number, kind?: Obstacle["kind"]) => {
@@ -450,10 +718,12 @@ export function FlipSkateGame() {
     heightRef.current = 0;
     vyRef.current = 0;
 
+    const landedFlipMin = thresholdsRef.current.landedFlipMin;
+    const shoveMin = thresholdsRef.current.shoveMin;
     let key: TrickKey;
-    if (flipPeak >= LANDED_FLIP_MIN) {
+    if (flipPeak >= landedFlipMin) {
       key = rollDir > 0 ? "kickflip" : "heelflip";
-    } else if (shovePeak >= SHOVE_MIN) {
+    } else if (shovePeak >= shoveMin) {
       key = "shoveit";
     } else if (flipPeak > 0.18 || shovePeak > 0.25) {
       bailRef.current(
@@ -521,7 +791,7 @@ export function FlipSkateGame() {
       if (Math.abs(relRoll) < ROLL_START_MIN_DEG) return;
       const fastEnough =
         Math.abs(s.rollRate) >= ROLL_RATE_MIN_DEG_S ||
-        Math.abs(s.gyroRollRate) >= GYRO_FLIP_MIN_DEG_S;
+        Math.abs(s.gyroRollRate) >= thresholdsRef.current.gyroFlipMinDegS;
       if (!fastEnough) return;
       s.flipping = true;
       s.flipDir = dRoll > 0 ? 1 : -1;
@@ -549,6 +819,11 @@ export function FlipSkateGame() {
   // The dominant in-plane axis (gamma = roll along the screen's long
   // edge, beta = pitch along the short edge) decides kickflip vs heelflip.
   const onGyroSample = (ev: DeviceMotionEvent) => {
+    // Practice mode records only — a guided throw must never drive a trick.
+    if (practiceRef.current.active) {
+      feedPracticeMotion(ev);
+      return;
+    }
     const rr = ev.rotationRate;
     if (!rr || rr.alpha == null || rr.beta == null || rr.gamma == null) return;
 
@@ -652,7 +927,7 @@ export function FlipSkateGame() {
         // ~30% of its rotation and lands just under the flip threshold.
         // The direction is locked when the spin actually starts, not at
         // toss-confirm time (which still shows the launch flick).
-        if (!s.flipping && spinAbs >= GYRO_FLIP_MIN_DEG_S && sameDirection) {
+        if (!s.flipping && spinAbs >= thresholdsRef.current.gyroFlipMinDegS && sameDirection) {
           s.flipping = true;
           const mag = Math.hypot(s.gyroRollRate, s.gyroPitchRate);
           if (mag >= GYRO_FLIP_LOCK_MIN_DEG_S) {
@@ -707,7 +982,7 @@ export function FlipSkateGame() {
       }
       // A yaw-dominant throw is a shove-it, not a flip.
       if (spinAxis === 0) {
-        if (!s.shoving && spinAbs >= GYRO_FLIP_MIN_DEG_S && sameDirection) {
+        if (!s.shoving && spinAbs >= thresholdsRef.current.gyroFlipMinDegS && sameDirection) {
           s.shoving = true;
           s.shoveDir = Math.sign(spinRate);
           s.shoveAngle = 0;
@@ -733,7 +1008,7 @@ export function FlipSkateGame() {
     if (
       groundedRef.current &&
       !s.flipping &&
-      Math.abs(s.gyroPitchRate) >= PITCH_OLLIE_MIN_DEG_S &&
+      Math.abs(s.gyroPitchRate) >= thresholdsRef.current.pitchOllieMinDegS &&
       now - lastOllieAtRef.current > 350
     ) {
       tryOllie();
@@ -768,6 +1043,11 @@ export function FlipSkateGame() {
     now: number,
     raw?: { yaw: number; pitch: number; roll: number }, // raw absolute pose
   ) => {
+    // Practice mode records only (orientation half of the sample).
+    if (practiceRef.current.active) {
+      feedPracticeOrientation(raw?.yaw ?? rel.yaw, raw?.pitch ?? rel.pitch, raw?.roll ?? rel.roll);
+      return;
+    }
     const s = sensorRef.current;
     if (s.relPrev === null) {
       s.relPrev = { ...rel };
@@ -806,7 +1086,7 @@ export function FlipSkateGame() {
     if (
       groundedRef.current &&
       !s.flipping &&
-      Math.abs(s.pitchRate) >= PITCH_OLLIE_MIN_DEG_S &&
+      Math.abs(s.pitchRate) >= thresholdsRef.current.pitchOllieMinDegS &&
       now - lastOllieAtRef.current > 350
     ) {
       tryOllie();
@@ -921,8 +1201,11 @@ export function FlipSkateGame() {
 
       // flat check uses RAW readings (smoothed euler converges too slowly
       // after a tilt -> flat move); the 600ms hold is the debounce.
+      if (practiceRef.current.active) {
+        feedPracticeOrientation(yaw, pitch, roll);
+      }
       checkCalibration(yaw ?? s.euler.yaw, pitch, roll, now);
-      if (s.calibrated && playingRef.current) {
+      if (s.calibrated && (playingRef.current || practiceRef.current.active)) {
         // deltas from RAW (smoothing across the ±180 seam corrupts a
         // 360° roll); smoothed rel only feeds gates/dead-zone.
         onRelativeSample(toRelative(s.euler.yaw, s.euler.pitch, s.euler.roll), now, {
@@ -969,8 +1252,11 @@ export function FlipSkateGame() {
       }
       s.lastRollRaw = roll;
 
+      if (practiceRef.current.active) {
+        feedPracticeOrientation(s.euler.yaw, pitch, roll);
+      }
       checkCalibration(s.euler.yaw, pitch, roll, now);
-      if (s.calibrated && playingRef.current) {
+      if (s.calibrated && (playingRef.current || practiceRef.current.active)) {
         onRelativeSample(toRelative(s.euler.yaw, pitch, roll), now, {
           yaw: s.euler.yaw,
           pitch,
@@ -1031,8 +1317,9 @@ export function FlipSkateGame() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys.jump, keys.moveLeft, keys.moveRight]);
 
-  // ----- load best once -----
+  // ----- load best + practice profile once -----
   useEffect(() => {
+    loadPractice();
     let loaded = readGameRecord(GAME_ID)?.best ?? 0;
     try {
       const legacy = Number(window.localStorage.getItem(LEGACY_BEST_KEY)) || 0;
@@ -1087,8 +1374,25 @@ export function FlipSkateGame() {
     showSnackbar("Tap, SPACE, or flick your phone up to ollie — then roll 360° in the air!", 3200);
   };
 
+  const handlePractice = (event: { stopPropagation: () => void }) => {
+    event.stopPropagation();
+    if (playingRef.current) {
+      showSnackbar("Finish this run first — practice lives on the start screen.");
+      return;
+    }
+    requestMotion();
+    loadPractice();
+    setPracticeSummary(null);
+    setPracticeStep(0);
+    showSnackbar("Practice: I'll prompt each throw. Flat first — same as calibration.");
+  };
+
   const handleStart = (event: { stopPropagation: () => void }) => {
     event.stopPropagation();
+    if (practiceStep >= 0) {
+      showSnackbar("Practice is running — exit it before skating.");
+      return;
+    }
     if (playingRef.current) {
       playSoundEffect("/v1/sfx/short/badbip.wav");
       showSnackbar("Already skating!");
@@ -1117,10 +1421,12 @@ export function FlipSkateGame() {
     showSnackbar("Lay your phone flat, screen up…", 2600);
   };
 
-  // calibration complete -> start the run (only from the wait-for-flat flow)
+  // calibration complete -> start the run (only from the wait-for-flat flow;
+  // never while practice is open — calibrating inside practice must not
+  // yank the player into a run)
   useEffect(() => {
     if (calState !== "done") return;
-    if (!playingRef.current) startGame();
+    if (!playingRef.current && practiceStep < 0) startGame();
     setCalState("idle");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [calState]);
@@ -1273,6 +1579,120 @@ export function FlipSkateGame() {
 
   // ----- HUD: score/playing HUD, touch pad, game-over overlay -----
   useLayoutEffect(() => {
+    // practice overlay (DOM channel, start phase only) — takes priority
+    // over the calibration card while open.
+    if (!playing && !gameOver && practiceStep >= 0) {
+      const isSummary = practiceStep >= PRACTICE_PATTERNS.length;
+      const pattern = isSummary ? null : PRACTICE_PATTERNS[practiceStep];
+      const lines = isSummary ? practiceSummary ?? summarizeProfile(practiceProfile) : null;
+      setHud(
+        <div className={styles.calWrap}>
+          <div className={styles.calCard}>
+            <p className={styles.calTitle}>
+              {isSummary ? "Practice profile" : `Practice ${practiceStep + 1}/${PRACTICE_PATTERNS.length}`}
+            </p>
+            {pattern ? (
+              <>
+                <p className={styles.calCopy}>
+                  <strong>{pattern.title}</strong>
+                  <br />
+                  {pattern.instruction}
+                </p>
+                <p className={styles.calCopy}>
+                  Saved so far:{" "}
+                  {PRACTICE_PATTERNS.map((pt) => `${pt.title} ×${practiceCounts[pt.id] ?? 0}`).join(" · ")}
+                </p>
+                <div className={styles.practiceBtns}>
+                  <button
+                    className={styles.practiceBtnPrimary}
+                    type="button"
+                    onClick={() => {
+                      if (!sensorRef.current.calibrated) {
+                        sensorRef.current.waitingFlat = true;
+                        sensorRef.current.flatSince = 0;
+                        showSnackbar("Lay your phone flat first — hold still…");
+                        return;
+                      }
+                      startPracticeCapture(pattern);
+                      showSnackbar(`Recording ${pattern.title}… throw it now!`);
+                    }}
+                  >
+                    Record {pattern.title}
+                  </button>
+                  <button
+                    className={styles.practiceBtn}
+                    type="button"
+                    onClick={() => {
+                      stopPracticeCapture();
+                      if (practiceStep + 1 >= PRACTICE_PATTERNS.length) {
+                        setPracticeStep(PRACTICE_PATTERNS.length);
+                        setPracticeSummary(summarizeProfile(practiceProfile));
+                      } else {
+                        setPracticeStep(practiceStep + 1);
+                      }
+                    }}
+                  >
+                    {practiceStep + 1 >= PRACTICE_PATTERNS.length ? "See profile" : "Next →"}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className={styles.practiceSummary}>
+                  {(lines ?? []).map((line, i) => (
+                    <p key={i} className={i === (lines?.length ?? 0) - 1 ? styles.practiceThresholds : styles.practiceLine}>
+                      {line}
+                    </p>
+                  ))}
+                </div>
+                <div className={styles.practiceBtns}>
+                  <button className={styles.practiceBtnPrimary} type="button" onClick={exportPracticeJson}>
+                    Export JSON
+                  </button>
+                  <button className={styles.practiceBtn} type="button" onClick={copyPracticeJson}>
+                    Copy JSON
+                  </button>
+                  <button
+                    className={styles.practiceBtn}
+                    type="button"
+                    onClick={() => {
+                      setPracticeStep(0);
+                      setPracticeSummary(null);
+                    }}
+                  >
+                    Practice again
+                  </button>
+                  <button
+                    className={styles.practiceBtnDanger}
+                    type="button"
+                    onClick={() => {
+                      clearPracticeData();
+                      setPracticeStep(PRACTICE_PATTERNS.length);
+                      setPracticeSummary(summarizeProfile(null));
+                    }}
+                  >
+                    Clear data
+                  </button>
+                </div>
+              </>
+            )}
+            <button
+              className={styles.calSkip}
+              type="button"
+              onClick={() => {
+                stopPracticeCapture();
+                setPracticeStep(-1);
+                setPracticeSummary(null);
+              }}
+            >
+              Exit practice
+            </button>
+          </div>
+        </div>
+      );
+      return () => setHud(null);
+    }
+
     // calibration wait overlay (DOM channel, start phase only)
     if (!playing && !gameOver && calState !== "idle") {
       setHud(
@@ -1435,7 +1855,7 @@ export function FlipSkateGame() {
 
     return () => setHud(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [best, biome, calState, comboMult, comboTtl, flipPct, gameOver, lives, playing, popup, score, setHud]);
+  }, [best, biome, calState, comboMult, comboTtl, flipPct, gameOver, lives, playing, popup, score, practiceCounts, practiceProfile, practiceStep, practiceSummary, setHud]);
 
   // trick popup auto-hide + combo bar drain
   useEffect(() => {
@@ -1475,6 +1895,15 @@ export function FlipSkateGame() {
           />
           <Text color="#123" fontSize={0.22} position={[0, 0.55, AESOP_START_Z]} anchorX="center" onClick={handleStart}>
             Click the BLUE Button to Skate
+          </Text>
+          <SolidBox
+            args={[1.5, 0.3, 0.75]}
+            color="#ff9900"
+            position={[0, 0.2, AESOP_START_Z + 1.15]}
+            onClick={handlePractice}
+          />
+          <Text color="#123" fontSize={0.22} position={[0, 0.55, AESOP_START_Z + 1.15]} anchorX="center" onClick={handlePractice}>
+            Practice + record my throws
           </Text>
         </>
       )}

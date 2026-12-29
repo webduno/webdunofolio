@@ -5,7 +5,6 @@ import { useFrame } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
 import { Plane, Vector3, type Mesh } from "three";
 import { clamp, keepBest, randRange } from "@/lib/v1/math/scalar.js";
-import { overlaps2 } from "@/lib/v1/math/aabb.js";
 import { Button3D } from "@/components/v1/Button3D";
 import { Cabinet } from "@/components/v1/Cabinet";
 import { SolidBox } from "@/components/v1/SolidBox";
@@ -23,16 +22,19 @@ const BALL = { size: 0.1, speed: 0.005 };
 type Difficulty = "easy" | "medium" | "hard";
 type DifficultySettings = {
   label: string;
+  // Total ball speed (velocity magnitude, per 1/60s step). Player returns
+  // ramp speed up towards maxSpeed; easy caps just above its serve speed.
   ballSpeed: number;
+  maxSpeed: number;
   rivalWidth: number;
   rivalSpeed: number;
   rivalError: number;
 };
 
 const DIFFICULTIES: Record<Difficulty, DifficultySettings> = {
-  easy: { label: "Easy", ballSpeed: 0.0036, rivalWidth: 0.2, rivalSpeed: 0.012, rivalError: 0.55 },
-  medium: { label: "Medium", ballSpeed: 0.005, rivalWidth: 0.3, rivalSpeed: 0.03, rivalError: 0.3 },
-  hard: { label: "Hard", ballSpeed: 0.0075, rivalWidth: 0.38, rivalSpeed: 0.055, rivalError: 0.12 },
+  easy: { label: "Easy", ballSpeed: 0.014, maxSpeed: 0.018, rivalWidth: 0.2, rivalSpeed: 0.012, rivalError: 0.55 },
+  medium: { label: "Medium", ballSpeed: 0.018, maxSpeed: 0.028, rivalWidth: 0.3, rivalSpeed: 0.03, rivalError: 0.3 },
+  hard: { label: "Hard", ballSpeed: 0.024, maxSpeed: 0.04, rivalWidth: 0.38, rivalSpeed: 0.055, rivalError: 0.12 },
 };
 const DIFFICULTY_ORDER: Difficulty[] = ["easy", "medium", "hard"];
 // Buttons lie flat on the cabinet slab (the HTML picker sat here before).
@@ -42,7 +44,12 @@ const DIFFICULTY_BUTTON_Y = -1.04;
 const DIFFICULTY_BUTTON_Z = 0.68;
 const DIFFICULTY_BUTTON_X = [-0.28, 0.13, 0.54];
 
-const MIN_VX = 0.012;
+// Min horizontal fraction of total speed on a *direction* change (player hit
+// / serve). Clamped to a fraction of the current speed, not an absolute
+// velocity, so easy's capped speed isn't inflated past its cap.
+const MIN_VX_FRACTION = 0.4;
+// Steepest allowed shot: |vy| >= |vx| / MAX_FLATNESS, i.e. angle from
+// vertical is capped, so shots can't go near-horizontal.
 const MAX_FLATNESS = 2;
 const PLAY_PLANE = new Plane(new Vector3(0, 0, 1), 1);
 const pointerHit = new Vector3();
@@ -51,36 +58,53 @@ const PADDLE_MAX_X = TABLE.maxX - PADDLE.w * 0.5;
 
 type BallState = { x: number; y: number; vx: number; vy: number };
 
-function withMinVx(vx: number, fallbackSign = 1) {
-  if (Math.abs(vx) >= MIN_VX) return vx;
-  const sign = Math.sign(vx) || fallbackSign;
-  return sign * MIN_VX;
-}
+// Rescale (vx, vy) to exactly `speed`, preserving direction, then clamp the
+// angle into the playable band. Angle clamping rotates the vector, so the
+// magnitude stays exactly `speed` — the cap is a real cap.
+function setBallSpeed(ball: BallState, speed: number, fallbackVxSign = 1) {
+  let magnitude = Math.hypot(ball.vx, ball.vy);
+  if (magnitude === 0) {
+    ball.vx = fallbackVxSign * speed;
+    ball.vy = 0;
+    magnitude = speed;
+  }
+  ball.vx = (ball.vx / magnitude) * speed;
+  ball.vy = (ball.vy / magnitude) * speed;
 
-function keepPlayableAngle(ball: BallState, fallbackVxSign = 1) {
-  ball.vx = withMinVx(ball.vx, fallbackVxSign);
+  const minVx = speed * MIN_VX_FRACTION;
+  if (Math.abs(ball.vx) < minVx) {
+    const vxSign = Math.sign(ball.vx) || fallbackVxSign;
+    ball.vx = vxSign * minVx;
+    ball.vy = (Math.sign(ball.vy) || 1) * Math.sqrt(speed * speed - ball.vx * ball.vx);
+  }
   const minVy = Math.abs(ball.vx) / MAX_FLATNESS;
-  if (Math.abs(ball.vy) >= minVy) return;
-  const vySign = Math.sign(ball.vy) || 1;
-  ball.vy = vySign * minVy;
+  if (Math.abs(ball.vy) < minVy) {
+    const vySign = Math.sign(ball.vy) || 1;
+    ball.vy = vySign * minVy;
+  }
+  // Restore the pinned magnitude after the angle clamps above.
+  const clamped = Math.hypot(ball.vx, ball.vy);
+  ball.vx = (ball.vx / clamped) * speed;
+  ball.vy = (ball.vy / clamped) * speed;
 }
 
 function serveBall(settings: DifficultySettings): BallState {
-  const ball = {
+  const ball: BallState = {
     x: 0,
     y: 0,
-    vx: withMinVx((Math.random() - 0.5) / 10, Math.random() < 0.5 ? -1 : 1),
+    vx: (Math.random() - 0.5) * 2 * settings.ballSpeed,
     vy: settings.ballSpeed,
   };
-  keepPlayableAngle(ball);
+  setBallSpeed(ball, settings.ballSpeed, Math.random() < 0.5 ? -1 : 1);
   return ball;
 }
 
-function hitPaddle(ball: BallState, x: number, y: number, width = PADDLE.w) {
-  return overlaps2(
-    { x: ball.x - BALL.size * 0.5, y: ball.y - BALL.size * 0.5, w: BALL.size, h: BALL.size },
-    { x: x - width * 0.5, y: y - PADDLE.h * 0.5, w: width, h: PADDLE.h }
-  );
+// x the ball will be at after `time` steps, bouncing off the side walls.
+function predictBallX(x: number, vx: number, time: number) {
+  const width = TABLE.maxX - TABLE.minX;
+  const travelled = x + vx * time - TABLE.minX;
+  const wrapped = ((travelled % (2 * width)) + 2 * width) % (2 * width);
+  return wrapped <= width ? TABLE.minX + wrapped : TABLE.maxX - (wrapped - width);
 }
 
 export function PongGame() {
@@ -98,6 +122,10 @@ export function PongGame() {
   const pointerTargetX = useRef<number | null>(null);
   const lastPointer = useRef({ x: 0, y: 0 });
   const drag = useRef<{ startX: number; startPaddle: number } | null>(null);
+  // Fixed aim offset for the current shot towards the rival. Re-rolling every
+  // frame made the rival track perfectly on average; one offset per shot
+  // makes rivalError a real per-shot miss chance.
+  const rivalAimError = useRef(0);
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(() => readGameRecord(GAME_ID)?.best || 0);
   const [playing, setPlaying] = useState(false);
@@ -137,6 +165,10 @@ export function PongGame() {
   const startGame = () => {
     if (difficultyRef.current === "hard") unlockAchievements(["po-hard-mode"]);
     ball.current = serveBall(DIFFICULTIES[difficultyRef.current]);
+    rivalAimError.current = randRange(
+      -DIFFICULTIES[difficultyRef.current].rivalError,
+      DIFFICULTIES[difficultyRef.current].rivalError
+    );
     playerX.current = 0;
     computerX.current = 0;
     scoreRef.current = 0;
@@ -202,11 +234,14 @@ export function PongGame() {
       const rivalHalfWidth = settings.rivalWidth * 0.5;
       const rivalMinX = TABLE.minX + rivalHalfWidth;
       const rivalMaxX = TABLE.maxX - rivalHalfWidth;
-      const rivalTargetX = clamp(
-        next.x + randRange(-settings.rivalError, settings.rivalError),
-        rivalMinX,
-        rivalMaxX
-      );
+      // Aim at the ball's predicted x when it reaches the rival line, plus the
+      // fixed per-shot error, so fast angled shots can beat a slow rival.
+      const timeToRival =
+        next.vy > 0 ? (PADDLE.y - next.y) / next.vy : Number.POSITIVE_INFINITY;
+      const predictedX = Number.isFinite(timeToRival)
+        ? predictBallX(next.x, next.vx, timeToRival)
+        : next.x;
+      const rivalTargetX = clamp(predictedX + rivalAimError.current, rivalMinX, rivalMaxX);
       const rivalDelta = clamp(
         rivalTargetX - computerX.current,
         -settings.rivalSpeed * step,
@@ -214,6 +249,7 @@ export function PongGame() {
       );
       computerX.current = clamp(computerX.current + rivalDelta, rivalMinX, rivalMaxX);
 
+      const prevY = next.y;
       next.x += next.vx * step;
       next.y += next.vy * step;
 
@@ -222,23 +258,37 @@ export function PongGame() {
         next.vx *= -1;
       }
 
-      if (next.y > TABLE.maxY) {
+      // Sweep across the rival's face before the top wall, so the rival
+      // actually guards the line instead of the wall bouncing first.
+      const rivalFaceY = PADDLE.y - PADDLE.h * 0.5 - BALL.size * 0.5;
+      if (
+        next.vy > 0 &&
+        prevY <= rivalFaceY &&
+        next.y >= rivalFaceY &&
+        Math.abs(next.x - computerX.current) <= rivalHalfWidth + BALL.size * 0.5
+      ) {
+        next.y = rivalFaceY;
+        next.vy = -Math.abs(next.vy);
+      } else if (next.y > TABLE.maxY) {
         next.y = TABLE.maxY;
         next.vy = -Math.abs(next.vy);
       }
 
-      if (next.vy > 0 && hitPaddle(next, computerX.current, PADDLE.y, settings.rivalWidth)) {
-        next.y = PADDLE.y - PADDLE.h * 0.5 - BALL.size * 0.5;
-        next.vy = -Math.abs(next.vy);
-      }
-
-      if (next.vy < 0 && hitPaddle(next, playerX.current, -PADDLE.y)) {
+      const playerFaceY = -PADDLE.y + PADDLE.h * 0.5 + BALL.size * 0.5;
+      if (
+        next.vy < 0 &&
+        prevY >= playerFaceY &&
+        next.y <= playerFaceY &&
+        Math.abs(next.x - playerX.current) <= PADDLE.w * 0.5 + BALL.size * 0.5
+      ) {
+        const currentSpeed = Math.hypot(next.vx, next.vy);
+        const rampedSpeed = Math.min(settings.maxSpeed, currentSpeed * 1.03 + 0.0004);
         const offset = next.x - playerX.current;
-        next.y = -PADDLE.y + PADDLE.h * 0.5 + BALL.size * 0.5;
+        next.y = playerFaceY;
         next.vy = Math.abs(next.vy);
-        next.vx =
-          offset * 0.5 * (Math.random() / 2 + 0.5) + scoreRef.current / 200;
-        keepPlayableAngle(next, Math.sign(offset) || Math.sign(next.vx) || 1);
+        next.vx = offset * 1.2 + (Math.random() - 0.5) * 0.004;
+        setBallSpeed(next, rampedSpeed, Math.sign(offset) || Math.sign(next.vx) || 1);
+        rivalAimError.current = randRange(-settings.rivalError, settings.rivalError);
         scoreRef.current += 1;
         setScore(scoreRef.current);
         // Trophy shelf: rally length (returns this run — score resets each game).

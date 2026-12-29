@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
 import { Plane, Vector3, type Mesh } from "three";
@@ -12,6 +12,8 @@ import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useKeyboardControls } from "@/components/v1/useKeyboardControls";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { unlockAchievements } from "@/lib/v1/achievements";
+import { useGameHudSetter } from "@/components/v1/MiniGameStage";
+import styles from "./breakout.module.css";
 
 const GAME_ID = "breakout";
 
@@ -80,6 +82,7 @@ function hitBox(ball: BallState, x: number, y: number, w: number, h: number) {
 
 export function BreakoutGame() {
   const { pausedRef, playSoundEffect, showSnackbar, setOrbitLocked } = useGameCore();
+  const setHud = useGameHudSetter();
   const { moveLeft, moveRight } = useKeyboardControls();
   const ballMesh = useRef<Mesh>(null);
   const paddleMesh = useRef<Mesh>(null);
@@ -100,17 +103,22 @@ export function BreakoutGame() {
   const [level, setLevel] = useState(0);
   const [playing, setPlaying] = useState(false);
   usePauseGate(playing);
+  // Between-levels scene: after a board is cleared the ball/paddle freeze
+  // and this overlay waits for the player to ask for the next level, so
+  // the next wall never loads (or serves) the instant the last brick breaks.
+  const [levelClear, setLevelClear] = useState(false);
+  const levelClearRef = useRef(false);
   const [bricks, setBricks] = useState<Brick[]>(() => makeBricks());
   const liveBricks = useMemo(() => bricks.filter((brick) => brick.alive), [bricks]);
 
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent) => {
-      if (!playingRef.current || pausedRef.current) return;
+      if (!playingRef.current || pausedRef.current || levelClearRef.current) return;
       drag.current = { startX: event.clientX, startPaddle: paddleX.current };
       pointerFollow.current = false;
     };
     const handlePointerMove = (event: PointerEvent) => {
-      if (!playingRef.current || pausedRef.current || !drag.current) return;
+      if (!playingRef.current || pausedRef.current || levelClearRef.current || !drag.current) return;
       const travel = PADDLE_MAX_X - PADDLE_MIN_X;
       const delta = ((event.clientX - drag.current.startX) / window.innerWidth) * travel * 2;
       paddleX.current = clamp(drag.current.startPaddle + delta, PADDLE_MIN_X, PADDLE_MAX_X);
@@ -141,22 +149,39 @@ export function BreakoutGame() {
     scoreRef.current = 0;
     livesRef.current = 3;
     levelRef.current = 0;
+    levelClearRef.current = false;
+    setLevelClear(false);
     setLives(3);
     setLevel(0);
     setScore(0);
   };
 
-  const advanceLevel = () => {
-    const nextLevel = levelRef.current + 1;
+  // Fired the moment the last brick breaks: freeze play and show the
+  // between-levels scene instead of loading the next board right away.
+  const completeLevel = () => {
+    const clearedLevel = levelRef.current;
     // Trophy shelf: clearing a board (level 5 is the milestone).
     if (livesRef.current >= 3) unlockAchievements(["bo-perfect-board"]);
-    if (nextLevel >= 4) unlockAchievements(["bo-level-5", "site-first-step"]);
+    if (clearedLevel + 1 >= 4) unlockAchievements(["bo-level-5", "site-first-step"]);
+    levelClearRef.current = true;
+    setLevelClear(true);
+    playSoundEffect("/v1/sfx/short/goodbip.wav");
+    showSnackbar(`Level ${clearedLevel + 1} clear!`, 1600);
+  };
+
+  // Called from the level-clear scene ("Next level" button / Space / Enter):
+  // only now load the next board and serve its ball.
+  const advanceLevel = () => {
+    const nextLevel = levelRef.current + 1;
     const nextBricks = makeBricks(nextLevel);
     levelRef.current = nextLevel;
     setLevel(nextLevel);
     bricksRef.current = nextBricks;
     setBricks(nextBricks);
     ball.current = serveBall(nextLevel);
+    paddleX.current = 0;
+    levelClearRef.current = false;
+    setLevelClear(false);
     showSnackbar(`Level ${nextLevel + 1}`);
   };
 
@@ -170,6 +195,8 @@ export function BreakoutGame() {
 
   const endGame = (message: string) => {
     playingRef.current = false;
+    levelClearRef.current = false;
+    setLevelClear(false);
     setOrbitLocked(false);
     const record = readGameRecord(GAME_ID);
     const nextBest = keepBest(record?.best || 0, scoreRef.current);
@@ -191,7 +218,7 @@ export function BreakoutGame() {
     if (pointer.x !== lastPointer.current.x || pointer.y !== lastPointer.current.y) {
       lastPointer.current.x = pointer.x;
       lastPointer.current.y = pointer.y;
-      if (playingRef.current && !pausedRef.current && !drag.current) {
+      if (playingRef.current && !pausedRef.current && !levelClearRef.current && !drag.current) {
         raycaster.setFromCamera(pointer, camera);
         if (raycaster.ray.intersectPlane(PLAY_PLANE, pointerHit)) {
           pointerTargetX.current = clamp(pointerHit.x, PADDLE_MIN_X, PADDLE_MAX_X);
@@ -200,7 +227,8 @@ export function BreakoutGame() {
       }
     }
 
-    if (playingRef.current && !pausedRef.current) {
+    // levelClearRef freezes the ball and paddle on the between-levels scene.
+    if (playingRef.current && !pausedRef.current && !levelClearRef.current) {
       const axis = (moveRight ? 1 : 0) - (moveLeft ? 1 : 0);
       if (axis !== 0) {
         pointerFollow.current = false;
@@ -253,7 +281,7 @@ export function BreakoutGame() {
           unlockAchievements(["bo-all-levels"]);
           endGame("All levels cleared");
         }
-        else advanceLevel();
+        else completeLevel();
       } else if (next.y < TABLE.minY) {
         livesRef.current -= 1;
         setLives(livesRef.current);
@@ -269,6 +297,45 @@ export function BreakoutGame() {
     paddle.position.set(paddleX.current, -PADDLE.y, 0);
     mesh.position.set(ball.current.x, ball.current.y, 0);
   });
+
+  // Between-levels scene, shown via the HUD slot (same pattern as the
+  // level-clear screen in Stack Tower). The scene lives outside the
+  // Cabinet so it stays readable whatever the camera angle is.
+  useLayoutEffect(() => {
+    if (!levelClear) {
+      setHud(null);
+      return;
+    }
+
+    setHud(
+      <div className={styles.levelClear}>
+        <p className={styles.levelClearTitle}>Level {level + 1} clear!</p>
+        <p className={styles.levelClearCopy}>
+          Score {score}
+          {lives === 3 ? " — flawless board!" : ""}
+        </p>
+        <button className={styles.nextLevel} type="button" onClick={advanceLevel}>
+          Next level
+        </button>
+        <p className={styles.levelClearHint}>or press Space / Enter</p>
+      </div>
+    );
+    return () => setHud(null);
+  }, [level, levelClear, lives, score, setHud]);
+
+  // Space / Enter also dismisses the between-levels scene. Registered
+  // separately from the HUD effect so a re-render never leaves it dead.
+  useEffect(() => {
+    if (!levelClear) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "Space" && event.code !== "Enter") return;
+      if (pausedRef.current) return;
+      event.preventDefault();
+      advanceLevel();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [levelClear, pausedRef]);
 
   return (
     <Cabinet score={score} best={best} playing={playing} onStart={startGame}>

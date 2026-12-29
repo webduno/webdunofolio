@@ -329,3 +329,65 @@
   padding: 4px 8px;
   -webkit-touch-callout: none;
 }
+
+/* practice mode (guided throws -> gesture profile -> JSON export) */
+.practiceBtns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin: 12px 0 8px;
+}
+
+.practiceBtnPrimary,
+.practiceBtn,
+.practiceBtnDanger {
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  border-radius: 10px;
+  padding: 10px 14px;
+  font: 700 14px/1 "Segoe UI", sans-serif;
+  cursor: pointer;
+  box-shadow: 3px 3px 0 #b4c0ce;
+  -webkit-touch-callout: none;
+}
+
+.practiceBtnPrimary {
+  background: #0099ff;
+  color: #fff;
+}
+
+.practiceBtn {
+  background: #fff;
+  color: #123;
+}
+
+.practiceBtnDanger {
+  background: #fff;
+  color: #d33;
+  border-color: #d33;
+}
+
+.practiceBtnPrimary:active,
+.practiceBtn:active,
+.practiceBtnDanger:active {
+  transform: translateY(2px);
+  box-shadow: 1px 1px 0 #b4c0ce;
+}
+
+.practiceSummary {
+  text-align: left;
+  margin: 8px 0;
+}
+
+.practiceLine {
+  margin: 3px 0;
+  font-size: 13px;
+  color: #123;
+}
+
+.practiceThresholds {
+  margin: 8px 0 3px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #0099ff;
+}
