@@ -27,6 +27,7 @@ import {
   buildGestureProfile,
   DEFAULT_THRESHOLDS,
   PRACTICE_PATTERNS,
+  PRACTICE_BUILD_VERSION,
   summarizeProfile,
   type GestureProfile,
   type PracticePattern,
@@ -1912,6 +1913,9 @@ export function FlipSkateGame() {
           <div className={styles.calCard}>
             <p className={styles.calTitle}>
               {isSummary ? "Practice profile" : `Practice ${practiceStep + 1}/${PRACTICE_PATTERNS.length}`}
+            </p>
+            <p className={styles.calCopy}>
+              build {PRACTICE_BUILD_VERSION} — if you don&apos;t see this, hard-refresh the page
             </p>
             {pattern ? (
               <>

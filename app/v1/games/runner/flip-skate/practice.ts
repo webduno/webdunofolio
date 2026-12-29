@@ -224,6 +224,12 @@ export function summarizeProfile(profile: GestureProfile | null): string[] {
   return lines;
 }
 
+// Bump whenever the capture/integration math changes, so an exported
+// dataset always says which build recorded it. "quat1" = quaternion
+// integrator active (seam-free travel); earlier exports have no stamp
+// and used folding Euler differentiation (flip travel reads ~0).
+export const PRACTICE_BUILD_VERSION = "quat1";
+
 export function buildExportJson(
   profile: GestureProfile | null,
   samples: PracticeSample[],
@@ -233,6 +239,7 @@ export function buildExportJson(
       game: "flip-skate",
       kind: "practice-gesture-data",
       version: 1,
+      buildVersion: PRACTICE_BUILD_VERSION,
       exportedAt: new Date().toISOString(),
       profile: profile
         ? { ...profile, thresholds: { ...profile.thresholds } }
