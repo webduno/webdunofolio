@@ -163,7 +163,7 @@ function AirHockeyCamera({ phase }: { phase: Phase }) {
 }
 
 export function AirHockeyGame() {
-  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
+  const { paused, pausedRef, togglePaused, playSoundEffect, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
   const { camera, gl, raycaster } = useThree();
@@ -195,6 +195,19 @@ export function AirHockeyGame() {
   const [gameOver, setGameOver] = useState(false);
   const [winner, setWinner] = useState<Scorer | null>(null);
   const phase: Phase = gameOver ? "over" : playing ? "play" : "start";
+
+  // Esc is handled by MiniGameStage; P toggles pause too, but only while a
+  // game is running (usePauseGate arms the gate on `playing`).
+  useEffect(() => {
+    if (!playing) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "KeyP") return;
+      event.preventDefault();
+      togglePaused();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [playing, togglePaused]);
 
   const handleStart = (next: Mode = mode) => {
     if (playing) {
@@ -492,11 +505,21 @@ export function AirHockeyGame() {
         <div className={mode === "versus" ? styles.rivalVersus : styles.rival}>
           {mode === "versus" ? `P2 ${rivalGoals} / ${limit}` : `Rival ${rivalGoals} / ${limit}`}
         </div>
+        <button
+          className={styles.pauseButton}
+          type="button"
+          aria-label={paused ? "Resume" : "Pause"}
+          aria-pressed={paused}
+          onClick={() => togglePaused()}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          {paused ? "▶" : "❚❚"} Pause
+        </button>
       </div>
     );
 
     return () => setHud(null);
-  }, [best, gameOver, mode, playing, rivalGoals, score, setHud, winner]);
+  }, [best, gameOver, mode, paused, playing, rivalGoals, score, setHud, togglePaused, winner]);
 
   const railLength = TABLE.halfL * 2 + 0.4;
   const endRail = TABLE.halfW + 0.2 - GOAL_HALF;

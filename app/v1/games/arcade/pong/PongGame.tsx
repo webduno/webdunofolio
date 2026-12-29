@@ -38,11 +38,14 @@ const DIFFICULTIES: Record<Difficulty, DifficultySettings> = {
 };
 const DIFFICULTY_ORDER: Difficulty[] = ["easy", "medium", "hard"];
 // Buttons lie flat on the cabinet slab (the HTML picker sat here before).
-// Cabinet children are at z=+1, so slab top is y=-1.04; buttons sit at z=0.68,
-// clear of the blue start button (ends at z=0.45).
+// In cabinet-children coords the slab spans x -0.9..0.9, z -0.25..1.15 with
+// its top at y=-1.04. The blue start button sits at x 0.2..0.8, z 0.15..0.45
+// and the prompt text further front (z ~0.55+), so the row runs along the
+// back edge (z=-0.06), left of the start button, clear of both. Rotated flat,
+// args are [width, depth, height], so 0.18 deep fits the back strip.
 const DIFFICULTY_BUTTON_Y = -1.04;
-const DIFFICULTY_BUTTON_Z = 0.68;
-const DIFFICULTY_BUTTON_X = [-0.28, 0.13, 0.54];
+const DIFFICULTY_BUTTON_Z = -0.06;
+const DIFFICULTY_BUTTON_X = [-0.72, -0.38, -0.04];
 
 // Min horizontal fraction of total speed on a *direction* change (player hit
 // / serve). Clamped to a fraction of the current speed, not an absolute
@@ -318,8 +321,8 @@ export function PongGame() {
         <group>
           <Text
             color="#456"
-            fontSize={0.08}
-            position={[-0.1, DIFFICULTY_BUTTON_Y + 0.03, 0.48]}
+            fontSize={0.07}
+            position={[-0.38, DIFFICULTY_BUTTON_Y + 0.012, 0.13]}
             rotation={[-Math.PI / 2, 0, 0]}
             anchorX="center"
             anchorY="middle"
@@ -329,13 +332,13 @@ export function PongGame() {
           {DIFFICULTY_ORDER.map((option, index) => (
             <Button3D
               key={option}
-              args={[0.38, 0.28, 0.06]}
+              args={[0.3, 0.18, 0.06]}
               position={[DIFFICULTY_BUTTON_X[index], DIFFICULTY_BUTTON_Y + 0.03, DIFFICULTY_BUTTON_Z]}
               rotation={[-Math.PI / 2, 0, 0]}
               color={option === difficulty ? "#0099ff" : "#fff"}
               ink={option === difficulty ? "#fff" : "#123"}
               label={DIFFICULTIES[option].label}
-              fontSize={0.1}
+              fontSize={0.09}
               onPress={() => pickDifficulty(option)}
             />
           ))}
