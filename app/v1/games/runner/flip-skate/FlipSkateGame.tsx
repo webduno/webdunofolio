@@ -33,7 +33,7 @@ const LEGACY_BEST_KEY = "flipSkate360Best";
 const SKATER_X = 0; // skater rides at world 0; track + obstacles move toward him
 const GROUND_Y = 0;
 const BOARD_TOP = 0.16; // coin/board rest height above the ground plane
-const GRAVITY = 22;
+const GRAVITY = 19;
 const OLLIE_VY = 8.6;
 const START_CAMERA: [number, number, number] = [0, 2.1, 10];
 const START_LOOK: [number, number, number] = [0, 0.5, 1.8];
@@ -56,6 +56,21 @@ const FLIP_MIN_ANGLE = 45;
 const LANDED_FLIP_MIN = 0.72;
 const SHOVE_MIN = 0.65;
 const COMBO_WINDOW_S = 4;
+
+// slower, calmer pace (was base 6.5 + up to 4.5)
+const SPEED_BASE = 4.2;
+const SPEED_RAMP = 2.6;
+const SPEED_RAMP_PER_M = 0.008;
+
+// calibration: gestures are measured relative to the pose the player
+// holds flat at start, with a dead-zone so hand wobble does nothing.
+const CAL_FLAT_HOLD_MS = 600; // must stay flat this long to lock zero
+const CAL_FLAT_MAX_TILT = 14; // degrees from flat (either axis) counts as flat
+const CAL_DEAD_ZONE_DEG = 6; // ignore total drift inside this band
+const ROLL_START_MIN_DEG = 9; // a real roll must be this far from zero first
+const ROLL_RATE_MIN_DEG_S = 140; // …and moving at least this fast (a flick, not a lean)
+const PITCH_OLLIE_MIN_DEG_S = 340; // pitch flick needed to ollie (was 260)
+const YAW_START_MIN_DEG = 12;
 
 const TRICK_POINTS = { ollie: 10, shoveit: 60, kickflip: 100, heelflip: 100 } as const;
 type TrickKey = keyof typeof TRICK_POINTS;
@@ -207,6 +222,18 @@ export function FlipSkateGame() {
     shoveLastAt: 0,
     lastInputAt: -99999,
     motionLastAt: 0,
+    // calibration (relative-to-flat detection)
+    calibrated: false,
+    waitingFlat: false, // user tapped start; game begins once flat is held
+    flatSince: 0, // first timestamp the phone was seen flat (<-> 0 = not flat)
+    zero: { yaw: 0, pitch: 0, roll: 0 }, // pose captured while flat
+    relPrev: null as { yaw: number; pitch: number; roll: number } | null, // last relative pose
+    relRawPrev: null as { yaw: number; pitch: number; roll: number } | null, // last RAW absolute pose
+    relSince: 0, // timestamp of last relative sample (for rates)
+    rollRate: 0, // smoothed deg/s — a flick must clear ROLL_RATE_MIN_DEG_S
+    pitchRate: 0,
+    stream: "none" as "none" | "orientation" | "motion", // the ONE stream feeding tricks
+    noSensors: false, // desktop / denied: touch+keyboard only
   });
 
   // flight capture (this ollie's peaks)
@@ -229,6 +256,9 @@ export function FlipSkateGame() {
   const [popup, setPopup] = useState<{ text: string; sub: string; key: number } | null>(null);
   const [obstacles, setObstacles] = useState<Obstacle[]>([]);
   const [biome, setBiome] = useState(0);
+  // calibration UI (start phase only): "idle" = sensors not armed yet,
+  // "flat" = waiting for the phone to be laid flat, "tilt" = held but not flat.
+  const [calState, setCalState] = useState<"idle" | "flat" | "tilt" | "done">("idle");
   const phase: Phase = gameOver ? "over" : playing ? "play" : "start";
 
   // ----- helpers that close over refs -----
@@ -429,21 +459,25 @@ export function FlipSkateGame() {
     if (key !== "ollie" && flipsRef.current >= 10) unlockAchievements(["fs-ten-flips"]);
   };
 
-  // ----- sensor accumulation (same rules as the standalone, kept verbatim) -----
-  const onRollDelta = (dRoll: number, now: number) => {
-    if (Math.abs(dRoll) < 0.4) return;
+  // ----- sensor accumulation (calibrated: relative to the flat zero pose) -----
+  // A trick only starts after the phone leaves the dead-zone fast enough
+  // (a flick, not a lean or hand wobble), then accumulates true travel —
+  // reversing properly un-winds it instead of counting 35% back.
+  const onRollDelta = (dRoll: number, now: number, relRoll: number) => {
+    if (Math.abs(dRoll) < 0.8) return;
     const s = sensorRef.current;
     if (!s.flipping) {
       if (!playingRef.current) return;
       if (!groundedRef.current && !inAirRef.current) return;
-      if (Math.abs(dRoll) < 2.2) return;
+      if (Math.abs(relRoll) < ROLL_START_MIN_DEG) return;
+      if (Math.abs(s.rollRate) < ROLL_RATE_MIN_DEG_S) return;
       s.flipping = true;
       s.flipDir = dRoll > 0 ? 1 : -1;
       s.flipAngle = 0;
       s.flipPeak = 0;
       s.flipStart = now;
     }
-    s.flipAngle += Math.sign(dRoll) === s.flipDir ? dRoll : dRoll * 0.35;
+    s.flipAngle += dRoll;
     s.flipLastAt = now;
     s.flipPeak = Math.max(s.flipPeak, Math.abs(s.flipAngle) / 360);
     if (inAirRef.current) {
@@ -453,18 +487,19 @@ export function FlipSkateGame() {
     }
   };
 
-  const onYawDelta = (dYaw: number, now: number) => {
-    if (Math.abs(dYaw) < 0.4) return;
+  const onYawDelta = (dYaw: number, now: number, relYaw: number) => {
+    if (Math.abs(dYaw) < 0.8) return;
     const s = sensorRef.current;
     if (!s.shoving) {
       if (!playingRef.current) return;
       if (!groundedRef.current && !inAirRef.current) return;
+      if (Math.abs(relYaw) < YAW_START_MIN_DEG) return;
       s.shoving = true;
       s.shoveDir = dYaw > 0 ? 1 : -1;
       s.shoveAngle = 0;
       s.shoveStart = now;
     }
-    s.shoveAngle += Math.sign(dYaw) === s.shoveDir ? dYaw : dYaw * 0.35;
+    s.shoveAngle += dYaw;
     s.shoveLastAt = now;
     if (inAirRef.current) {
       flightRef.current.shovePeak = Math.max(
@@ -475,67 +510,168 @@ export function FlipSkateGame() {
     }
   };
 
-  const onPitchSample = (pitch: number, now: number) => {
+  const onRelativeSample = (
+    rel: { yaw: number; pitch: number; roll: number },
+    now: number,
+    raw?: { yaw: number; pitch: number; roll: number }, // raw absolute pose
+  ) => {
     const s = sensorRef.current;
-    if (s.pitchPrev === null) {
-      s.pitchPrev = pitch;
-      s.pitchLastAt = now;
+    if (s.relPrev === null) {
+      s.relPrev = { ...rel };
+      s.relRawPrev = raw ? { ...raw } : null;
+      s.relSince = now;
       return;
     }
-    const dt = Math.max(1, now - s.pitchLastAt) / 1000;
-    const instVel = angDelta(s.pitchPrev, pitch) / dt;
-    s.pitchVel = s.pitchVel * 0.6 + instVel * 0.4;
-    s.pitchPrev = pitch;
-    s.pitchLastAt = now;
-    if (groundedRef.current && s.pitchVel < -260 && now - lastOllieAtRef.current > 350 && s.mode !== "none") {
+    const dt = Math.max(1, now - s.relSince) / 1000;
+    s.relSince = now;
+    // Deltas MUST come from raw samples: linear smoothing across the
+    // ±180° seam lurches hundreds of degrees and destroys accumulation
+    // exactly when the player rolls through a full turn. angDelta on raw
+    // values is wrap-safe. Smoothed rel is kept only for gates/dead-zone.
+    let dRoll: number;
+    let dYaw: number;
+    let pitchVel: number;
+    if (raw && s.relRawPrev) {
+      dRoll = angDelta(s.relRawPrev.roll, raw.roll);
+      dYaw = angDelta(s.relRawPrev.yaw, raw.yaw);
+      pitchVel = angDelta(s.relRawPrev.pitch, raw.pitch) / dt;
+    } else {
+      dRoll = angDelta(s.relPrev.roll, rel.roll);
+      dYaw = angDelta(s.relPrev.yaw, rel.yaw);
+      pitchVel = angDelta(s.relPrev.pitch, rel.pitch) / dt;
+    }
+    s.relPrev = { ...rel };
+    if (raw) s.relRawPrev = { ...raw };
+
+    s.rollRate = s.rollRate * 0.65 + (dRoll / dt) * 0.35;
+    s.pitchRate = s.pitchRate * 0.65 + pitchVel * 0.35;
+
+    // ollie FIRST: a sharp upward pitch flick while grounded. This must
+    // not sit behind the roll dead-zone below — during a pure pitch flick
+    // rel.roll stays ~0 and the early return would swallow the ollie.
+    if (
+      groundedRef.current &&
+      !s.flipping &&
+      s.pitchRate < -PITCH_OLLIE_MIN_DEG_S &&
+      now - lastOllieAtRef.current > 350
+    ) {
       tryOllie();
     }
+
+    // dead-zone: small total drift from zero is just holding the phone.
+    if (Math.abs(rel.roll) <= CAL_DEAD_ZONE_DEG) {
+      if (s.flipping && !inAirRef.current) {
+        s.flipping = false;
+        s.flipAngle = 0;
+        s.flipPeak = 0;
+        s.flipDir = 0;
+      }
+      return;
+    }
+    onRollDelta(dRoll, now, rel.roll);
+    if (Math.abs(rel.yaw) > CAL_DEAD_ZONE_DEG) onYawDelta(dYaw, now, rel.yaw);
   };
 
   // ----- sensor listeners (orientation primary, motion fallback) -----
   useEffect(() => {
     const s = sensorRef.current;
 
+    // Convert an absolute pose to angles relative to the calibrated flat
+    // zero. Before calibration, relative == absolute (used only to detect
+    // "is it flat yet?").
+    const toRelative = (yaw: number, pitch: number, roll: number) => ({
+      yaw: s.calibrated ? angDelta(s.zero.yaw, yaw) : yaw,
+      pitch: s.calibrated ? angDelta(s.zero.pitch, pitch) : pitch,
+      roll: s.calibrated ? angDelta(s.zero.roll, roll) : roll,
+    });
+
+    // While waiting for flat, watch absolute tilt (flat = screen up, so
+    // pitch and roll both near 0). Held flat long enough -> lock zero pose.
+    const checkCalibration = (yaw: number, pitch: number, roll: number, now: number) => {
+      if (!s.waitingFlat || s.calibrated) return;
+      const isFlat = Math.abs(pitch) <= CAL_FLAT_MAX_TILT && Math.abs(roll) <= CAL_FLAT_MAX_TILT;
+      if (!isFlat) {
+        s.flatSince = 0;
+        setCalState("tilt");
+        return;
+      }
+      if (s.flatSince === 0) {
+        s.flatSince = now;
+        setCalState("flat");
+        return;
+      }
+      if (now - s.flatSince >= CAL_FLAT_HOLD_MS) {
+        s.zero = { yaw, pitch, roll };
+        s.calibrated = true;
+        s.waitingFlat = false;
+        s.relPrev = null;
+        s.relRawPrev = null;
+        s.rollRate = 0;
+        s.pitchRate = 0;
+        setCalState("done");
+        showSnackbar("Calibrated — flick up to ollie, then roll to flip!", 2200);
+      }
+    };
+
     const handleOrientation = (ev: DeviceOrientationEvent) => {
       if (ev.alpha == null && ev.beta == null && ev.gamma == null) return;
       s.seenOrientation = true;
+      // Orientation is strictly better than motion-derived angles, so a
+      // *valid* orientation reading claims the stream — even if a stray
+      // devicemotion fired first (that race locked us out otherwise).
+      if (s.stream !== "orientation") {
+        s.stream = "orientation";
+        s.relPrev = null;
+        s.relRawPrev = null;
+        s.lastRollRaw = null;
+      }
       s.mode = "orientation";
       s.lastInputAt = performance.now();
       const now = performance.now();
       const roll = ev.gamma == null ? null : angNorm180(ev.gamma);
       const pitch = ev.beta == null ? null : angNorm180(ev.beta);
       const yaw = ev.alpha == null ? null : angNorm180(ev.alpha);
-
-      if (s.lastRollRaw === null) {
-        s.euler.roll = roll ?? 0;
-        s.euler.pitch = pitch ?? 0;
-        s.euler.yaw = yaw ?? 0;
-        s.eulerYawPrev = s.euler.yaw;
-        s.lastRollRaw = s.euler.roll;
-        return;
-      }
+      if (roll === null || pitch === null) return;
 
       const SMOOTH = 0.35;
-      const prevRoll = s.lastRollRaw;
-      s.euler.roll = s.euler.roll + ((roll ?? 0) - s.euler.roll) * SMOOTH;
-      s.euler.pitch = s.euler.pitch + ((pitch ?? 0) - s.euler.pitch) * SMOOTH;
-      const prevYaw = s.euler.yaw;
+      if (s.lastRollRaw === null) {
+        s.euler.roll = roll;
+        s.euler.pitch = pitch;
+        s.euler.yaw = yaw ?? 0;
+        s.eulerYawPrev = s.euler.yaw;
+        s.lastRollRaw = roll;
+        return;
+      }
+      s.euler.roll = s.euler.roll + (roll - s.euler.roll) * SMOOTH;
+      s.euler.pitch = s.euler.pitch + (pitch - s.euler.pitch) * SMOOTH;
       s.euler.yaw = yaw ?? s.euler.yaw;
-      s.eulerYawPrev = prevYaw;
-
-      const dRoll = angDelta(prevRoll, roll ?? prevRoll);
-      s.lastRollRaw = roll ?? prevRoll;
+      s.lastRollRaw = roll;
       s.lastRollAt = now;
-      onRollDelta(dRoll, now);
-      onYawDelta(angDelta(prevYaw, s.euler.yaw), now);
-      onPitchSample(s.euler.pitch, now);
+
+      // flat check uses RAW readings (smoothed euler converges too slowly
+      // after a tilt -> flat move); the 600ms hold is the debounce.
+      checkCalibration(yaw ?? s.euler.yaw, pitch, roll, now);
+      if (s.calibrated && playingRef.current) {
+        // deltas from RAW (smoothing across the ±180 seam corrupts a
+        // 360° roll); smoothed rel only feeds gates/dead-zone.
+        onRelativeSample(toRelative(s.euler.yaw, s.euler.pitch, s.euler.roll), now, {
+          yaw: yaw ?? s.euler.yaw,
+          pitch,
+          roll,
+        });
+      }
     };
 
     const handleMotion = (ev: DeviceMotionEvent) => {
+      // Fallback only: if orientation events arrive, motion must not also
+      // feed tricks (that double-counted every gesture).
+      if (s.stream === "orientation") return;
       const acc = ev.accelerationIncludingGravity;
       if (!acc) return;
       s.seenMotion = true;
-      if (s.mode !== "orientation") s.mode = "motion";
+      if (s.stream === "none") s.stream = "motion";
+      if (s.stream !== "motion") return;
+      s.mode = "motion";
       s.lastInputAt = performance.now();
       const now = performance.now();
       const gx = acc.x || 0;
@@ -546,24 +682,28 @@ export function FlipSkateGame() {
       s.euler.roll = roll;
       s.euler.pitch = pitch;
 
-      if (s.lastRollRaw === null) {
-        s.lastRollRaw = roll;
-        s.euler.yaw = 0;
-        s.eulerYawPrev = 0;
-        s.motionLastAt = now;
-        return;
-      }
-      const dRoll = roll - s.lastRollRaw;
-      s.lastRollRaw = roll;
-      s.lastRollAt = now;
-      onRollDelta(clamp(dRoll, -30, 30), now);
+      // yaw from gyro when available, else hold last.
       const rr = ev.rotationRate;
       if (rr && rr.alpha != null) {
         const dt = clamp((now - (s.motionLastAt || now)) / 1000, 0.001, 0.1);
-        onYawDelta(clamp(rr.alpha * dt, -40, 40), now);
+        s.euler.yaw = angNorm180(s.euler.yaw + clamp(rr.alpha * dt, -40, 40));
       }
       s.motionLastAt = now;
-      onPitchSample(pitch, now);
+
+      if (s.lastRollRaw === null) {
+        s.lastRollRaw = roll;
+        return;
+      }
+      s.lastRollRaw = roll;
+
+      checkCalibration(s.euler.yaw, pitch, roll, now);
+      if (s.calibrated && playingRef.current) {
+        onRelativeSample(toRelative(s.euler.yaw, pitch, roll), now, {
+          yaw: s.euler.yaw,
+          pitch,
+          roll,
+        });
+      }
     };
 
     const startListening = () => {
@@ -681,9 +821,36 @@ export function FlipSkateGame() {
       showSnackbar("Already skating!");
       return;
     }
+    const s = sensorRef.current;
     requestMotion();
-    startGame();
+    const hasSensors =
+      typeof window !== "undefined" &&
+      ("DeviceOrientationEvent" in window || "DeviceMotionEvent" in window);
+    if (!hasSensors) {
+      // desktop / no sensors: touch + keyboard play, no calibration needed
+      s.noSensors = true;
+      startGame();
+      return;
+    }
+    if (s.calibrated) {
+      startGame();
+      return;
+    }
+    // phone with sensors: arm listeners and wait for a flat hold. The
+    // sensor handlers lock the zero pose, then the effect below starts.
+    s.waitingFlat = true;
+    s.flatSince = 0;
+    setCalState("tilt");
+    showSnackbar("Lay your phone flat, screen up…", 2600);
   };
+
+  // calibration complete -> start the run (only from the wait-for-flat flow)
+  useEffect(() => {
+    if (calState !== "done") return;
+    if (!playingRef.current) startGame();
+    setCalState("idle");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calState]);
 
   // ----- main loop -----
   useFrame((_, delta) => {
@@ -711,9 +878,9 @@ export function FlipSkateGame() {
       return;
     }
 
-    // --- speed / distance ---
-    const baseSpeed = 6.5 + Math.min(4.5, distRef.current * 0.012);
-    speedRef.current = damp(speedRef.current, baseSpeed, 0.6, dt);
+    // --- speed / distance (slower pace) ---
+    const baseSpeed = SPEED_BASE + Math.min(SPEED_RAMP, distRef.current * SPEED_RAMP_PER_M);
+    speedRef.current = damp(speedRef.current, baseSpeed, 0.5, dt);
     const speed = speedRef.current;
     distRef.current += speed * dt;
 
@@ -736,10 +903,10 @@ export function FlipSkateGame() {
     // --- held keyboard/touch spin feeds the same accumulation ---
     const held = heldRef.current;
     const nowMs = performance.now();
-    if (held.kick) onRollDelta(420 * dt, nowMs);
-    if (held.heel) onRollDelta(-420 * dt, nowMs);
-    if (held.twistL) onYawDelta(-300 * dt, nowMs);
-    if ((heldRef.current as { twistR?: boolean }).twistR) onYawDelta(300 * dt, nowMs);
+    if (held.kick) onRollDelta(420 * dt, nowMs, 90);
+    if (held.heel) onRollDelta(-420 * dt, nowMs, -90);
+    if (held.twistL) onYawDelta(-300 * dt, nowMs, -90);
+    if ((heldRef.current as { twistR?: boolean }).twistR) onYawDelta(300 * dt, nowMs, 90);
 
     // --- board spin easing ---
     boardAngleRef.current += boardSpinVelRef.current * dt;
@@ -824,6 +991,45 @@ export function FlipSkateGame() {
 
   // ----- HUD: score/playing HUD, touch pad, game-over overlay -----
   useLayoutEffect(() => {
+    // calibration wait overlay (DOM channel, start phase only)
+    if (!playing && !gameOver && calState !== "idle") {
+      setHud(
+        <div className={styles.calWrap}>
+          <div className={styles.calCard}>
+            <p className={styles.calTitle}>
+              {calState === "done" ? "Calibrated!" : "Lay your phone flat"}
+            </p>
+            <p className={styles.calCopy}>
+              {calState === "flat"
+                ? "Hold it there…"
+                : calState === "done"
+                  ? "Zero pose locked. Skating!"
+                  : "Screen up, on a table works best. Hold still for a second."}
+            </p>
+            <div className={styles.calBar}>
+              <i
+                className={calState === "flat" ? styles.calBarFlat : undefined}
+                style={{ width: calState === "done" ? "100%" : calState === "flat" ? "55%" : "8%" }}
+              />
+            </div>
+            <button
+              className={styles.calSkip}
+              type="button"
+              onClick={() => {
+                sensorRef.current.waitingFlat = false;
+                sensorRef.current.noSensors = true;
+                setCalState("idle");
+                startGame();
+              }}
+            >
+              No sensors? Play with buttons
+            </button>
+          </div>
+        </div>
+      );
+      return () => setHud(null);
+    }
+
     if (gameOver) {
       setHud(
         <div className={styles.gameOver} style={{ backdropFilter: "blur(2px)", WebkitBackdropFilter: "blur(2px)" }}>
@@ -947,7 +1153,7 @@ export function FlipSkateGame() {
 
     return () => setHud(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [best, biome, comboMult, comboTtl, flipPct, gameOver, lives, playing, popup, score, setHud]);
+  }, [best, biome, calState, comboMult, comboTtl, flipPct, gameOver, lives, playing, popup, score, setHud]);
 
   // trick popup auto-hide + combo bar drain
   useEffect(() => {

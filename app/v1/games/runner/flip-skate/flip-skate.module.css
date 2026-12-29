@@ -260,3 +260,72 @@
   box-shadow: 6px 6px 0 #b4c0ce;
   -webkit-touch-callout: none;
 }
+
+/* calibration wait overlay (phone flat -> zero pose) */
+.calWrap {
+  position: fixed;
+  inset: 0;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.55);
+  font-family: "Segoe UI", sans-serif;
+  padding: 16px;
+}
+
+.calCard {
+  background: #fff;
+  border: 3px solid #0099ff;
+  border-radius: 16px;
+  box-shadow: 6px 6px 0 #b4c0ce;
+  padding: 20px 22px;
+  max-width: 360px;
+  width: 100%;
+  text-align: center;
+}
+
+.calTitle {
+  margin: 0 0 6px;
+  font-size: 24px;
+  font-weight: 800;
+  color: #123;
+}
+
+.calCopy {
+  margin: 0 0 14px;
+  font-size: 15px;
+  color: #456;
+}
+
+.calBar {
+  height: 10px;
+  border-radius: 99px;
+  background: rgba(18, 34, 51, 0.15);
+  overflow: hidden;
+  margin-bottom: 16px;
+}
+
+.calBar i {
+  display: block;
+  height: 100%;
+  background: #ff9900;
+  border-radius: 99px;
+  transition: width 0.25s ease;
+}
+
+.calBarFlat {
+  background: #2ecc71 !important;
+}
+
+.calSkip {
+  border: 0;
+  background: none;
+  color: #0099ff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: underline;
+  padding: 4px 8px;
+  -webkit-touch-callout: none;
+}
