@@ -69,6 +69,14 @@ const CAL_FLAT_MAX_TILT = 14; // degrees from flat (either axis) counts as flat
 const CAL_DEAD_ZONE_DEG = 6; // ignore total drift inside this band
 const ROLL_START_MIN_DEG = 9; // a real roll must be this far from zero first
 const ROLL_RATE_MIN_DEG_S = 140; // …and moving at least this fast (a flick, not a lean)
+const GYRO_FLIP_MIN_DEG_S = 240; // airborne gyro spin needed to start/count a flip
+// a tossed phone is in free-fall: |accel incl. gravity| sits near 0 while a
+// held phone always reads ~9.8 m/s² no matter how it rotates.
+const FREE_FALL_MAX_G = 4.0; // below this (m/s²) the phone is not in the hand
+const FREE_FALL_END_G = 5.5; // caught again once back above this
+const FREE_FALL_CONFIRM_MS = 40; // low-g must hold this long to count as a toss
+const TOSS_OLLIE_VY = 10.8; // a throw buys a longer flight than a flick ollie
+const TOSS_MAX_AIR_S = 1.7; // cap on holding the skater up while the phone is tossed
 const PITCH_OLLIE_MIN_DEG_S = 340; // pitch flick needed to ollie (was 260)
 const YAW_START_MIN_DEG = 12;
 
@@ -92,8 +100,14 @@ const OBSTACLE_SIZE = {
 // ---------------------------------------------------------------------------
 // small helpers (shared math first: clamp/damp/toScore/keepBest/pick)
 // ---------------------------------------------------------------------------
+// matchMedia per frame is surprisingly pricey on phones — resolve once.
+let mobilePlayCache: boolean | null = null;
 function isMobilePlay() {
-  return typeof window !== "undefined" && window.matchMedia("(max-width: 768px)").matches;
+  if (mobilePlayCache === null) {
+    mobilePlayCache =
+      typeof window !== "undefined" && window.matchMedia("(max-width: 768px)").matches;
+  }
+  return mobilePlayCache;
 }
 
 function angNorm180(a: number) {
@@ -125,15 +139,21 @@ function FlipSkateIdleCamera({ phase }: { phase: "start" | "over" }) {
           ? START_CAMERA_MOBILE
           : START_CAMERA;
     const look = phase === "over" ? OVER_LOOK : mobile ? START_LOOK_MOBILE : START_LOOK;
-    // R3F cameras are updated in place inside useFrame.
+    // R3F cameras are updated in place inside useFrame. Only rebuild the
+    // projection when the fov actually changes — doing it every frame is
+    // pure waste on a phone.
+    const nextFov = phase === "over" ? (mobile ? 62 : 52) : mobile ? 64 : 54;
     // eslint-disable-next-line react-hooks/immutability
-    camera.fov = phase === "over" ? (mobile ? 62 : 52) : mobile ? 64 : 54;
+    if (camera.fov !== nextFov) {
+      // eslint-disable-next-line react-hooks/immutability
+      camera.fov = nextFov;
+      camera.updateProjectionMatrix();
+    }
     // eslint-disable-next-line react-hooks/immutability
     camera.position.x += (position[0] - camera.position.x) * 0.08;
     camera.position.y += (position[1] - camera.position.y) * 0.08;
     camera.position.z += (position[2] - camera.position.z) * 0.08;
     camera.lookAt(look[0], look[1], look[2]);
-    camera.updateProjectionMatrix();
   });
 
   return null;
@@ -151,7 +171,6 @@ function FlipSkatePlayCamera({ heightRef }: { heightRef: { current: number } }) 
     camera.position.y += (targetY - camera.position.y) * 0.06;
     camera.position.z += (targetZ - camera.position.z) * 0.06;
     camera.lookAt(0, 0.8 + clamp(heightRef.current, 0, 2.6) * 0.3, 1.4);
-    camera.updateProjectionMatrix();
   });
 
   return null;
@@ -190,7 +209,9 @@ export function FlipSkateGame() {
   const boardTwistTargetRef = useRef(0);
   const bailFlashAtRef = useRef(0);
   const madeGroundAtRef = useRef(0);
+  const flipPctAtRef = useRef(0); // throttle setFlipPct to ~20/s
   const obstaclesRef = useRef<Obstacle[]>([]);
+  const obstacleGroupsRef = useRef(new Map<number, Group>());
   const nextIdRef = useRef(1);
   const biomeRef = useRef(0);
   const menuTimeRef = useRef(0);
@@ -231,6 +252,16 @@ export function FlipSkateGame() {
     relRawPrev: null as { yaw: number; pitch: number; roll: number } | null, // last RAW absolute pose
     relSince: 0, // timestamp of last relative sample (for rates)
     rollRate: 0, // smoothed deg/s — a flick must clear ROLL_RATE_MIN_DEG_S
+    gyroRollRate: 0, // DeviceMotion rotationRate.gamma (deg/s), smoothed
+    gyroYawRate: 0, // DeviceMotion rotationRate.alpha (deg/s), smoothed
+    gyroPitchRate: 0, // DeviceMotion rotationRate.beta (deg/s), smoothed
+    gyroLastAt: 0,
+    // thrown-phone state: free-fall window spent away from the hand
+    tossActive: false, // phone currently in free-fall (thrown)
+    tossSince: 0, // first low-g sample of this toss
+    tossOllieAt: 0, // when the toss launched the skater (0 = not yet)
+    tossSpinAxis: 0 as -1 | 0 | 1, // dominate gyro axis captured when the throw started
+    tossSpinSign: 0,
     pitchRate: 0,
     stream: "none" as "none" | "orientation" | "motion", // the ONE stream feeding tricks
     noSensors: false, // desktop / denied: touch+keyboard only
@@ -288,15 +319,20 @@ export function FlipSkateGame() {
     obstaclesRef.current.push({ id: nextIdRef.current++, kind: k, z, hit: false, scored: false });
   };
 
+  const syncObstacleList = () => {
+    setObstacles(obstaclesRef.current.map((o) => ({ ...o })));
+  };
+
   const resetWorld = () => {
     obstaclesRef.current = [];
+    obstacleGroupsRef.current.clear();
     spawnObstacle(-14, "box");
     spawnObstacle(-23, "cone");
     spawnObstacle(-33, "box");
-    setObstacles([...obstaclesRef.current]);
+    syncObstacleList();
   };
 
-  const tryOllie = () => {
+  const tryOllie = (launchVy = OLLIE_VY) => {
     if (!playingRef.current || pausedRef.current) return;
     if (!groundedRef.current || inAirRef.current) return;
     const now = performance.now();
@@ -304,14 +340,17 @@ export function FlipSkateGame() {
     lastOllieAtRef.current = now;
     inAirRef.current = true;
     groundedRef.current = false;
-    vyRef.current = OLLIE_VY;
+    vyRef.current = launchVy;
     airTimeRef.current = 0;
     flightRef.current = { flipPeak: 0, shovePeak: 0, rollDir: 0, shoveDir: 0 };
 
     const s = sensorRef.current;
     // Every NEW flight starts with a clean flip slate (see standalone fixes):
-    // adopt only a flip that is rolling RIGHT NOW and just started.
-    if (s.flipping && now - s.flipLastAt < 120 && Math.abs(s.flipAngle) < 120) {
+    // adopt only a flip that is rolling RIGHT NOW and just started. A thrown
+    // phone is already spinning before it leaves the hand, so that window is
+    // wider for gyro-driven flips.
+    const flipAdoptWindowMs = s.tossActive ? 400 : 120;
+    if (s.flipping && now - s.flipLastAt < flipAdoptWindowMs && Math.abs(s.flipAngle) < 120) {
       flightRef.current.flipPeak = Math.max(flightRef.current.flipPeak, s.flipPeak);
       flightRef.current.rollDir = s.flipDir;
     } else if (s.flipping) {
@@ -470,7 +509,10 @@ export function FlipSkateGame() {
       if (!playingRef.current) return;
       if (!groundedRef.current && !inAirRef.current) return;
       if (Math.abs(relRoll) < ROLL_START_MIN_DEG) return;
-      if (Math.abs(s.rollRate) < ROLL_RATE_MIN_DEG_S) return;
+      const fastEnough =
+        Math.abs(s.rollRate) >= ROLL_RATE_MIN_DEG_S ||
+        Math.abs(s.gyroRollRate) >= GYRO_FLIP_MIN_DEG_S;
+      if (!fastEnough) return;
       s.flipping = true;
       s.flipDir = dRoll > 0 ? 1 : -1;
       s.flipAngle = 0;
@@ -483,7 +525,169 @@ export function FlipSkateGame() {
     if (inAirRef.current) {
       flightRef.current.flipPeak = Math.max(flightRef.current.flipPeak, s.flipPeak);
       flightRef.current.rollDir = s.flipDir;
-      setFlipPct(Math.round(clamp(Math.abs(s.flipAngle), 0, 360)));
+      if (now - flipPctAtRef.current > 50) {
+        flipPctAtRef.current = now;
+        setFlipPct(Math.round(clamp(Math.abs(s.flipAngle), 0, 360)));
+      }
+    }
+  };
+
+  // Gyro rotation-rate integration for a thrown phone. Euler gamma wraps
+  // at ±180 and changes meaning when the phone goes upside-down, so a
+  // real overhand 360° toss can net to ~0 in gamma space. rotationRate
+  // has no seam: while airborne, integrate it directly into flip travel.
+  // The dominant in-plane axis (gamma = roll along the screen's long
+  // edge, beta = pitch along the short edge) decides kickflip vs heelflip.
+  const onGyroSample = (ev: DeviceMotionEvent) => {
+    const rr = ev.rotationRate;
+    if (!rr || rr.alpha == null || rr.beta == null || rr.gamma == null) return;
+
+    const s = sensorRef.current;
+    const now = performance.now();
+    const dt = s.gyroLastAt ? clamp((now - s.gyroLastAt) / 1000, 0.001, 0.1) : 0;
+    s.gyroLastAt = now;
+    const smooth = (prev: number, next: number) => prev * 0.55 + next * 0.45;
+    s.gyroRollRate = smooth(s.gyroRollRate, rr.gamma);
+    s.gyroPitchRate = smooth(s.gyroPitchRate, rr.beta);
+    s.gyroYawRate = smooth(s.gyroYawRate, rr.alpha);
+    if (dt <= 0 || !s.calibrated || !playingRef.current) return;
+
+    // --- thrown phone: free-fall + spin, integrated straight from the gyro ---
+    // A toss leaves the hand already spinning, so the spin starts being
+    // accumulated the moment low-g is confirmed — before the skater's own
+    // flight physics has even launched. That is the whole trick here: the
+    // skater goes airborne BECAUSE the phone was thrown, not before it.
+    const acc = ev.accelerationIncludingGravity;
+    const gMag =
+      acc && acc.x != null && acc.y != null && acc.z != null
+        ? Math.sqrt(acc.x * acc.x + acc.y * acc.y + acc.z * acc.z)
+        : null;
+
+    if (gMag !== null) {
+      if (!s.tossActive && gMag < FREE_FALL_MAX_G) {
+        if (s.tossSince === 0) s.tossSince = now;
+        if (now - s.tossSince >= FREE_FALL_CONFIRM_MS) {
+          s.tossActive = true;
+          // Capture which way the phone is actually spinning right now —
+          // a flip throw is usually dominated by pitch (beta), not roll.
+          const rates = [
+            { axis: 1 as const, rate: s.gyroRollRate },
+            { axis: -1 as const, rate: s.gyroPitchRate },
+            { axis: 0 as const, rate: s.gyroYawRate },
+          ];
+          const dominant = rates.reduce((best, cur) =>
+            Math.abs(cur.rate) > Math.abs(best.rate) ? cur : best
+          );
+          s.tossSpinAxis = dominant.axis;
+          s.tossSpinSign = dominant.rate >= 0 ? 1 : -1;
+          if (!inAirRef.current && groundedRef.current) {
+            tryOllie(TOSS_OLLIE_VY);
+            s.tossOllieAt = now;
+          }
+        }
+      } else if (s.tossActive && gMag >= FREE_FALL_END_G) {
+        // Caught. The phone is back in the hand = the skater lands now.
+        s.tossActive = false;
+        s.tossSince = 0;
+        s.tossOllieAt = 0;
+        if (inAirRef.current) {
+          // Force the landing this instant so the accumulated spin is
+          // scored, instead of waiting out the flight timer (which was
+          // already expiring mid-throw and resetting the board).
+          heightRef.current = 0;
+          vyRef.current = 0;
+          land();
+          // The gyro is still spinning down from the throw — stop the
+          // pitch-flick path from instantly re-ollieing on the catch.
+          lastOllieAtRef.current = now;
+        }
+      } else if (gMag >= FREE_FALL_MAX_G) {
+        s.tossSince = 0;
+      }
+    }
+
+    if (s.tossActive || inAirRef.current) {
+      // Integrate the dominant-axis spin. Hysteresis: once a flip has
+      // started, a slower rate still accumulates it (phones spin down
+      // mid-throw), but only in the SAME direction as the throw.
+      // No throw (held flick): fall back to whichever gyro axis is
+      // spinning hardest right now.
+      let spinAxis = s.tossSpinAxis;
+      if (!s.tossActive && spinAxis === 0) {
+        const candidates = [
+          { axis: 1 as const, rate: s.gyroRollRate },
+          { axis: -1 as const, rate: s.gyroPitchRate },
+          { axis: 0 as const, rate: s.gyroYawRate },
+        ];
+        spinAxis = candidates.reduce((best, cur) =>
+          Math.abs(cur.rate) > Math.abs(best.rate) ? cur : best
+        ).axis;
+      }
+      const spinRate =
+        spinAxis === 1
+          ? s.gyroRollRate
+          : spinAxis === -1
+            ? s.gyroPitchRate
+            : s.gyroYawRate;
+      const spinAbs = Math.abs(spinRate);
+      const sameDirection = s.tossSpinSign === 0 || Math.sign(spinRate) === s.tossSpinSign;
+
+      // Roll/pitch spin = flip. Yaw spin = shove-it (below) — never both:
+      // feeding yaw into flipAngle too made every shove-it land as a flip.
+      if (spinAxis !== 0) {
+        if (!s.flipping && spinAbs >= GYRO_FLIP_MIN_DEG_S && sameDirection) {
+          s.flipping = true;
+          s.flipDir = s.tossSpinSign === 0 ? Math.sign(spinRate) : s.tossSpinSign;
+          s.flipAngle = 0;
+          s.flipPeak = 0;
+          s.flipStart = now;
+        }
+        if (s.flipping) {
+          s.flipAngle += clamp(spinRate * dt, -60, 60);
+          s.flipLastAt = now;
+          s.flipPeak = Math.max(s.flipPeak, Math.abs(s.flipAngle) / 360);
+          if (inAirRef.current) {
+            flightRef.current.flipPeak = Math.max(flightRef.current.flipPeak, s.flipPeak);
+            flightRef.current.rollDir = s.flipDir;
+            if (now - flipPctAtRef.current > 50) {
+              flipPctAtRef.current = now;
+              setFlipPct(Math.round(clamp(Math.abs(s.flipAngle), 0, 360)));
+            }
+          }
+        }
+      }
+      // A yaw-dominant throw is a shove-it, not a flip.
+      if (spinAxis === 0) {
+        if (!s.shoving && spinAbs >= GYRO_FLIP_MIN_DEG_S && sameDirection) {
+          s.shoving = true;
+          s.shoveDir = Math.sign(spinRate);
+          s.shoveAngle = 0;
+          s.shoveStart = now;
+        }
+        if (s.shoving) {
+          s.shoveAngle += clamp(spinRate * dt, -60, 60);
+          s.shoveLastAt = now;
+          if (inAirRef.current) {
+            flightRef.current.shovePeak = Math.max(
+              flightRef.current.shovePeak,
+              Math.abs(s.shoveAngle) / 180
+            );
+            flightRef.current.shoveDir = s.shoveDir;
+          }
+        }
+      }
+      return;
+    }
+
+    // Grounded: a hard gyro pitch flick in EITHER direction ollies. The old
+    // gate only accepted one sign, so half of all real flicks were dropped.
+    if (
+      groundedRef.current &&
+      !s.flipping &&
+      Math.abs(s.gyroPitchRate) >= PITCH_OLLIE_MIN_DEG_S &&
+      now - lastOllieAtRef.current > 350
+    ) {
+      tryOllie();
     }
   };
 
@@ -546,19 +750,22 @@ export function FlipSkateGame() {
     s.rollRate = s.rollRate * 0.65 + (dRoll / dt) * 0.35;
     s.pitchRate = s.pitchRate * 0.65 + pitchVel * 0.35;
 
-    // ollie FIRST: a sharp upward pitch flick while grounded. This must
-    // not sit behind the roll dead-zone below — during a pure pitch flick
-    // rel.roll stays ~0 and the early return would swallow the ollie.
+    // ollie FIRST: a sharp pitch flick while grounded. Either direction —
+    // phones pitch both ways depending on which way the wrist snaps. This
+    // must not sit behind the roll dead-zone below — during a pure pitch
+    // flick rel.roll stays ~0 and the early return would swallow the ollie.
     if (
       groundedRef.current &&
       !s.flipping &&
-      s.pitchRate < -PITCH_OLLIE_MIN_DEG_S &&
+      Math.abs(s.pitchRate) >= PITCH_OLLIE_MIN_DEG_S &&
       now - lastOllieAtRef.current > 350
     ) {
       tryOllie();
     }
 
     // dead-zone: small total drift from zero is just holding the phone.
+    // Airborne flips are exempt — a thrown phone passes through flat-relative
+    // poses mid-spin, and resetting there would wipe the accumulated travel.
     if (Math.abs(rel.roll) <= CAL_DEAD_ZONE_DEG) {
       if (s.flipping && !inAirRef.current) {
         s.flipping = false;
@@ -566,7 +773,7 @@ export function FlipSkateGame() {
         s.flipPeak = 0;
         s.flipDir = 0;
       }
-      return;
+      if (!inAirRef.current) return;
     }
     onRollDelta(dRoll, now, rel.roll);
     if (Math.abs(rel.yaw) > CAL_DEAD_ZONE_DEG) onYawDelta(dYaw, now, rel.yaw);
@@ -587,17 +794,26 @@ export function FlipSkateGame() {
 
     // While waiting for flat, watch absolute tilt (flat = screen up, so
     // pitch and roll both near 0). Held flat long enough -> lock zero pose.
+    // setCalState on every sensor tick (~60-120Hz) while tilted was part of
+    // the start-of-run jank — only publish real transitions.
+    let lastCalPub: "tilt" | "flat" | "done" | null = null;
+    const publishCalState = (next: "tilt" | "flat" | "done") => {
+      if (lastCalPub === next) return;
+      lastCalPub = next;
+      setCalState(next);
+    };
+
     const checkCalibration = (yaw: number, pitch: number, roll: number, now: number) => {
       if (!s.waitingFlat || s.calibrated) return;
       const isFlat = Math.abs(pitch) <= CAL_FLAT_MAX_TILT && Math.abs(roll) <= CAL_FLAT_MAX_TILT;
       if (!isFlat) {
         s.flatSince = 0;
-        setCalState("tilt");
+        publishCalState("tilt");
         return;
       }
       if (s.flatSince === 0) {
         s.flatSince = now;
-        setCalState("flat");
+        publishCalState("flat");
         return;
       }
       if (now - s.flatSince >= CAL_FLAT_HOLD_MS) {
@@ -608,7 +824,7 @@ export function FlipSkateGame() {
         s.relRawPrev = null;
         s.rollRate = 0;
         s.pitchRate = 0;
-        setCalState("done");
+        publishCalState("done");
         showSnackbar("Calibrated — flick up to ollie, then roll to flip!", 2200);
       }
     };
@@ -663,8 +879,10 @@ export function FlipSkateGame() {
     };
 
     const handleMotion = (ev: DeviceMotionEvent) => {
-      // Fallback only: if orientation events arrive, motion must not also
-      // feed tricks (that double-counted every gesture).
+      // Gyro rotationRate always integrates (airborne flips need it even
+      // when orientation owns the pose). Euler pose from motion is fallback
+      // only — importing it too double-counted every gesture.
+      onGyroSample(ev);
       if (s.stream === "orientation") return;
       const acc = ev.accelerationIncludingGravity;
       if (!acc) return;
@@ -921,6 +1139,13 @@ export function FlipSkateGame() {
       heightRef.current += vyRef.current * dt;
       boardSpinTargetRef.current = s.flipping ? s.flipDir : boardSpinTargetRef.current * Math.pow(0.05, dt);
       boardTwistTargetRef.current = s.shoving ? s.shoveDir : boardTwistTargetRef.current;
+      // A thrown phone keeps the skater up: while it's away from the hand,
+      // hold height so the flight lasts as long as the throw (capped), instead
+      // of gravity landing the skater mid-spin and wiping the trick.
+      if (s.tossActive && s.tossOllieAt > 0 && airTimeRef.current < TOSS_MAX_AIR_S) {
+        heightRef.current = Math.max(heightRef.current, 0.55);
+        vyRef.current = Math.max(vyRef.current, 0);
+      }
       if (heightRef.current <= 0) {
         heightRef.current = 0;
         land();
@@ -935,8 +1160,8 @@ export function FlipSkateGame() {
       boardTwistRef.current = damp(boardTwistRef.current, snapT, 10, dt);
     }
 
-    // --- flip expiry ---
-    if (s.flipping && nowMs - s.flipLastAt > FLIP_WINDOW_MS) resetFlipSensor();
+    // --- flip expiry (a thrown phone is allowed its full flight first) ---
+    if (s.flipping && !s.tossActive && nowMs - s.flipLastAt > FLIP_WINDOW_MS) resetFlipSensor();
     if (s.shoving && nowMs - s.shoveLastAt > FLIP_WINDOW_MS) {
       s.shoving = false;
       s.shoveAngle = 0;
@@ -944,17 +1169,21 @@ export function FlipSkateGame() {
     }
 
     // --- obstacles move toward the skater ---
+    // Positions live in refs and are pushed straight onto the R3F groups.
+    // React state only changes when the obstacle list itself changes
+    // (spawn / despawn / hit) — copying positions into state every frame
+    // reconciled the whole scene at 60fps and stuttered badly on phones.
     for (const o of obstaclesRef.current) o.z += speed * dt;
 
     const landedAgo = performance.now() - madeGroundAtRef.current;
     const justLanded = landedAgo < 450;
-    let removed = false;
+    let listChanged = false;
     for (let i = obstaclesRef.current.length - 1; i >= 0; i--) {
       const o = obstaclesRef.current[i];
       if (o.z > 3.2 && !o.scored) o.scored = true;
       if (o.z > 4.5) {
         obstaclesRef.current.splice(i, 1);
-        removed = true;
+        listChanged = true;
         const gap = 9 + Math.random() * 5 + Math.min(3, distRef.current * 0.01);
         spawnObstacle(-Math.max(16, 8 + gap + obstaclesRef.current.length * 2));
       }
@@ -968,20 +1197,18 @@ export function FlipSkateGame() {
         const inZ = o.z - size.d / 2 < 0.55 && o.z + size.d / 2 > -0.55;
         if (inZ) {
           o.hit = true;
+          listChanged = true;
           bailRef.current("You clipped the obstacle. Ollie over it!");
           break;
         }
       }
     }
 
-    if (removed || obstaclesRef.current.length) {
-      setObstacles((prev) =>
-        prev.length === obstaclesRef.current.length &&
-        prev.every((p, i) => p.id === obstaclesRef.current[i].id && p.z === obstaclesRef.current[i].z && p.hit === obstaclesRef.current[i].hit)
-          ? prev
-          : obstaclesRef.current.map((o) => ({ ...o }))
-      );
+    for (const o of obstaclesRef.current) {
+      const group = obstacleGroupsRef.current.get(o.id);
+      if (group) group.position.z = o.z;
     }
+    if (listChanged) syncObstacleList();
 
     // --- poses ---
     skater.position.set(SKATER_X, GROUND_Y + heightRef.current, 0);
@@ -1224,22 +1451,29 @@ export function FlipSkateGame() {
         </group>
       </group>
 
-      {/* obstacles */}
-      {obstacles.map((o) =>
-        o.kind === "box" ? (
-          <group key={o.id} position={[0, 0, o.z]}>
+      {/* obstacles: list changes via React, positions via refs (above) */}
+      {obstacles.map((o) => (
+        <group
+          key={o.id}
+          position={[0, 0, o.z]}
+          ref={(node) => {
+            if (node) obstacleGroupsRef.current.set(o.id, node);
+            else obstacleGroupsRef.current.delete(o.id);
+          }}
+        >
+          {o.kind === "box" ? (
             <SolidBox args={[OBSTACLE_SIZE.box.w, OBSTACLE_SIZE.box.h, OBSTACLE_SIZE.box.d]} color={o.hit ? "#ff4d6d" : "#8a6a3b"} position={[0, OBSTACLE_SIZE.box.h / 2, 0]} />
-          </group>
-        ) : (
-          <group key={o.id} position={[0, 0, o.z]}>
-            <mesh position={[0, OBSTACLE_SIZE.cone.h / 2, 0]} castShadow receiveShadow>
-              <coneGeometry args={[0.3, OBSTACLE_SIZE.cone.h, 12]} />
-              <meshStandardMaterial color={o.hit ? "#ff4d6d" : "#ff5a3c"} />
-            </mesh>
-            <SolidBox args={[0.52, 0.08, 0.52]} color="#c73e28" position={[0, 0.04, 0]} />
-          </group>
-        )
-      )}
+          ) : (
+            <>
+              <mesh position={[0, OBSTACLE_SIZE.cone.h / 2, 0]} castShadow receiveShadow>
+                <coneGeometry args={[0.3, OBSTACLE_SIZE.cone.h, 12]} />
+                <meshStandardMaterial color={o.hit ? "#ff4d6d" : "#ff5a3c"} />
+              </mesh>
+              <SolidBox args={[0.52, 0.08, 0.52]} color="#c73e28" position={[0, 0.04, 0]} />
+            </>
+          )}
+        </group>
+      ))}
 
       {/* in-scene biome label while playing */}
       {playing && (
