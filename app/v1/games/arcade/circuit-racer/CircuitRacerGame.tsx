@@ -224,6 +224,8 @@ export function CircuitRacerGame() {
   const [place, setPlace] = useState(4);
   const [seconds, setSeconds] = useState(0);
   const [label, setLabel] = useState<string | null>(null);
+  const [loreVisible, setLoreVisible] = useState(false);
+  const loreTimer = useRef<number | undefined>(undefined);
   const [result, setResult] = useState<Result | null>(null);
   const [playing, setPlaying] = useState(false);
   usePauseGate(playing);
@@ -231,6 +233,14 @@ export function CircuitRacerGame() {
   const phase: Phase = result ? "over" : playing ? "play" : "start";
   const activeChapter = HISTORY_CHAPTERS[chapter];
   const allHistoryDone = save.historyDone.every(Boolean) && save.historyDone.length === HISTORY_CHAPTERS.length;
+
+  // The lore card shows at race start, then fades away so the track stays
+  // visible; it comes back on the next race.
+  useEffect(() => {
+    return () => {
+      if (loreTimer.current !== undefined) window.clearTimeout(loreTimer.current);
+    };
+  }, []);
 
   useEffect(() => {
     const record = readGameRecord<RacerSave>(GAME_ID);
@@ -328,7 +338,7 @@ export function CircuitRacerGame() {
   const startGame = () => {
     const scale = modeRef.current === "history" ? historyRivalScale(chapterRef.current) : 1;
     placeOnGrid(track, scale);
-    if (modeRef.current === "history") setLore(HISTORY_CHAPTERS[chapterRef.current].lore);
+    if (modeRef.current === "history") showLore(HISTORY_CHAPTERS[chapterRef.current].lore);
     pedals.current = { left: false, right: false, gas: false, brake: false };
     setGasOn(false);
     countdown.current = COUNTDOWN;
@@ -346,6 +356,13 @@ export function CircuitRacerGame() {
     setLabel(String(COUNTDOWN));
     setResult(null);
     setPlaying(true);
+  };
+
+  const showLore = (text: string) => {
+    setLore(text);
+    setLoreVisible(true);
+    if (loreTimer.current !== undefined) window.clearTimeout(loreTimer.current);
+    loreTimer.current = window.setTimeout(() => setLoreVisible(false), 9000);
   };
 
   const finishRace = (finalPlace: number) => {
@@ -388,7 +405,7 @@ export function CircuitRacerGame() {
       const nextChapter = HISTORY_CHAPTERS[raceChapter + 1];
       placeOnGrid(TRACKS[nextChapter.trackIndex], historyRivalScale(raceChapter + 1));
       setTrackIndex(nextChapter.trackIndex);
-      setLore(nextChapter.lore);
+      showLore(nextChapter.lore);
       showSnackbar(`${nextChapter.title} unlocked!`);
     } else if (finishedAll) {
       showSnackbar(HISTORY_EPILOGUE);
@@ -548,6 +565,13 @@ export function CircuitRacerGame() {
   });
 
   useLayoutEffect(() => {
+    // Clear on every re-render so a phase change never leaves the previous
+    // screen's HUD on top (effect cleanups only run on unmount here).
+    return () => setHud(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeChapter, best, chapter, gasOn, label, lap, lore, loreVisible, mode, place, playing, result, save, seconds, setHud, trackIndex, allHistoryDone]);
+
+  useLayoutEffect(() => {
     const trackPicker = (
       <div className={styles.trackPicker}>
         <button
@@ -611,14 +635,7 @@ export function CircuitRacerGame() {
       </div>
     );
 
-    const bottomPicker =
-      mode === "history" ? (
-        <>
-          <div className={`${styles.modeHud} ${styles.modeBottom}`}>{chapterPicker}</div>
-        </>
-      ) : (
-        trackPicker
-      );
+    const bottomPicker = mode === "history" ? chapterPicker : trackPicker;
 
     if (result) {
       const finishedChapter = HISTORY_CHAPTERS[result.chapter];
@@ -628,21 +645,29 @@ export function CircuitRacerGame() {
             className={styles.gameOver}
             style={{ backdropFilter: "blur(2px)", WebkitBackdropFilter: "blur(2px)" }}
           >
-            <p className={styles.gameOverTitle}>Finished P{result.place}</p>
-            <p className={styles.gameOverCopy}>Race time {result.time}s</p>
-            <p className={styles.gameOverScore}>{toScore(result.points)}</p>
-            {best > 0 && <p className={styles.gameOverBest}>{toScore(best)}</p>}
-            <button className={styles.restart} type="button" onClick={startGame}>
-              Restart
-            </button>
+            <div className={styles.gameOverCard}>
+              <p className={styles.gameOverTitle}>Finished P{result.place}</p>
+              <p className={styles.gameOverCopy}>
+                {finishedChapter.title}
+                {result.qualified ? " · ✓" : ""}
+              </p>
+              <p className={styles.gameOverCopy}>Race time {result.time}s</p>
+              <div className={styles.gameOverStats}>
+                <span className={styles.pill}>
+                  Points <span className={styles.pillBig}>{toScore(result.points)}</span>
+                </span>
+                {best > 0 && (
+                  <span className={`${styles.pill} ${styles.pillGold}`}>
+                    Best {toScore(best)}
+                  </span>
+                )}
+              </div>
+              <button className={styles.restart} type="button" onClick={startGame}>
+                Restart
+              </button>
+            </div>
           </div>
           {modePicker}
-          {mode === "history" && (
-            <div className={styles.chapterTag}>
-              {finishedChapter.title}
-              {result.qualified ? " · ✓" : ""}
-            </div>
-          )}
           {bottomPicker}
         </>
       );
@@ -652,18 +677,28 @@ export function CircuitRacerGame() {
     if (!playing) {
       setHud(
         <>
-          <div className="game-hud">
-            <div className="game-hud-score">{mode === "history" ? activeChapter.title : "Practice"}</div>
-            {best > 0 && <div className="game-hud-best">{toScore(best)}</div>}
+          <div className={styles.idleCard}>
+            <div className={styles.idleTitle}>
+              {mode === "history" ? activeChapter.title : "Practice"}
+            </div>
+            <div className={styles.idleMeta}>
+              {mode === "history" && save.historyDone[chapter] && (
+                <span className={`${styles.pill} ${styles.pillGreen}`}>Chapter ✓</span>
+              )}
+              {mode === "history" && save.historyPlaces[chapter] && (
+                <span className={`${styles.pill} ${styles.pillGold}`}>
+                  Best P{save.historyPlaces[chapter]}
+                </span>
+              )}
+              {best > 0 && (
+                <span className={`${styles.pill} ${styles.pillGold}`}>Best {toScore(best)}</span>
+              )}
+            </div>
+            <button className={styles.playButton} type="button" onClick={startGame}>
+              Start race
+            </button>
           </div>
           {modePicker}
-          {mode === "history" && (
-            <div className={styles.chapterTag}>
-              {activeChapter.title}
-              {save.historyDone[chapter] ? " · ✓" : ""}
-              {save.historyPlaces[chapter] ? ` · Best P${save.historyPlaces[chapter]}` : ""}
-            </div>
-          )}
           {bottomPicker}
         </>
       );
@@ -672,39 +707,47 @@ export function CircuitRacerGame() {
 
     setHud(
       <div className={styles.hud}>
-        <div className={styles.lap}>
-          Lap {lap}/{LAPS}
+        <div className={styles.stats}>
+          <span className={styles.pill}>
+            Lap {lap}/{LAPS}
+          </span>
+          <span className={styles.pill}>{toScore(seconds)}s</span>
+          {mode === "practice" && <span className={`${styles.pill} ${styles.pillGreen}`}>Practice</span>}
+          {best > 0 && <span className={`${styles.pill} ${styles.pillGold}`}>Best {toScore(best)}</span>}
         </div>
-        <div className={styles.time}>{toScore(seconds)}s</div>
         <div className={styles.place}>P{place}</div>
-        {mode === "practice" && <div className={styles.modePractice}>Practice</div>}
-        {mode === "history" && (
-          <div className={styles.chapterTag}>
-            {activeChapter.title}
+        {mode === "history" && loreVisible && !label && (
+          <div className={styles.loreCard}>
+            <div className={styles.loreTitle}>{activeChapter.title}</div>
             {lore && <div className={styles.lore}>{lore}</div>}
           </div>
         )}
-        {best > 0 && <div className={styles.best}>{toScore(best)}</div>}
         {label && <div className={styles.countdown}>{label}</div>}
-        <button className={styles.left} type="button" aria-label="Steer left" {...pedalProps("left")}>
-          ◀
-        </button>
-        <button className={styles.right} type="button" aria-label="Steer right" {...pedalProps("right")}>
-          ▶
-        </button>
-        <button className={styles.brake} type="button" aria-label="Brake" {...pedalProps("brake")}>
-          Brake
-        </button>
-        <button
-          className={`${styles.gas} ${gasOn ? styles.gasOn : ""}`}
-          type="button"
-          role="checkbox"
-          aria-checked={gasOn}
-          aria-label="Gas"
-          onPointerDown={toggleGas}
-        >
-          {gasOn ? "✓ Gas" : "Gas"}
-        </button>
+        <div className={styles.pedals}>
+          <div className={styles.pedalGroup}>
+            <button className={styles.left} type="button" aria-label="Steer left" {...pedalProps("left")}>
+              ◀
+            </button>
+            <button className={styles.right} type="button" aria-label="Steer right" {...pedalProps("right")}>
+              ▶
+            </button>
+          </div>
+          <div className={styles.pedalGroup}>
+            <button className={styles.brake} type="button" aria-label="Brake" {...pedalProps("brake")}>
+              Brake
+            </button>
+            <button
+              className={`${styles.gas} ${gasOn ? styles.gasOn : ""}`}
+              type="button"
+              role="checkbox"
+              aria-checked={gasOn}
+              aria-label="Gas"
+              onPointerDown={toggleGas}
+            >
+              {gasOn ? "✓ Gas" : "Gas"}
+            </button>
+          </div>
+        </div>
       </div>
     );
 
@@ -717,6 +760,7 @@ export function CircuitRacerGame() {
     label,
     lap,
     lore,
+    loreVisible,
     mode,
     place,
     playing,

@@ -1,3 +1,15 @@
+/* Circuit Racer HUD layout.
+   Zones (HUD elements must never cross into each other):
+   - Row A (top, safe-area aware): shell "Hub" link left, position pill right.
+   - Row B under the Hub link: lap / time / best / mode pills.
+   - Centred below Row B: chapter + lore card (history mode, while playing).
+   - Top centre (idle / game over only): Practice / History mode switch.
+   - Below that (idle only): title card with best score and the start button.
+   - Bottom: pedal bar while playing, track/chapter picker otherwise.
+   - Game over: centred card, padded clear of the top and bottom zones.
+   Every edge offset includes the safe-area inset so phone browser chrome
+   and home indicators never cover the controls. */
+
 .hud {
   position: fixed;
   inset: 0;
@@ -8,101 +20,182 @@
   font-family: "Segoe UI", sans-serif;
 }
 
-.lap,
-.time,
-.place,
-.best,
-.countdown {
-  position: fixed;
-  z-index: 6;
-  font-weight: 700;
-  pointer-events: none;
-}
-
-.lap {
-  top: 52px;
-  left: 16px;
+/* Shared chip for lap/time/best and the idle/game-over stat rows. */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 3px 3px 0 #b4c0ce;
   color: #123;
-  font-size: 24px;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
-.time {
-  top: 84px;
-  left: 16px;
-  color: #456;
-  font-size: 16px;
-}
-
-.place {
-  top: 16px;
-  right: 16px;
-  color: #0099ff;
-  font-size: 32px;
-}
-
-.best {
-  top: 56px;
-  right: 16px;
+.pillGold {
   color: #ff9900;
+}
+
+.pillGreen {
+  color: #00b300;
+}
+
+.pillBig {
+  margin-left: 6px;
+  color: #0099ff;
   font-size: 22px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+@keyframes loreFade {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
+/* Row B: under the shell Hub link (which ends ~48px from the top). */
+.stats {
+  position: absolute;
+  top: calc(56px + env(safe-area-inset-top, 0px));
+  left: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
+}
+
+/* Row A right: current position, level with the Hub link. */
+.place {
+  position: absolute;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  right: 12px;
+  min-width: 56px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 4px 4px 0 #b4c0ce;
+  color: #0099ff;
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1;
+  text-align: center;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+/* Chapter title + lore, centred below the stats row at race start.
+   Fades out after ~6s of racing (see showLore in CircuitRacerGame) so the
+   track stays visible; the title alone returns on the next race. */
+.loreCard {
+  animation: loreFade 0.4s ease-out;
+  position: absolute;
+  top: calc(104px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(92vw, 420px);
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 4px 4px 0 #b4c0ce;
+  color: #123;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.loreTitle {
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.lore {
+  margin-top: 6px;
+  color: #456;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
 }
 
 .countdown {
-  top: 38%;
+  position: absolute;
+  top: 40%;
   left: 50%;
   transform: translate(-50%, -50%);
   color: #0099ff;
-  font-size: 72px;
+  font-size: clamp(52px, 16vw, 84px);
+  font-weight: 800;
+  line-height: 1;
   text-shadow: 4px 4px 0 #b4c0ce;
+  pointer-events: none;
+}
+
+/* Bottom pedal bar: steering left, pedals right, sizes scale with the
+   viewport so all four buttons keep a usable touch gap on phones. */
+.pedals {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px;
+  box-sizing: border-box;
+}
+
+.pedalGroup {
+  display: flex;
+  gap: 8px;
 }
 
 .left,
 .right,
 .brake,
 .gas {
-  position: fixed;
-  bottom: 18px;
-  z-index: 7;
-  height: 68px;
+  pointer-events: auto;
+  height: 64px;
   border: 0;
+  border-radius: 10px;
   background: #0099ff;
   color: #fff;
-  font-size: 22px;
+  font-family: inherit;
+  font-size: 20px;
   font-weight: 700;
   box-shadow: 4px 4px 0 #b4c0ce;
-  pointer-events: auto;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+  cursor: pointer;
 }
 
 .left,
 .right {
-  width: 68px;
-}
-
-.left {
-  left: 16px;
-}
-
-.right {
-  left: 96px;
+  width: clamp(60px, 17vw, 76px);
 }
 
 .brake,
 .gas {
-  width: 84px;
-  font-size: 18px;
+  width: clamp(72px, 21vw, 96px);
+  font-size: 17px;
 }
 
 .brake {
-  right: 108px;
   background: #ff0000;
 }
 
 .gas {
-  right: 16px;
   background: #00b300;
 }
 
@@ -112,81 +205,65 @@
   transform: translate(2px, 2px);
 }
 
-.gameOver {
+.left:active,
+.right:active,
+.brake:active,
+.gas:active {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0 #b4c0ce;
+}
+
+/* Idle (pre-race) card: title, best score, and a real start button so
+   mobile players do not have to tap the small in-scene blue box. */
+.idleCard {
   position: fixed;
-  inset: 0;
-  z-index: 6;
+  top: calc(64px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 7;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  background: rgba(0, 0, 0, 0.12);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+  gap: 10px;
+  width: max-content;
+  max-width: min(92vw, 420px);
+  padding: 14px 18px 16px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 5px 5px 0 #b4c0ce;
   font-family: "Segoe UI", sans-serif;
+  text-align: center;
+  box-sizing: border-box;
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
 }
 
-.gameOverTitle {
-  margin: 0;
-  color: #123;
-  font-size: 36px;
-  font-weight: 700;
-}
-
-.gameOverCopy {
-  margin: 0;
-  color: #456;
-  font-size: 16px;
-}
-
-.gameOverScore {
-  margin: 8px 0 0;
+.idleTitle {
   color: #0099ff;
-  font-size: 32px;
-  font-weight: 700;
+  font-size: clamp(19px, 5vw, 26px);
+  font-weight: 800;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
-.gameOverBest {
-  margin: 0;
-  color: #ff9900;
-  font-size: 22px;
-  font-weight: 700;
-}
-
-.trackPicker {
-  position: fixed;
-  left: 50%;
-  bottom: 84px;
-  transform: translateX(-50%);
-  z-index: 7;
+.idleMeta {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  font-family: "Segoe UI", sans-serif;
-  user-select: none;
-  -webkit-user-select: none;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
 }
 
-.trackName {
-  min-width: 132px;
-  padding: 8px 12px;
-  background: rgba(255, 255, 255, 0.85);
-  color: #123;
-  font-size: 18px;
-  font-weight: 700;
-  text-align: center;
-}
-
-.trackArrow {
-  width: 48px;
-  height: 44px;
+.playButton {
+  pointer-events: auto;
+  min-width: 168px;
+  min-height: 48px;
   border: 0;
+  border-radius: 10px;
   background: #0099ff;
   color: #fff;
+  padding: 12px 22px;
+  font-family: inherit;
   font-size: 18px;
   font-weight: 700;
   cursor: pointer;
@@ -194,19 +271,148 @@
   -webkit-touch-callout: none;
 }
 
+.playButton:active {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0 #b4c0ce;
+}
+
+/* Game-over card, kept clear of the mode switch (top) and picker (bottom). */
+.gameOver {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(72px + env(safe-area-inset-top, 0px)) 16px
+    calc(88px + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.12);
+  font-family: "Segoe UI", sans-serif;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.gameOverCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: min(92vw, 380px);
+  padding: 22px 20px 24px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 6px 6px 0 #b4c0ce;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.gameOverTitle {
+  margin: 0;
+  color: #123;
+  font-size: clamp(28px, 8vw, 36px);
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.gameOverCopy {
+  margin: 0;
+  color: #456;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.gameOverStats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
 .restart {
   pointer-events: auto;
-  margin-top: 10px;
+  margin-top: 12px;
+  min-width: 180px;
+  min-height: 50px;
   border: 0;
+  border-radius: 10px;
   background: #0099ff;
   color: #fff;
-  padding: 10px 18px;
+  padding: 12px 24px;
+  font-family: inherit;
   font-size: 18px;
+  font-weight: 700;
   cursor: pointer;
-  box-shadow: 6px 6px 0 #b4c0ce;
+  box-shadow: 5px 5px 0 #b4c0ce;
   -webkit-touch-callout: none;
 }
 
+.restart:active {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0 #b4c0ce;
+}
+
+/* Track/chapter picker: fluid width, the name shrinks/wraps instead of
+   pushing the arrows off-screen on narrow phones. */
+.trackPicker {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 7;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  width: min(94vw, 440px);
+  box-sizing: border-box;
+  font-family: "Segoe UI", sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.trackName {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 3px 3px 0 #b4c0ce;
+  color: #123;
+  font-size: clamp(15px, 4.4vw, 18px);
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: center;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+}
+
+.trackArrow {
+  flex: 0 0 48px;
+  min-height: 48px;
+  border: 0;
+  border-radius: 10px;
+  background: #0099ff;
+  color: #fff;
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 3px 3px 0 #b4c0ce;
+  -webkit-touch-callout: none;
+}
+
+.trackArrow:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 #b4c0ce;
+}
+
+/* Practice / History switch (idle and game-over screens). */
 .modeHud {
   position: fixed;
   z-index: 7;
@@ -218,23 +424,20 @@
 }
 
 .modeTop {
-  top: 16px;
+  top: calc(12px + env(safe-area-inset-top, 0px));
   left: 50%;
-  transform: translateX(-50%);
-}
-
-.modeBottom {
-  left: 50%;
-  bottom: 148px;
   transform: translateX(-50%);
 }
 
 .modeButton {
   pointer-events: auto;
+  min-height: 40px;
   border: 0;
-  background: rgba(255, 255, 255, 0.85);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.88);
   color: #123;
   padding: 8px 14px;
+  font-family: inherit;
   font-size: 15px;
   font-weight: 700;
   cursor: pointer;
@@ -247,39 +450,126 @@
   color: #fff;
 }
 
-.modePractice {
-  position: fixed;
-  top: 52px;
-  left: 50%;
-  transform: translateX(-50%);
-  color: #00b300;
-  font-size: 18px;
-  font-family: "Segoe UI", sans-serif;
-  font-weight: 700;
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
+.modeButton:active {
+  transform: translate(1px, 1px);
 }
 
-.lore {
-  margin-top: 6px;
-  max-width: 340px;
-  padding: 8px 10px;
-  background: rgba(255, 255, 255, 0.85);
-  color: #456;
-  font-size: 13px;
-  font-weight: 600;
+/* Shell snackbar ("Lap 2", unlock messages, ...) must clear the pedal
+   bar and the bottom picker instead of sitting on top of them. */
+:global(.snackbar) {
+  bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  text-align: center;
+  font-size: 14px;
   line-height: 1.4;
 }
 
-.chapterTag {
-  top: 52px;
-  left: 16px;
-  color: #123;
-  font-family: "Segoe UI", sans-serif;
-  font-size: 14px;
-  font-weight: 700;
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
+/* Keyboard focus stays visible on the HTML controls (desktop play). */
+.left:focus-visible,
+.right:focus-visible,
+.brake:focus-visible,
+.gas:focus-visible,
+.playButton:focus-visible,
+.restart:focus-visible,
+.modeButton:focus-visible,
+.trackArrow:focus-visible {
+  outline: 3px solid #123;
+  outline-offset: 2px;
+}
+
+/* Narrow phones: smaller chips and controls, same zones. */
+@media (max-width: 520px) {
+  .stats {
+    top: calc(54px + env(safe-area-inset-top, 0px));
+  }
+
+  .pill {
+    padding: 5px 9px;
+    font-size: 13px;
+  }
+
+  .pillBig {
+    font-size: 17px;
+  }
+
+  .place {
+    min-width: 48px;
+    padding: 7px 10px;
+    font-size: 22px;
+  }
+
+  .loreCard {
+    top: calc(100px + env(safe-area-inset-top, 0px));
+    padding: 8px 12px;
+  }
+
+  .loreTitle {
+    font-size: 14px;
+  }
+
+  .lore {
+    font-size: 12px;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .left,
+  .right,
+  .brake,
+  .gas {
+    height: 60px;
+  }
+
+  .idleCard {
+    top: calc(60px + env(safe-area-inset-top, 0px));
+    padding: 12px 14px 14px;
+  }
+
+  .modeButton {
+    padding: 8px 10px;
+    font-size: 13px;
+  }
+
+  .trackArrow {
+    flex-basis: 44px;
+  }
+}
+
+/* Short landscape screens: compress the lore card and pedal bar so the
+   track stays visible. */
+@media (max-height: 500px) {
+  .loreCard {
+    padding: 8px 12px;
+  }
+
+  .loreTitle {
+    font-size: 13px;
+  }
+
+  .lore {
+    font-size: 11px;
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .pedals {
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .left,
+  .right,
+  .brake,
+  .gas {
+    height: 54px;
+  }
+
+  .countdown {
+    top: 44%;
+  }
 }
