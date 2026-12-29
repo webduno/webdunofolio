@@ -314,6 +314,12 @@ export function FlipSkateGame() {
     lastAt: number;
     freeFallStart: number;
     freeFallMaxMs: number;
+    // orientation-derived fallback features: used when the phone delivers
+    // no gyro rotationRate, so a throw still produces peak/travel numbers.
+    eulerPeak: { alpha: number; beta: number; gamma: number };
+    eulerTravel: { alpha: number; beta: number; gamma: number };
+    lastEuler: { alpha: number; beta: number; gamma: number } | null;
+    lastEulerAt: number;
     latest: {
       alpha: number | null;
       beta: number | null;
@@ -322,6 +328,7 @@ export function FlipSkateGame() {
       ay: number | null;
       az: number | null;
     };
+    livePubAt: number;
   }>({
     active: false,
     pattern: null,
@@ -337,7 +344,12 @@ export function FlipSkateGame() {
     lastAt: 0,
     freeFallStart: 0,
     freeFallMaxMs: 0,
+    eulerPeak: { alpha: 0, beta: 0, gamma: 0 },
+    eulerTravel: { alpha: 0, beta: 0, gamma: 0 },
+    lastEuler: null,
+    lastEulerAt: 0,
     latest: { alpha: null, beta: null, gamma: null, ax: null, ay: null, az: null },
+    livePubAt: 0,
   });
   const practiceSamplesRef = useRef<PracticeSample[]>([]);
   // live-computed thresholds: practice profile when present, else defaults.
@@ -360,6 +372,14 @@ export function FlipSkateGame() {
   const [calState, setCalState] = useState<"idle" | "flat" | "tilt" | "done">("idle");
   // practice mode UI (start phase only)
   const [practiceStep, setPracticeStep] = useState(-1); // -1 = off, else pattern index / summary
+  const practiceStepRef = useRef(-1);
+  practiceStepRef.current = practiceStep;
+  // True when the player tapped Record before flat calibration finished:
+  // the recorder then arms itself the moment calibration completes,
+  // instead of silently never recording (the other ×0 trap).
+  const practiceArmPendingRef = useRef(false);
+  // live meter while recording: latest peak spin the recorder has heard.
+  const [practiceLivePeak, setPracticeLivePeak] = useState(0);
   const [practiceSummary, setPracticeSummary] = useState<string[] | null>(null);
   const [practiceProfile, setPracticeProfile] = useState<GestureProfile | null>(null);
   const [practiceCounts, setPracticeCounts] = useState<Record<string, number>>({});
@@ -433,6 +453,10 @@ export function FlipSkateGame() {
     p.lastAt = now;
     p.freeFallStart = 0;
     p.freeFallMaxMs = 0;
+    p.eulerPeak = { alpha: 0, beta: 0, gamma: 0 };
+    p.eulerTravel = { alpha: 0, beta: 0, gamma: 0 };
+    p.lastEuler = null;
+    p.lastEulerAt = now;
   };
 
   const finishPracticeCapture = () => {
@@ -440,9 +464,25 @@ export function FlipSkateGame() {
     if (!p.active || p.ended || !p.pattern) return;
     p.ended = true;
     p.active = false;
-    if (!p.moved || p.points.length < 3) {
+    // A throw is real if ANY signal fired: gyro spin, free-fall, or a strong
+    // orientation swing. Phones without rotationRate still deliver accel +
+    // orientation, so gating on gyro-only `moved` silently dropped every
+    // sample (the ×0 bug). Only a totally still recording is discarded.
+    const eulerActive =
+      p.eulerPeak.alpha > 0 || p.eulerPeak.beta > 0 || p.eulerPeak.gamma > 0;
+    const anyMotion = p.moved || p.freeFallMaxMs >= FREE_FALL_CONFIRM_MS || eulerActive;
+    if (!anyMotion || p.points.length < 2) {
       showSnackbar("No throw detected — try again, or skip.");
       return;
+    }
+    // No gyro rates recorded (peak all zero — e.g. rotationRate absent):
+    // fall back to orientation-derived features so the sample still
+    // carries peak/travel numbers for the profile. Gated on gyro peak,
+    // not `moved`, because free-fall also sets moved.
+    const gyroPeakMax = Math.max(p.peak.alpha, p.peak.beta, p.peak.gamma);
+    if (gyroPeakMax === 0 && eulerActive) {
+      p.peak = { ...p.eulerPeak };
+      p.travel = { ...p.eulerTravel };
     }
     const entries: [keyof PracticeSample["peak"], number][] = [
       ["alpha", p.peak.alpha],
@@ -513,16 +553,45 @@ export function FlipSkateGame() {
     if (acc && acc.x != null && acc.y != null && acc.z != null) {
       const g = Math.sqrt(acc.x * acc.x + acc.y * acc.y + acc.z * acc.z);
       if (g < FREE_FALL_MAX_G) {
+        // Free-fall alone proves a throw happened — even with no gyro.
+        p.moved = true;
+        p.quietSince = now;
         if (p.freeFallStart === 0) p.freeFallStart = now;
         p.freeFallMaxMs = Math.max(p.freeFallMaxMs, now - p.freeFallStart);
       } else {
         p.freeFallStart = 0;
       }
+      // A hard accel spike (launch flick / catch) also counts as motion,
+      // so a held ollie with a weak gyro still registers.
+      const jerk = Math.abs(g - 9.81);
+      if (jerk >= 8) {
+        p.moved = true;
+        p.quietSince = now;
+      }
     }
     p.lastAt = now;
     pushPracticePoint(now);
+    publishPracticeLive(now);
     if (p.moved && now - p.quietSince >= PRACTICE_POST_MS) finishPracticeCapture();
     else if (now - p.startedAt >= PRACTICE_MAX_MS) finishPracticeCapture();
+  };
+
+  // Live meter: publish the recorder's peak at most ~10×/s. This is the
+  // "is it hearing me?" feedback — if it stays at 0, no sensor stream
+  // is reaching the recorder at all.
+  const publishPracticeLive = (now: number) => {
+    const p = practiceRef.current;
+    if (now - p.livePubAt < 100) return;
+    p.livePubAt = now;
+    const heard = Math.max(
+      p.peak.alpha,
+      p.peak.beta,
+      p.peak.gamma,
+      p.eulerPeak.alpha,
+      p.eulerPeak.beta,
+      p.eulerPeak.gamma,
+    );
+    setPracticeLivePeak(Math.round(heard));
   };
 
   const feedPracticeOrientation = (yaw: number | null, pitch: number | null, roll: number | null) => {
@@ -531,6 +600,40 @@ export function FlipSkateGame() {
     if (yaw != null) p.latest.alpha = yaw;
     if (pitch != null) p.latest.beta = pitch;
     if (roll != null) p.latest.gamma = roll;
+    // Orientation angular velocity = fallback motion signal + features.
+    // Any real swing (>60°/s on an axis) marks the capture moved, so a
+    // phone with orientation but no gyro still records throws.
+    const now = performance.now();
+    if (yaw != null && pitch != null && roll != null) {
+      if (p.lastEuler && p.lastEulerAt) {
+        const dt = clamp((now - p.lastEulerAt) / 1000, 0.001, 0.1);
+        const dA = angDelta(p.lastEuler.alpha, yaw);
+        const dB = angDelta(p.lastEuler.beta, pitch);
+        const dG = angDelta(p.lastEuler.gamma, roll);
+        const vA = dA / dt;
+        const vB = dB / dt;
+        const vG = dG / dt;
+        p.eulerPeak.alpha = Math.max(p.eulerPeak.alpha, Math.abs(vA));
+        p.eulerPeak.beta = Math.max(p.eulerPeak.beta, Math.abs(vB));
+        p.eulerPeak.gamma = Math.max(p.eulerPeak.gamma, Math.abs(vG));
+        p.eulerTravel.alpha += dA;
+        p.eulerTravel.beta += dB;
+        p.eulerTravel.gamma += dG;
+        if (Math.max(Math.abs(vA), Math.abs(vB), Math.abs(vG)) >= 120) {
+          p.moved = true;
+          p.quietSince = now;
+        }
+      }
+      p.lastEuler = { alpha: yaw, beta: pitch, gamma: roll };
+      p.lastEulerAt = now;
+    }
+    // Orientation-only phones (no devicemotion) must still finish: push
+    // timeline points, publish the live meter, and run the same
+    // quiet-after-motion auto-end here.
+    pushPracticePoint(now);
+    publishPracticeLive(now);
+    if (p.moved && now - p.quietSince >= PRACTICE_POST_MS) finishPracticeCapture();
+    else if (now - p.startedAt >= PRACTICE_MAX_MS) finishPracticeCapture();
   };
 
   const pushPracticePoint = (now: number) => {
@@ -1423,10 +1526,23 @@ export function FlipSkateGame() {
 
   // calibration complete -> start the run (only from the wait-for-flat flow;
   // never while practice is open — calibrating inside practice must not
-  // yank the player into a run)
+  // yank the player into a run). Reads the ref mirror so a stale closure
+  // can't auto-start a run from inside practice. If the player tapped
+  // Record before calibrating, arm the recorder for the current pattern
+  // now that flat is locked.
   useEffect(() => {
     if (calState !== "done") return;
-    if (!playingRef.current && practiceStep < 0) startGame();
+    const step = practiceStepRef.current;
+    if (step >= 0 && step < PRACTICE_PATTERNS.length) {
+      if (practiceArmPendingRef.current) {
+        practiceArmPendingRef.current = false;
+        setPracticeLivePeak(0);
+        startPracticeCapture(PRACTICE_PATTERNS[step]);
+        showSnackbar(`Calibrated — recording ${PRACTICE_PATTERNS[step].title}… throw it now!`);
+      }
+    } else if (!playingRef.current) {
+      startGame();
+    }
     setCalState("idle");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [calState]);
@@ -1602,6 +1718,14 @@ export function FlipSkateGame() {
                   Saved so far:{" "}
                   {PRACTICE_PATTERNS.map((pt) => `${pt.title} ×${practiceCounts[pt.id] ?? 0}`).join(" · ")}
                 </p>
+                <p className={styles.calCopy}>
+                  Sensor heard: <strong>{practiceLivePeak}°/s</strong>
+                  {practiceLivePeak === 0
+                    ? " — throw harder, or wiggle the phone to test"
+                    : practiceLivePeak < 120
+                      ? " — faint… a real throw should spike past 120"
+                      : " — locked on. Hold still after the catch to save."}
+                </p>
                 <div className={styles.practiceBtns}>
                   <button
                     className={styles.practiceBtnPrimary}
@@ -1610,9 +1734,11 @@ export function FlipSkateGame() {
                       if (!sensorRef.current.calibrated) {
                         sensorRef.current.waitingFlat = true;
                         sensorRef.current.flatSince = 0;
-                        showSnackbar("Lay your phone flat first — hold still…");
+                        practiceArmPendingRef.current = true;
+                        showSnackbar("Tap Record noted — lay your phone flat, hold still…");
                         return;
                       }
+                      setPracticeLivePeak(0);
                       startPracticeCapture(pattern);
                       showSnackbar(`Recording ${pattern.title}… throw it now!`);
                     }}
@@ -1623,6 +1749,7 @@ export function FlipSkateGame() {
                     className={styles.practiceBtn}
                     type="button"
                     onClick={() => {
+                      practiceArmPendingRef.current = false;
                       stopPracticeCapture();
                       if (practiceStep + 1 >= PRACTICE_PATTERNS.length) {
                         setPracticeStep(PRACTICE_PATTERNS.length);
@@ -1680,6 +1807,7 @@ export function FlipSkateGame() {
               className={styles.calSkip}
               type="button"
               onClick={() => {
+                practiceArmPendingRef.current = false;
                 stopPracticeCapture();
                 setPracticeStep(-1);
                 setPracticeSummary(null);
@@ -1855,7 +1983,7 @@ export function FlipSkateGame() {
 
     return () => setHud(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [best, biome, calState, comboMult, comboTtl, flipPct, gameOver, lives, playing, popup, score, practiceCounts, practiceProfile, practiceStep, practiceSummary, setHud]);
+  }, [best, biome, calState, comboMult, comboTtl, flipPct, gameOver, lives, playing, popup, score, practiceCounts, practiceLivePeak, practiceProfile, practiceStep, practiceSummary, setHud]);
 
   // trick popup auto-hide + combo bar drain
   useEffect(() => {
