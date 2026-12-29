@@ -74,9 +74,9 @@ const PRACTICE_POST_MS = 450;
 const PRACTICE_MAX_MS = 6000;
 const PRACTICE_POINT_EVERY_MS = 33;
 
-// slower, calmer pace (was base 6.5 + up to 4.5)
-const SPEED_BASE = 4.2;
-const SPEED_RAMP = 2.6;
+// brisker pace (was a slower 4.2 base; original design was 6.5 + up to 4.5)
+const SPEED_BASE = 5.2;
+const SPEED_RAMP = 2.8;
 const SPEED_RAMP_PER_M = 0.008;
 
 // calibration: gestures are measured relative to the pose the player
@@ -843,9 +843,9 @@ export function FlipSkateGame() {
   const resetWorld = () => {
     obstaclesRef.current = [];
     obstacleGroupsRef.current.clear();
-    spawnObstacle(-14, "box");
-    spawnObstacle(-23, "cone");
-    spawnObstacle(-33, "box");
+    spawnObstacle(-16, "box");
+    spawnObstacle(-29, "cone");
+    spawnObstacle(-42, "box");
     syncObstacleList();
   };
 
@@ -1868,7 +1868,7 @@ export function FlipSkateGame() {
       if (o.z > 4.5) {
         obstaclesRef.current.splice(i, 1);
         listChanged = true;
-        const gap = 9 + Math.random() * 5 + Math.min(3, distRef.current * 0.01);
+        const gap = 13 + Math.random() * 6 + Math.min(3, distRef.current * 0.01);
         spawnObstacle(-Math.max(16, 8 + gap + obstaclesRef.current.length * 2));
       }
     }
