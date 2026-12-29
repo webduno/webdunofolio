@@ -859,6 +859,28 @@ export function FlipSkateGame() {
             <i style={{ width: `${clamp((comboTtl / COMBO_WINDOW_S) * 100, 0, 100)}%` }} />
           </div>
         </div>
+        {/* trick popup + flip meter live here (DOM channel) — they must NOT be
+            rendered inside the R3F tree, where <div> throws
+            "Div is not part of the THREE namespace" and kills the page. */}
+        {popup && (
+          <div key={popup.key} className={styles.bigPop} aria-hidden="true">
+            <div className={styles.bigPopText}>{popup.text}</div>
+            <div className={styles.bigPopSub}>{popup.sub}</div>
+          </div>
+        )}
+        {flipPct > 0 && (
+          <div className={styles.flipMeter} aria-hidden="true">
+            <div
+              className={styles.flipRing}
+              style={{ ["--p" as string]: String(clamp(flipPct / 360, 0, 1)) }}
+            >
+              <div className={styles.flipInner}>
+                <span>{flipPct}°</span>
+                <small>{flipPct >= 360 ? "LOCKED!" : flipPct >= 180 ? "KEEP ROLLING" : "FLIP"}</small>
+              </div>
+            </div>
+          </div>
+        )}
         <div className={styles.pad}>
           <div className={styles.padLeft}>
             <button
@@ -925,7 +947,7 @@ export function FlipSkateGame() {
 
     return () => setHud(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [best, biome, comboMult, comboTtl, gameOver, lives, playing, score, setHud]);
+  }, [best, biome, comboMult, comboTtl, flipPct, gameOver, lives, playing, popup, score, setHud]);
 
   // trick popup auto-hide + combo bar drain
   useEffect(() => {
@@ -1020,26 +1042,6 @@ export function FlipSkateGame() {
         </Text>
       )}
 
-      {/* trick popup + flip meter (DOM, pointer-events none) */}
-      {popup && (
-        <div key={popup.key} className={styles.bigPop} aria-hidden="true">
-          <div className={styles.bigPopText}>{popup.text}</div>
-          <div className={styles.bigPopSub}>{popup.sub}</div>
-        </div>
-      )}
-      {playing && flipPct > 0 && (
-        <div className={styles.flipMeter} aria-hidden="true">
-          <div
-            className={styles.flipRing}
-            style={{ ["--p" as string]: String(clamp(flipPct / 360, 0, 1)) }}
-          >
-            <div className={styles.flipInner}>
-              <span>{flipPct}°</span>
-              <small>{flipPct >= 360 ? "LOCKED!" : flipPct >= 180 ? "KEEP ROLLING" : "FLIP"}</small>
-            </div>
-          </div>
-        </div>
-      )}
     </>
   );
 }
