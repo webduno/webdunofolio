@@ -3,7 +3,7 @@
 // AchievementToast — the Steam-style popup for the shared trophy shelf.
 // Mounted once in the root layout; listens for ACHIEVEMENT_UNLOCKED_EVENT
 // (dispatched by unlockAchievements in lib/v1/achievements) and shows a
-// badge card bottom-right for a few seconds. Games never announce
+// badge card top-center for a few seconds. Games never announce
 // trophies themselves anymore — unlock and the toast takes care of it.
 
 import { useEffect, useRef, useState } from "react";
@@ -41,8 +41,9 @@ export function AchievementToast() {
     <div
       style={{
         position: "fixed",
-        right: 16,
-        bottom: 16,
+        top: 16,
+        left: "50%",
+        transform: "translateX(-50%)",
         zIndex: 60,
         display: "flex",
         flexDirection: "column",
@@ -58,13 +59,13 @@ export function AchievementToast() {
           style={{
             display: "flex",
             alignItems: "center",
-            gap: 12,
+            gap: 10,
             background: "#ffffff",
             border: "2px solid #ff9900",
             borderRadius: 10,
             boxShadow: "4px 4px 0 #b4c0ce",
-            padding: "10px 14px",
-            maxWidth: 320,
+            padding: "8px 12px",
+            maxWidth: "min(300px, calc(100vw - 32px))",
           }}
         >
           <span
@@ -73,25 +74,25 @@ export function AchievementToast() {
               display: "inline-flex",
               alignItems: "center",
               justifyContent: "center",
-              width: 44,
-              height: 44,
+              width: 40,
+              height: 40,
               borderRadius: "50%",
               background: "#e6edf4",
               boxShadow: "inset 3px 3px 0 #c5d0dc",
-              fontSize: 22,
+              fontSize: 20,
               flex: "0 0 auto",
             }}
           >
             {def.icon}
           </span>
           <span style={{ minWidth: 0 }}>
-            <span style={{ display: "block", fontWeight: 700, fontSize: 13, color: "#ff9900" }}>
+            <span style={{ display: "block", fontWeight: 700, fontSize: 12, color: "#ff9900" }}>
               Achievement unlocked
             </span>
-            <span style={{ display: "block", fontWeight: 700, fontSize: 15, color: "#123" }}>
+            <span style={{ display: "block", fontWeight: 700, fontSize: 14, color: "#123" }}>
               {def.name}
             </span>
-            <span style={{ display: "block", fontSize: 12, color: "#456" }}>
+            <span style={{ display: "block", fontSize: 11, color: "#456" }}>
               {TIER_LABELS[def.tier]} · +{TIER_POINTS[def.tier]} pts — {def.how}
             </span>
           </span>

@@ -110,6 +110,9 @@ export type PracticeThresholds = {
 export type PracticeSaveData = {
   profile: GestureProfile | null;
   samples: PracticeSample[];
+  // best line-mode score (line mode shares this record with practice data;
+  // both writers preserve the other's fields — writeGameRecord patches).
+  lineBest?: number;
 };
 
 export const DEFAULT_THRESHOLDS: PracticeThresholds = {

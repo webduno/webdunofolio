@@ -144,6 +144,51 @@
   white-space: nowrap;
 }
 
+/* 3·2·1·JUMP countdown for the first two obstacles of a run */
+.jumpCount,
+.jumpGo {
+  position: fixed;
+  left: 50%;
+  top: 42%;
+  z-index: 8;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  font-family: "Segoe UI", sans-serif;
+  font-weight: 900;
+  font-style: italic;
+  text-align: center;
+  animation: jumpCountPop 0.45s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+
+.jumpCount {
+  font-size: clamp(56px, 14vw, 110px);
+  color: #123;
+  opacity: 0.85;
+  text-shadow: 3px 3px 0 #fff, 8px 12px 28px rgba(0, 0, 0, 0.25);
+}
+
+.jumpGo {
+  font-size: clamp(44px, 11vw, 88px);
+  color: #00c46a;
+  text-shadow: 3px 3px 0 #123, 8px 12px 28px rgba(0, 0, 0, 0.3);
+  white-space: nowrap;
+}
+
+@keyframes jumpCountPop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.5);
+  }
+  35% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.18);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
 .bigPopSub {
   font-weight: 800;
   letter-spacing: 0.24em;
@@ -218,7 +263,9 @@
 .gameOverCopy,
 .gameOverScore,
 .gameOverBest,
-.restart {
+.restart,
+.menuBtn,
+.lineList {
   pointer-events: auto;
 }
 
@@ -259,6 +306,51 @@
   cursor: pointer;
   box-shadow: 6px 6px 0 #b4c0ce;
   -webkit-touch-callout: none;
+}
+
+.menuBtn {
+  margin-top: 8px;
+  border: 0;
+  background: #fff;
+  color: #123;
+  padding: 10px 18px;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 6px 6px 0 #b4c0ce;
+  -webkit-touch-callout: none;
+}
+
+.lineList {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: 420px;
+  margin-top: 4px;
+}
+
+.lineChip {
+  background: #123;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.finishBtn {
+  margin-top: 6px;
+  border: 0;
+  background: #00c46a;
+  color: #fff;
+  padding: 10px 16px;
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 4px 4px 0 #b4c0ce;
+  -webkit-touch-callout: none;
+  pointer-events: auto;
 }
 
 /* calibration wait overlay (phone flat -> zero pose) */

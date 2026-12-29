@@ -101,6 +101,15 @@ const YAW_START_MIN_DEG = 12;
 const TRICK_POINTS = { ollie: 10, shoveit: 60, kickflip: 100, heelflip: 100 } as const;
 type TrickKey = keyof typeof TRICK_POINTS;
 type Phase = "start" | "play" | "over";
+// "run" = obstacles + 3 lives. "line" = no obstacles, no lives: just chain
+// tricks into a line until you tap Finish; the line score is recorded then.
+type GameMode = "run" | "line";
+const TRICK_LABELS: Record<TrickKey, string> = {
+  ollie: "Ollie",
+  shoveit: "Shove-it",
+  kickflip: "Kickflip",
+  heelflip: "Heelflip",
+};
 
 type Obstacle = {
   id: number;
@@ -108,6 +117,9 @@ type Obstacle = {
   z: number;
   hit: boolean;
   scored: boolean;
+  // spawn order within the run — 0 and 1 are the tutorial obstacles that
+  // get the 3·2·1 jump countdown helper.
+  seq: number;
 };
 
 const OBSTACLE_SIZE = {
@@ -289,6 +301,7 @@ export function FlipSkateGame() {
   const obstaclesRef = useRef<Obstacle[]>([]);
   const obstacleGroupsRef = useRef(new Map<number, Group>());
   const nextIdRef = useRef(1);
+  const spawnSeqRef = useRef(0);
   const biomeRef = useRef(0);
   const menuTimeRef = useRef(0);
   const heldRef = useRef({ kick: false, heel: false, twistL: false, twistR: false });
@@ -430,6 +443,11 @@ export function FlipSkateGame() {
     livePubAt: 0,
   });
   const practiceSamplesRef = useRef<PracticeSample[]>([]);
+  // game mode + line-mode bookkeeping (refs; React state mirrors words)
+  const modeRef = useRef<GameMode>("run");
+  const lineTricksRef = useRef<TrickKey[]>([]);
+  const [lineBest, setLineBest] = useState(0);
+  const [lineTricks, setLineTricks] = useState<TrickKey[]>([]);
   // live-computed thresholds: practice profile when present, else defaults.
   const thresholdsRef = useRef({ ...DEFAULT_THRESHOLDS });
 
@@ -443,6 +461,10 @@ export function FlipSkateGame() {
   const [comboTtl, setComboTtl] = useState(0);
   const [flipPct, setFlipPct] = useState(0);
   const [popup, setPopup] = useState<{ text: string; sub: string; key: number } | null>(null);
+  // 3·2·1·JUMP countdown for the first two obstacles of a run ("", "3", "2",
+  // "1", "JUMP!"). Driven from the frame loop; only set on step change.
+  const [jumpHint, setJumpHint] = useState("");
+  const jumpHintRef = useRef("");
   const [obstacles, setObstacles] = useState<Obstacle[]>([]);
   const [biome, setBiome] = useState(0);
   // calibration UI (start phase only): "idle" = sensors not armed yet,
@@ -500,7 +522,8 @@ export function FlipSkateGame() {
     const counts: Record<string, number> = {};
     for (const smp of samples) counts[smp.pattern] = (counts[smp.pattern] ?? 0) + 1;
     setPracticeCounts(counts);
-    const save: PracticeSaveData = { profile, samples };
+    const prevLineBest = Number(readGameRecord<PracticeSaveData>(GAME_ID)?.save?.lineBest) || 0;
+    const save: PracticeSaveData = { profile, samples, lineBest: prevLineBest };
     writeGameRecord<PracticeSaveData>(GAME_ID, { save });
   };
 
@@ -512,9 +535,26 @@ export function FlipSkateGame() {
     practiceSamplesRef.current = samples;
     if (profile) thresholdsRef.current = { ...profile.thresholds };
     setPracticeProfile(profile);
+    setLineBest(Number(save?.lineBest) || 0);
     const counts: Record<string, number> = {};
     for (const smp of samples) counts[smp.pattern] = (counts[smp.pattern] ?? 0) + 1;
     setPracticeCounts(counts);
+  };
+
+  const saveLineBest = (scoreValue: number) => {
+    setLineBest((current) => {
+      const nb = keepBest(current, scoreValue);
+      if (nb !== current) {
+        const rec = readGameRecord<PracticeSaveData>(GAME_ID);
+        const save: PracticeSaveData = {
+          profile: rec?.save?.profile ?? null,
+          samples: Array.isArray(rec?.save?.samples) ? rec!.save!.samples : [],
+          lineBest: nb,
+        };
+        writeGameRecord<PracticeSaveData>(GAME_ID, { save });
+      }
+      return nb;
+    });
   };
 
   const startPracticeCapture = (pattern: PracticePattern) => {
@@ -833,7 +873,14 @@ export function FlipSkateGame() {
 
   const spawnObstacle = (z: number, kind?: Obstacle["kind"]) => {
     const k = kind ?? (Math.random() < 0.5 ? "box" : "cone");
-    obstaclesRef.current.push({ id: nextIdRef.current++, kind: k, z, hit: false, scored: false });
+    obstaclesRef.current.push({
+      id: nextIdRef.current++,
+      kind: k,
+      z,
+      hit: false,
+      scored: false,
+      seq: spawnSeqRef.current++,
+    });
   };
 
   const syncObstacleList = () => {
@@ -843,9 +890,13 @@ export function FlipSkateGame() {
   const resetWorld = () => {
     obstaclesRef.current = [];
     obstacleGroupsRef.current.clear();
-    spawnObstacle(-16, "box");
-    spawnObstacle(-29, "cone");
-    spawnObstacle(-42, "box");
+    spawnSeqRef.current = 0;
+    // Line mode is obstacle-free by definition.
+    if (modeRef.current !== "line") {
+      spawnObstacle(-16, "box");
+      spawnObstacle(-29, "cone");
+      spawnObstacle(-42, "box");
+    }
     syncObstacleList();
   };
 
@@ -900,6 +951,29 @@ export function FlipSkateGame() {
 
   const bail = (message: string) => {
     if (performance.now() - bailFlashAtRef.current < 600) return;
+    // Line mode: no lives — a bail just breaks the combo. The line goes on.
+    if (modeRef.current === "line") {
+      bailFlashAtRef.current = performance.now();
+      comboMultRef.current = 1;
+      comboTimerRef.current = 0;
+      refreshComboUi();
+      showSnackbar(message, 2600);
+      showPopup("BAILED!", "combo lost — keep the line going");
+      playSoundEffect("/v1/sfx/short/badbip.wav");
+      resetFlipSensor();
+      inAirRef.current = false;
+      groundedRef.current = true;
+      heightRef.current = 0;
+      vyRef.current = 0;
+      boardAngleRef.current = Math.round(boardAngleRef.current / (Math.PI * 2)) * Math.PI * 2;
+      boardTwistRef.current = Math.round(boardTwistRef.current / (Math.PI * 2)) * Math.PI * 2;
+      boardSpinVelRef.current = 0;
+      boardTwistVelRef.current = 0;
+      boardSpinTargetRef.current = 0;
+      boardTwistTargetRef.current = 0;
+      setFlipPct(0);
+      return;
+    }
     if (lives <= 0) return;
     bailFlashAtRef.current = performance.now();
     const nextLives = Math.max(0, lives - 1);
@@ -993,14 +1067,22 @@ export function FlipSkateGame() {
       comboTimerRef.current = Math.max(comboTimerRef.current, 1.2);
     }
 
+    if (modeRef.current === "line") {
+      lineTricksRef.current = [...lineTricksRef.current, key];
+      setLineTricks(lineTricksRef.current);
+    }
+
     const pts = TRICK_POINTS[key] * comboMultRef.current;
     scoreRef.current = toScore(scoreRef.current + pts);
     setScore(scoreRef.current);
-    setBest((current) => {
-      const nb = keepBest(current, scoreRef.current);
-      if (nb !== current) writeGameRecord(GAME_ID, { best: nb, progress: nb });
-      return nb;
-    });
+    // Run best only tracks run mode; line scores bank via saveLineBest.
+    if (modeRef.current !== "line") {
+      setBest((current) => {
+        const nb = keepBest(current, scoreRef.current);
+        if (nb !== current) writeGameRecord(GAME_ID, { best: nb, progress: nb });
+        return nb;
+      });
+    }
     refreshComboUi();
 
     const label =
@@ -1646,7 +1728,10 @@ export function FlipSkateGame() {
   }, []);
 
   // ----- start / restart -----
-  const startGame = () => {
+  const startGame = (mode: GameMode = modeRef.current) => {
+    modeRef.current = mode;
+    lineTricksRef.current = [];
+    setLineTricks([]);
     playingRef.current = true;
     groundedRef.current = true;
     inAirRef.current = false;
@@ -1674,6 +1759,8 @@ export function FlipSkateGame() {
     setComboMult(1);
     setComboTtl(0);
     setPopup(null);
+    jumpHintRef.current = "";
+    setJumpHint("");
     setGameOver(false);
     setPlaying(true);
     setBiome(0);
@@ -1681,7 +1768,42 @@ export function FlipSkateGame() {
     resetFlipSensor();
     flightRef.current = { flipPeak: 0, shovePeak: 0, rollDir: 0, shoveDir: 0 };
     playSoundEffect("/v1/sfx/short/start.mp3", 0.7);
-    showSnackbar("Tap, SPACE, or flick your phone up to ollie — then roll 360° in the air!", 3200);
+    showSnackbar(
+      mode === "line"
+        ? "Line mode: no obstacles — chain tricks, then tap FINISH to bank your line!"
+        : "Tap, SPACE, or flick your phone up to ollie — then roll 360° in the air!",
+      3200,
+    );
+  };
+
+  // Line mode only: bank the line — record best, show the end screen with
+  // the trick list. Run mode ends via lives (finishRun).
+  const finishLine = () => {
+    if (!playingRef.current || modeRef.current !== "line") return;
+    saveLineBest(scoreRef.current);
+    setLineTricks(lineTricksRef.current);
+    playingRef.current = false;
+    setPlaying(false);
+    setGameOver(true);
+    playSoundEffect("/v1/sfx/short/goodbip.wav", 0.8);
+  };
+
+  // Back to the start screen without starting a run.
+  const goToMenu = () => {
+    stopPracticeCapture();
+    practiceArmPendingRef.current = false;
+    playingRef.current = false;
+    setPlaying(false);
+    setGameOver(false);
+    setPracticeStep(-1);
+    setPracticeSummary(null);
+    setCalState("idle");
+    sensorRef.current.waitingFlat = false;
+    modeRef.current = "run";
+    lineTricksRef.current = [];
+    setLineTricks([]);
+    resetWorld();
+    playSoundEffect("/v1/sfx/short/clicky.mp3", 0.5);
   };
 
   const handlePractice = (event: { stopPropagation: () => void }) => {
@@ -1697,8 +1819,7 @@ export function FlipSkateGame() {
     showSnackbar("Practice: I'll prompt each throw. Flat first — same as calibration.");
   };
 
-  const handleStart = (event: { stopPropagation: () => void }) => {
-    event.stopPropagation();
+  const beginPlay = (mode: GameMode) => {
     if (practiceStep >= 0) {
       showSnackbar("Practice is running — exit it before skating.");
       return;
@@ -1708,6 +1829,9 @@ export function FlipSkateGame() {
       showSnackbar("Already skating!");
       return;
     }
+    // Remember the chosen mode so the calibration-done auto-start (and the
+    // no-sensors fallback) launches exactly this mode.
+    modeRef.current = mode;
     const s = sensorRef.current;
     requestMotion();
     const hasSensors =
@@ -1716,11 +1840,11 @@ export function FlipSkateGame() {
     if (!hasSensors) {
       // desktop / no sensors: touch + keyboard play, no calibration needed
       s.noSensors = true;
-      startGame();
+      startGame(mode);
       return;
     }
     if (s.calibrated) {
-      startGame();
+      startGame(mode);
       return;
     }
     // phone with sensors: arm listeners and wait for a flat hold. The
@@ -1729,6 +1853,16 @@ export function FlipSkateGame() {
     s.flatSince = 0;
     setCalState("tilt");
     showSnackbar("Lay your phone flat, screen up…", 2600);
+  };
+
+  const handleStart = (event: { stopPropagation: () => void }) => {
+    event.stopPropagation();
+    beginPlay("run");
+  };
+
+  const handleLineStart = (event: { stopPropagation: () => void }) => {
+    event.stopPropagation();
+    beginPlay("line");
   };
 
   // calibration complete -> start the run (only from the wait-for-flat flow;
@@ -1870,6 +2004,28 @@ export function FlipSkateGame() {
         listChanged = true;
         const gap = 13 + Math.random() * 6 + Math.min(3, distRef.current * 0.01);
         spawnObstacle(-Math.max(16, 8 + gap + obstaclesRef.current.length * 2));
+      }
+    }
+
+    // --- jump countdown helper (first two obstacles of a run only) ---
+    // Time-to-arrival = distance / speed, so the cue stays right as the
+    // pace ramps. "JUMP!" fires at ~0.42s out: an ollie is above clearance
+    // height for ~0.68s around its 0.45s apex, so jumping then clears both
+    // the box and the cone comfortably.
+    {
+      let hint = "";
+      if (modeRef.current === "run" && speed > 0.5 && !inAirRef.current) {
+        for (const o of obstaclesRef.current) {
+          if (o.seq > 1 || o.hit || o.z >= -0.2) continue;
+          const t = -o.z / speed;
+          if (t > 1.5) break; // nearest tutorial obstacle still far — nothing yet
+          hint = t > 1.0 ? "3" : t > 0.62 ? "2" : t > 0.42 ? "1" : "JUMP!";
+          break;
+        }
+      }
+      if (hint !== jumpHintRef.current) {
+        jumpHintRef.current = hint;
+        setJumpHint(hint);
       }
     }
 
@@ -2059,7 +2215,7 @@ export function FlipSkateGame() {
                 sensorRef.current.waitingFlat = false;
                 sensorRef.current.noSensors = true;
                 setCalState("idle");
-                startGame();
+                startGame(modeRef.current);
               }}
             >
               No sensors? Play with buttons
@@ -2071,14 +2227,40 @@ export function FlipSkateGame() {
     }
 
     if (gameOver) {
+      const isLine = modeRef.current === "line";
+      const baggedLine = score >= lineBest && lineBest > 0 && score > 0;
       setHud(
         <div className={styles.gameOver} style={{ backdropFilter: "blur(2px)", WebkitBackdropFilter: "blur(2px)" }}>
-          <p className={styles.gameOverTitle}>Session over</p>
-          <p className={styles.gameOverCopy}>You bailed 3 times — {Math.round(distRef.current)}m ridden</p>
+          <p className={styles.gameOverTitle}>{isLine ? "Line banked!" : "Session over"}</p>
+          <p className={styles.gameOverCopy}>
+            {isLine
+              ? `${lineTricks.length} ${lineTricks.length === 1 ? "trick" : "tricks"} in the line — ${Math.round(distRef.current)}m ridden`
+              : `You bailed 3 times — ${Math.round(distRef.current)}m ridden`}
+          </p>
           <p className={styles.gameOverScore}>{toScore(score)}</p>
-          {best > 0 && <p className={styles.gameOverBest}>BEST {toScore(best)}</p>}
-          <button className={styles.restart} type="button" onClick={startGame}>
+          {isLine ? (
+            lineBest > 0 && <p className={styles.gameOverBest}>BEST LINE {toScore(lineBest)}{baggedLine ? " — NEW!" : ""}</p>
+          ) : (
+            best > 0 && <p className={styles.gameOverBest}>BEST {toScore(best)}</p>
+          )}
+          {isLine && lineTricks.length > 0 && (
+            <div className={styles.lineList}>
+              {lineTricks.map((t, i) => (
+                <span key={i} className={styles.lineChip}>
+                  {TRICK_LABELS[t]}
+                </span>
+              ))}
+            </div>
+          )}
+          <button
+            className={styles.restart}
+            type="button"
+            onClick={() => startGame(isLine ? "line" : "run")}
+          >
             Skate again
+          </button>
+          <button className={styles.menuBtn} type="button" onClick={goToMenu}>
+            Main menu
           </button>
         </div>
       );
@@ -2087,16 +2269,32 @@ export function FlipSkateGame() {
 
     if (!playing) return;
 
+    const isLineHud = modeRef.current === "line";
     setHud(
       <div className={styles.hud}>
         <div className="game-hud">
           <div className="game-hud-score">{toScore(score)}</div>
-          {best > 0 && <div className="game-hud-best">{toScore(best)}</div>}
+          {isLineHud ? (
+            lineBest > 0 && <div className="game-hud-best">LINE BEST {toScore(lineBest)}</div>
+          ) : (
+            best > 0 && <div className="game-hud-best">{toScore(best)}</div>
+          )}
         </div>
         <div className={styles.statusCol}>
           <span>
-            {"♥".repeat(Math.max(0, lives))}{"♡".repeat(Math.max(0, 3 - lives))} · {BIOMES[biome].name}
+            {isLineHud
+              ? `LINE · ${lineTricks.length} ${lineTricks.length === 1 ? "trick" : "tricks"} · ${BIOMES[biome].name}`
+              : `${"♥".repeat(Math.max(0, lives))}${"♡".repeat(Math.max(0, 3 - lives))} · ${BIOMES[biome].name}`}
           </span>
+          {isLineHud && (
+            <button
+              className={styles.finishBtn}
+              type="button"
+              onClick={finishLine}
+            >
+              FINISH LINE ✓
+            </button>
+          )}
           <span className={comboMult > 1 ? styles.comboHot : undefined}>
             COMBO x{comboMult}
             {comboMult > 1 ? ` · +${toScore(TRICK_POINTS.kickflip * comboMult)}` : ""}
@@ -2112,6 +2310,15 @@ export function FlipSkateGame() {
           <div key={popup.key} className={styles.bigPop} aria-hidden="true">
             <div className={styles.bigPopText}>{popup.text}</div>
             <div className={styles.bigPopSub}>{popup.sub}</div>
+          </div>
+        )}
+        {jumpHint && (
+          <div
+            key={jumpHint}
+            className={jumpHint === "JUMP!" ? styles.jumpGo : styles.jumpCount}
+            aria-hidden="true"
+          >
+            {jumpHint}
           </div>
         )}
         {flipPct > 0 && (
@@ -2193,7 +2400,7 @@ export function FlipSkateGame() {
 
     return () => setHud(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [best, biome, calState, comboMult, comboTtl, flipPct, gameOver, lives, playing, popup, score, practiceCounts, practiceLivePeak, practiceProfile, practiceStep, practiceSummary, setHud]);
+  }, [best, biome, calState, comboMult, comboTtl, flipPct, gameOver, jumpHint, lives, lineBest, lineTricks, playing, popup, score, practiceCounts, practiceLivePeak, practiceProfile, practiceStep, practiceSummary, setHud]);
 
   // trick popup auto-hide + combo bar drain
   useEffect(() => {
@@ -2243,6 +2450,20 @@ export function FlipSkateGame() {
           <Text color="#123" fontSize={0.22} position={[0, 0.55, AESOP_START_Z + 1.15]} anchorX="center" onClick={handlePractice}>
             Practice + record my throws
           </Text>
+          <SolidBox
+            args={[1.5, 0.3, 0.75]}
+            color="#00c46a"
+            position={[0, 0.2, AESOP_START_Z + 2.3]}
+            onClick={handleLineStart}
+          />
+          <Text color="#123" fontSize={0.22} position={[0, 0.55, AESOP_START_Z + 2.3]} anchorX="center" onClick={handleLineStart}>
+            LINE MODE: no obstacles, just tricks
+          </Text>
+          {lineBest > 0 && (
+            <Text color="#123" fontSize={0.18} position={[0, 0.55, AESOP_START_Z + 2.95]} anchorX="center">
+              Best line: {toScore(lineBest)}
+            </Text>
+          )}
         </>
       )}
 
