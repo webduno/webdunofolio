@@ -314,6 +314,15 @@ export const V1_GAMES: V1Game[] = [
     parts: ["r3f-stage", "solid-box", "solid-cylinder", "low-poly-person", "pointer", "game-hud", "storage"],
     status: "playable",
   },
+  {
+    id: "flip-skate",
+    title: "Flip Skate 360",
+    category: "runner",
+    stack: "r3f",
+    href: "/v1/games/runner/flip-skate",
+    parts: ["r3f-stage", "solid-box", "solid-cylinder", "low-poly-person", "keyboard", "pointer", "game-hud", "storage", "achievements"],
+    status: "playable",
+  },
 ];
 
 export const V1_PARTS = [

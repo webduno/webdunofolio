@@ -6,6 +6,13 @@ Games are small, playable studies. They share math, helpers, and parts so later 
 
 Read this file before adding or changing a game. `catalog.ts` is the hub list. `README.md` is how to run and where things live.
 
+When the user says "add a game" (or "make a new game"), it always goes in the v1 folder
+— `app/v1/games/<category>/<id>/` with a `page.tsx` + `<Name>Game.tsx`, listed in
+`catalog.ts` so the hub can open it. Never drop a new game as a standalone folder
+outside v1. And it is supposed to reuse a lot of the existing v1 code: import the shared
+math, core, parts, storage, achievements, and the `V1PlayShell` / `MiniGameStage` shell
+instead of rewriting them. Only truly game-specific logic stays in the game folder.
+
 ## Architecture diagram
 
 How a click travels from the hub to a running game, and what each game reuses. The same diagram lives in [README.md](./README.md).
@@ -68,7 +75,9 @@ flowchart LR
 
 ## Reuse first
 
-Import existing math, core, parts, and R3F pieces before writing a new copy.
+Import existing math, core, parts, and R3F pieces before writing a new copy. A new game
+reuses most of the v1 plumbing — stage, HUD, pause, storage, score helpers, snackbar/
+sounds, achievements — and only writes the parts that are actually new to that game.
 
 - Shared math lives in `lib/v1/math`.
 - Shared R3F stage pieces live in `components/v1`.

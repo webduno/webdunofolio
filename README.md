@@ -16,7 +16,7 @@ npm run dev
 
 Then open [http://localhost:3000](http://localhost:3000) with your browser.
 
-## The games (28)
+## The games (29)
 
 All games live under `app/v1/games/<category>/<id>/`, are playable on desktop and mobile, and support **Esc to pause** (with an on-screen Resume button) while a run is in progress.
 
@@ -44,6 +44,7 @@ All games live under `app/v1/games/<category>/<id>/`, are playable on desktop an
 | Lane Runner | `/v1/games/runner/lane-runner` | Dodge obstacles across three lanes. |
 | Last Stamp | `/v1/games/runner/last-stamp` | Endless belt runner — jump gaps, stomp parcels. |
 | Grapple Swing | `/v1/games/runner/grapple-swing` | Hold to grapple anchors, let go to fling across biomes. |
+| Flip Skate 360 | `/v1/games/runner/flip-skate` | Your phone IS the board — roll it 360° mid-air to land kickflips. |
 
 ### Complex
 | Game | Route | What it is |

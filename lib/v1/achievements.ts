@@ -289,6 +289,47 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: "🎯",
     tier: "bronze",
   },
+  // ---- Flip Skate 360 (called by FlipSkateGame) ----
+  {
+    id: "fs-first-kickflip",
+    gameId: "flip-skate",
+    name: "First Kickflip",
+    how: "Land a kickflip by rolling your phone 360° in Flip Skate 360",
+    icon: "🛹",
+    tier: "bronze",
+  },
+  {
+    id: "fs-first-heelflip",
+    gameId: "flip-skate",
+    name: "Heel Side",
+    how: "Land a heelflip (roll the phone the other way) in Flip Skate 360",
+    icon: "👟",
+    tier: "silver",
+  },
+  {
+    id: "fs-first-shoveit",
+    gameId: "flip-skate",
+    name: "Shove It",
+    how: "Land a shove-it by twisting your phone in Flip Skate 360",
+    icon: "↻",
+    tier: "bronze",
+  },
+  {
+    id: "fs-five-flips",
+    gameId: "flip-skate",
+    name: "Five Flips",
+    how: "Land 5 flips in one Flip Skate 360 session",
+    icon: "5️⃣",
+    tier: "silver",
+  },
+  {
+    id: "fs-ten-flips",
+    gameId: "flip-skate",
+    name: "Ten Flips",
+    how: "Land 10 flips in one Flip Skate 360 session",
+    icon: "🔟",
+    tier: "gold",
+  },
   // ---- Snake (called by SnakeGame) ----
   {
     id: "sn-first-snack",

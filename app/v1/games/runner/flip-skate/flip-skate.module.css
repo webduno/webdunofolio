@@ -1,0 +1,262 @@
+/* Flip Skate 360 — HUD/pad/game-over overlays.
+   Colors follow the v1 study look (blue #0099ff, dark ink #123), accents
+   reuse the standalone game's orange/red/teal only inside the popup. */
+
+.hud {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  font-family: "Segoe UI", sans-serif;
+}
+
+.statusCol {
+  position: fixed;
+  top: 52px;
+  left: 16px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: #123;
+  font-size: 17px;
+  font-weight: 700;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.comboHot {
+  color: #ff9900;
+}
+
+.comboBar {
+  width: 120px;
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(18, 34, 51, 0.18);
+  overflow: hidden;
+}
+
+.comboBar i {
+  display: block;
+  height: 100%;
+  background: #ff9900;
+  border-radius: 99px;
+  transition: width 0.12s linear;
+}
+
+.pad {
+  position: fixed;
+  inset: 0;
+  z-index: 7;
+  pointer-events: none;
+}
+
+.padLeft {
+  position: absolute;
+  left: 16px;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  gap: 10px;
+}
+
+.padBtn {
+  pointer-events: auto;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  background: rgba(0, 153, 255, 0.82);
+  color: #fff;
+  font: 700 20px/1 "Segoe UI", sans-serif;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  box-shadow: 4px 4px 0 #b4c0ce;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.padBtn small {
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  font-weight: 700;
+}
+
+.padBtn:active {
+  transform: translateY(2px);
+  box-shadow: 2px 2px 0 #b4c0ce;
+}
+
+.ollieBtn {
+  position: absolute;
+  right: 16px;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  width: 92px;
+  height: 92px;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  background: rgba(255, 90, 60, 0.9);
+}
+
+.bigPop {
+  position: fixed;
+  left: 50%;
+  top: 30%;
+  z-index: 8;
+  pointer-events: none;
+  transform: translate(-50%, -50%) rotate(-4deg);
+  text-align: center;
+  font-family: "Segoe UI", sans-serif;
+  animation: flipPop 1.1s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+
+@keyframes flipPop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.6) rotate(-4deg);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1) rotate(-4deg);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.04) rotate(-4deg);
+  }
+}
+
+.bigPopText {
+  font-size: clamp(36px, 9vw, 64px);
+  font-weight: 900;
+  font-style: italic;
+  color: #0099ff;
+  text-shadow: 3px 3px 0 #ff5a3c, 8px 12px 28px rgba(0, 0, 0, 0.3);
+  white-space: nowrap;
+}
+
+.bigPopSub {
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  font-size: clamp(11px, 3vw, 15px);
+  color: #123;
+  margin-top: 4px;
+}
+
+.flipMeter {
+  position: fixed;
+  left: 50%;
+  top: 108px;
+  transform: translateX(-50%);
+  z-index: 6;
+  pointer-events: none;
+  font-family: "Segoe UI", sans-serif;
+}
+
+.flipRing {
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  padding: 6px;
+  background: conic-gradient(#ff5a3c calc(var(--p, 0) * 1turn), rgba(18, 34, 51, 0.15) 0);
+}
+
+.flipInner {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #123;
+}
+
+.flipInner span {
+  font-size: 19px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.flipInner small {
+  font-size: 8px;
+  letter-spacing: 0.22em;
+  font-weight: 800;
+  margin-top: 3px;
+  color: #456;
+}
+
+.gameOver {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  font-family: "Segoe UI", sans-serif;
+  pointer-events: none;
+}
+
+.gameOverTitle,
+.gameOverCopy,
+.gameOverScore,
+.gameOverBest,
+.restart {
+  pointer-events: auto;
+}
+
+.gameOverTitle {
+  margin: 0;
+  color: #123;
+  font-size: 36px;
+  font-weight: 700;
+}
+
+.gameOverCopy {
+  margin: 0;
+  color: #456;
+  font-size: 16px;
+}
+
+.gameOverScore {
+  margin: 8px 0 0;
+  color: #0099ff;
+  font-size: 32px;
+  font-weight: 700;
+}
+
+.gameOverBest {
+  margin: 0;
+  color: #ff9900;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.restart {
+  margin-top: 10px;
+  border: 0;
+  background: #0099ff;
+  color: #fff;
+  padding: 10px 18px;
+  font-size: 18px;
+  cursor: pointer;
+  box-shadow: 6px 6px 0 #b4c0ce;
+  -webkit-touch-callout: none;
+}
