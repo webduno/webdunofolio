@@ -49,9 +49,40 @@ export function fairPrices(): Stock {
   return { apples: 3, lemonade: 5, bread: 6, candy: 2, milk: 4, soap: 8 };
 }
 
-// Better reputation brings customers in faster.
-export function spawnGap(rep: number) {
-  return clamp(3.6 - rep * 0.024, 1.4, 3.6) * randRange(0.7, 1.3);
+// Early days run at a trickle so the first shop is learnable: Day 1 spaces
+// customers ~6x apart (one at a time), easing back to the normal pace by
+// Day 5. Patience stretches with the pace so the lone early customer is
+// never rushed out by the slow spawn timer.
+export function dayPace(day: number) {
+  if (day <= 1) return 6;
+  if (day === 2) return 3.5;
+  if (day === 3) return 2;
+  if (day === 4) return 1.4;
+  return 1;
+}
+
+export function shopperPatience(day: number) {
+  return Math.min(45, PATIENCE * dayPace(day));
+}
+
+// Better reputation brings customers in faster; the day pace slows the
+// trickle on the first days.
+export function spawnGap(rep: number, day = 99) {
+  return clamp(3.6 - rep * 0.024, 1.4, 3.6) * randRange(0.7, 1.3) * dayPace(day);
+}
+
+// How many shoppers may be active at once. Gradual pacing, like citizens:
+// a brand-new shop in an empty town draws a trickle (1–2), and the crowd
+// thickens as houses (residents who shop) and shops are added. Hard-capped
+// so the counter queue never floods the board.
+export const MAX_ACTIVE_SHOPPERS = 12;
+export function maxActiveShoppers(population: number, shopCount: number, day = 99) {
+  if (day <= 1) return 1;
+  if (day === 2) return 2;
+  if (day === 3) return 3;
+  const fromHouses = 1 + Math.floor(population / 3);
+  const fromShops = shopCount * 2;
+  return Math.min(MAX_ACTIVE_SHOPPERS, Math.max(2, fromHouses + fromShops));
 }
 
 // The most a new customer will pay. Better reputation stretches prices a little.

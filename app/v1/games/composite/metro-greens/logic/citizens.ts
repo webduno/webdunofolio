@@ -37,9 +37,11 @@ export function spawnCitizen(id: number, rand: () => number, boardSize = 6): Cit
   };
 }
 
-// How many bodies to draw for a given population (at least the seed crowd).
+// How many bodies to draw for a given population. Gradual pacing: an empty
+// town is empty (0 bodies), the first houses bring a trickle, and the crowd
+// thickens as the town grows — roughly one visible citizen per 3 residents.
 export function citizenTargetCount(population: number) {
-  return Math.min(MAX_CITIZENS, Math.max(5, Math.ceil(population / 2)));
+  return Math.min(MAX_CITIZENS, Math.floor(population / 3));
 }
 
 // Grow/shrink the crowd to match population. Existing citizens keep their

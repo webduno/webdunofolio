@@ -1,11 +1,12 @@
-// dayCycle — the build → open → closing → next-day phase machine and recap.
+// dayCycle — the single "day" phase (PC clock 07:00–19:00), the night
+// closing recap, and the next morning.
 // Pattern: City Builder closing recap (lines with timers/acts) + Corner Shop
 // rentFor(day). The component feeds a NightReport in and reads recap lines out.
 
 import type { NightReport } from "./cityGrid";
 import { isFinalDay, type RunMode } from "./runModes";
 
-export type Phase = "start" | "build" | "open" | "closing" | "over" | "clear";
+export type Phase = "start" | "day" | "closing" | "over" | "clear";
 
 export type RecapLine = { text: string; sound?: string; act?: () => void };
 

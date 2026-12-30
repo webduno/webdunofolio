@@ -7,6 +7,7 @@
 "use client";
 
 import { forwardRef } from "react";
+import { Text } from "@react-three/drei";
 import type { Group } from "three";
 import { LowPolyPerson } from "@/components/v1/LowPolyPerson";
 import { SolidBox } from "@/components/v1/SolidBox";
@@ -207,18 +208,21 @@ export function HoverTile({ x, z }: { x: number; z: number }) {
 
 // Locked back rows (z < BACK_ROW_LOCK): grey slab so the no-build area reads
 // at a glance. Rendered only during the build phase, above the board tint.
+// Centred on the board (x = 0 world), NOT on column 0 — anchoring to
+// toWorld(0, z) shoved the slab LEFT so the back-right locked tiles looked
+// buildable and invited clicks that only earned the locked-row toast.
 export function LockedRows({ lock = 3 }: { lock?: number }) {
   if (lock <= 0) return null;
   const rows: React.ReactNode[] = [];
   for (let z = 0; z < lock; z += 1) {
-    const [wx, wz] = toWorld(0, z);
+    const [, wz] = toWorld(0, z);
     rows.push(
       <SolidBox
         key={`locked-${z}`}
         args={[GRID * TILE - 0.06, 0.05, TILE - 0.06]}
         color="#8a97a3"
         opacity={0.45}
-        position={[wx, 0.06, wz]}
+        position={[0, 0.06, wz]}
         castShadow={false}
         receiveShadow={false}
       />,
@@ -227,10 +231,40 @@ export function LockedRows({ lock = 3 }: { lock?: number }) {
   return <>{rows}</>;
 }
 
+// Map-mode people are scaled to the buildings: a person at scale 1 stands
+// ~1.55 tall, but a house is only ~0.7 tall (body + roof), so map people use
+// 0.4 (~0.62 tall) — just under the roofline. The shop interior keeps its
+// larger scale; this is map-only.
+const MAP_PERSON_SCALE = 0.4;
+
 export const Citizen = forwardRef<Group, { color: string }>(function Citizen({ color }, ref) {
   return (
     <group ref={ref}>
-      <LowPolyPerson shirt={color} scale={0.8} />
+      <LowPolyPerson shirt={color} scale={MAP_PERSON_SCALE} />
+    </group>
+  );
+});
+
+// A shopper on the town map — the SAME shopper shown inside the shop scene,
+// walking the streets toward the shop door. Thought cube shows the product
+// they want; the front customer (next to be served) gets the name label.
+export const MapShopper = forwardRef<
+  Group,
+  { color: string; wantColor: string | null; label: string | null }
+>(function MapShopper({ color, wantColor, label }, ref) {
+  return (
+    <group ref={ref}>
+      <LowPolyPerson shirt={color} scale={MAP_PERSON_SCALE} />
+      {wantColor && (
+        <group position={[0, 0.78, 0]}>
+          <SolidBox args={[0.13, 0.13, 0.13]} color={wantColor} position={[0, 0.07, 0]} castShadow={false} />
+          {label && (
+            <Text color="#123" fontSize={0.1} position={[0, 0.24, 0]} anchorX="center" anchorY="middle">
+              {label}
+            </Text>
+          )}
+        </group>
+      )}
     </group>
   );
 });
