@@ -26,7 +26,7 @@ import {
 import styles from "./contour-golf.module.css";
 
 const GAME_ID = "contour-golf";
-const MAX_SPEED = 14;
+const MAX_SPEED = 26;
 const MAX_DRAG = 3.2;
 const MIN_POWER = 0.04;
 const MAX_EXTRA_STROKES = 4;
@@ -65,7 +65,7 @@ function playDistance(field: HeightField, aspect: number, fov: number) {
   ];
   const offset = new Vector3();
   let distance = 4;
-  for (; distance < 80; distance += 0.25) {
+  for (; distance < 260; distance += 0.25) {
     const position = center.clone().addScaledVector(back, distance);
     let high = -Infinity;
     let low = Infinity;
@@ -513,7 +513,7 @@ export function ContourGolfGame() {
       <SceneTheme field={field} />
       <GolfCamera phase={phase} field={field} turnRef={turn} ballRef={ball} resetRef={cameraReset} />
       <SolidBox
-        args={[70, 0.2, 70]}
+        args={[180, 0.2, 180]}
         color={field.def.ground}
         position={[field.def.cx, -4.2, field.def.cz + 2]}
         castShadow={false}

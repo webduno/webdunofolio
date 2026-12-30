@@ -672,11 +672,15 @@ export function MiniGolfGame() {
             );
           })}
         </div>
-        <p className={styles.coursePickerHint}>Then click the blue button to play</p>
+        <button className={styles.coursePlay} type="button" onClick={handleStart}>
+          Play {course.name}
+        </button>
+        <p className={styles.coursePickerHint}>Or click the blue button in the world to play</p>
       </div>
     );
     return () => setHud(null);
-  }, [courseIndex, gameOver, playing, save, totalCompleted]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- handlers read refs, like the input effect above.
+  }, [course, courseIndex, gameOver, playing, save, totalCompleted]);
 
   return (
     <>

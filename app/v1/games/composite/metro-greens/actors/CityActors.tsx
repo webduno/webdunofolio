@@ -205,6 +205,28 @@ export function HoverTile({ x, z }: { x: number; z: number }) {
   );
 }
 
+// Locked back rows (z < BACK_ROW_LOCK): grey slab so the no-build area reads
+// at a glance. Rendered only during the build phase, above the board tint.
+export function LockedRows({ lock = 3 }: { lock?: number }) {
+  if (lock <= 0) return null;
+  const rows: React.ReactNode[] = [];
+  for (let z = 0; z < lock; z += 1) {
+    const [wx, wz] = toWorld(0, z);
+    rows.push(
+      <SolidBox
+        key={`locked-${z}`}
+        args={[GRID * TILE - 0.06, 0.05, TILE - 0.06]}
+        color="#8a97a3"
+        opacity={0.45}
+        position={[wx, 0.06, wz]}
+        castShadow={false}
+        receiveShadow={false}
+      />,
+    );
+  }
+  return <>{rows}</>;
+}
+
 export const Citizen = forwardRef<Group, { color: string }>(function Citizen({ color }, ref) {
   return (
     <group ref={ref}>

@@ -99,6 +99,22 @@
   -webkit-touch-callout: none;
 }
 
+.stopGame {
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background: #ff3b30;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 3px 3px 0 #b4c0ce;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
 .gameOver {
   position: fixed;
   inset: 0;

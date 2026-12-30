@@ -242,7 +242,7 @@ function AimDots({ aimRef, stepRef }: { aimRef: RefObject<Aim>; stepRef: RefObje
   );
 }
 
-function Chest({ prize, open }: { prize: Prize; open: boolean }) {
+export function Chest({ prize, open }: { prize: Prize; open: boolean }) {
   const body = useRef<Group>(null);
   const lid = useRef<Group>(null);
   const loot = useRef<Group>(null);

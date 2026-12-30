@@ -1,16 +1,16 @@
 {
-  "generatedAt": "2026-12-29T06:59:15.138Z",
-  "baseUrl": "http://localhost:47364",
+  "generatedAt": "2026-12-30T00:09:50.941Z",
+  "baseUrl": "http://localhost:3107",
   "width": 1280,
   "height": 720,
   "format": "png",
   "images": [
     {
-      "id": "contour-golf",
-      "title": "Contour Golf",
-      "href": "/v1/games/arcade/contour-golf",
-      "file": "contour-golf.png",
-      "url": "/thumbnails/contour-golf.png",
+      "id": "item-hallway",
+      "title": "Item Hallway",
+      "href": "/v1/games/showcase/item-hallway",
+      "file": "item-hallway.png",
+      "url": "/thumbnails/item-hallway.png",
       "status": "ok"
     }
   ]

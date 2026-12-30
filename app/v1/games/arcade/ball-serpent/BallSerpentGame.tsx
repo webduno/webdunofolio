@@ -6,6 +6,7 @@ import { Text } from "@react-three/drei";
 import { Plane, Raycaster, Vector2, Vector3, type Group, type Mesh, type PerspectiveCamera } from "three";
 import { clamp, keepBest, pick, toScore } from "@/lib/v1/math/scalar.js";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
+import type { OrbitControls as OrbitControlsImpl } from "three/examples/jsm/controls/OrbitControls.js";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
@@ -35,6 +36,7 @@ const PLANE = new Plane(new Vector3(0, 1, 0), -0.3);
 const PROJECTILE_SPEED = 13;
 const PROJECTILE_LIFE = 2.2;
 const GAP_CLOSE_SPEED = 7;
+const AIM_CLICK_SLOP = 8;
 const DANGER_DIST = 1.6;
 const MAX_BALLS = 90;
 const AIM_DOTS = 16;
@@ -52,22 +54,28 @@ function BallMesh({ color, radius = BALL_R, opacity = 1 }: { color: BallColor; r
   );
 }
 
-function SerpentCamera() {
+function SerpentCamera({ phase }: { phase: Phase }) {
   const camera = useThree((state) => state.camera) as PerspectiveCamera;
+  const controls = useThree((state) => state.controls) as OrbitControlsImpl | null;
   const aspect = useThree((state) => state.size.width / state.size.height);
   const look = useRef<Vector3 | null>(null);
+  const framed = useRef(false);
 
   // R3F cameras are updated in place inside useFrame.
   // eslint-disable-next-line react-hooks/immutability
   useFrame(() => {
-    if (!look.current) look.current = new Vector3(0, 0, 0.2);
+    if (!look.current) look.current = new Vector3(0, 0, 0.4);
     const mobile = aspect < 0.9;
     const fov = mobile ? 64 : 50;
     const dist = mobile ? 13.5 : 11.5;
-    const position: [number, number, number] = [0, dist * 0.82, dist * 0.62];
+    const position: [number, number, number] = phase === "start" ? [0, dist * 0.88, dist * 0.59] : [0, dist * 0.82, dist * 0.62];
     const target: [number, number, number] = [0, 0, 0.4];
     // eslint-disable-next-line react-hooks/immutability
     camera.fov += (fov - camera.fov) * 0.08;
+    if (phase !== "start" && framed.current) {
+      camera.updateProjectionMatrix();
+      return;
+    }
     // eslint-disable-next-line react-hooks/immutability
     camera.position.x += (position[0] - camera.position.x) * 0.08;
     camera.position.y += (position[1] - camera.position.y) * 0.08;
@@ -77,13 +85,25 @@ function SerpentCamera() {
     look.current.z += (target[2] - look.current.z) * 0.08;
     camera.lookAt(look.current);
     camera.updateProjectionMatrix();
+    if (controls) {
+      controls.target.copy(look.current);
+      controls.update();
+    }
+    if (phase !== "start") {
+      const dx = position[0] - camera.position.x;
+      const dy = position[1] - camera.position.y;
+      const dz = position[2] - camera.position.z;
+      if (Math.hypot(dx, dy, dz) <= 0.12) framed.current = true;
+    } else {
+      framed.current = false;
+    }
   });
 
   return null;
 }
 
 export function BallSerpentGame() {
-  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, setOrbitLocked, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const getThree = useThree((state) => state.get);
   const path = useMemo(() => buildSpiralPath(), []);
@@ -113,6 +133,10 @@ export function BallSerpentGame() {
 
   const [phase, setPhaseState] = useState<Phase>("start");
   usePauseGate(phase === "play");
+  useEffect(() => {
+    setOrbitLocked(phase === "play");
+    return () => setOrbitLocked(false);
+  }, [phase, setOrbitLocked]);
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [level, setLevel] = useState(1);
@@ -164,7 +188,7 @@ export function BallSerpentGame() {
     dealLevel(1);
     setPhase("play");
     playSoundEffect("/v1/sfx/short/start.mp3", 0.7);
-    showSnackbar("Aim with the mouse, click to shoot. Match 3+ of a color!");
+    showSnackbar("Aim, click to shoot. Drag to rotate, scroll to zoom. Match 3+!");
   };
 
   const endGame = (won: boolean) => {
@@ -181,6 +205,11 @@ export function BallSerpentGame() {
     } else {
       showSnackbar("The serpent reached the pit!");
     }
+  };
+
+  const stopGame = () => {
+    if (phaseRef.current !== "play" || pausedRef.current) return;
+    endGame(false);
   };
 
   const handleStart = (event: { stopPropagation: () => void }) => {
@@ -233,7 +262,19 @@ export function BallSerpentGame() {
       aimRef.current = { x: p.x, z: p.z };
     };
 
+    let pressStart: { x: number; y: number } | null = null;
+
     const handleDown = (event: PointerEvent) => {
+      if (!(event.target instanceof HTMLCanvasElement) || event.button !== 0) return;
+      pressStart = { x: event.clientX, y: event.clientY };
+    };
+
+    const handleUp = (event: PointerEvent) => {
+      const start = pressStart;
+      pressStart = null;
+      if (!start || event.button !== 0) return;
+      // A drag rotates the camera; only a click (press + release in place) shoots.
+      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > AIM_CLICK_SLOP) return;
       if (phaseRef.current !== "play" || pausedRef.current) return;
       const p = groundPoint(event);
       if (!p) return;
@@ -256,11 +297,19 @@ export function BallSerpentGame() {
       playSoundEffect("/v1/sfx/short/bop.mp3", 0.5);
     };
 
+    const handleCancel = () => {
+      pressStart = null;
+    };
+
     window.addEventListener("pointermove", handleMove);
     window.addEventListener("pointerdown", handleDown);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleCancel);
     return () => {
       window.removeEventListener("pointermove", handleMove);
       window.removeEventListener("pointerdown", handleDown);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleCancel);
     };
     // Handlers only read refs + stable setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -299,8 +348,8 @@ export function BallSerpentGame() {
 
     const shooter = shooterGroup.current;
     if (shooter) {
-      // Local -z faces the aim direction: yaw = pi/2 - angle maps -z onto (cos a, sin a).
-      shooter.rotation.y = Math.PI / 2 - angleRef.current;
+      // Local -z faces the aim direction: yaw = -pi/2 - angle maps -z onto (cos a, sin a).
+      shooter.rotation.y = -Math.PI / 2 - angleRef.current;
       const kick = recoilRef.current * 0.12;
       shooter.position.set(SHOOTER_POS[0] - Math.cos(angleRef.current) * kick, 0.3, SHOOTER_POS[1] - Math.sin(angleRef.current) * kick);
     }
@@ -309,7 +358,7 @@ export function BallSerpentGame() {
     if (aimHolder) {
       aimHolder.visible = phaseRef.current === "play";
       if (aimHolder.visible) {
-        aimHolder.rotation.y = Math.PI / 2 - angleRef.current;
+        aimHolder.rotation.y = -Math.PI / 2 - angleRef.current;
         aimDots.current.forEach((dot, i) => {
           if (!dot) return;
           const t = 0.9 + i * 0.38;
@@ -557,6 +606,9 @@ export function BallSerpentGame() {
           <button className={styles.swap} type="button" onClick={swapColors}>
             Swap (Space)
           </button>
+          <button className={styles.stopGame} type="button" onClick={stopGame}>
+            Stop game
+          </button>
         </div>
       </div>
     );
@@ -588,7 +640,7 @@ export function BallSerpentGame() {
 
   return (
     <>
-      <SerpentCamera />
+      <SerpentCamera phase={phase} />
       {/* Board */}
       <SolidBox args={[BOARD_HALF * 2 + 1.6, 0.18, BOARD_HALF * 2 + 1.6]} color="#10131a" position={[0, -0.12, 0]} castShadow={false} />
       <SolidBox args={[BOARD_HALF * 2 + 0.9, 0.1, BOARD_HALF * 2 + 0.9]} color="#1d2433" position={[0, -0.02, 0]} castShadow={false} />

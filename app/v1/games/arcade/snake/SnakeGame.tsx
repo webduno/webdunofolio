@@ -44,6 +44,8 @@ function rect(x0: number, z0: number, x1: number, z1: number): Cell[] {
 }
 
 const FOOD_PER_LEVEL = 5;
+/** Seconds the cleared board stays frozen before the next level loads. */
+const LEVEL_DELAY = 1.5;
 /** Obstacle cells per level. Keep row z=7 near the start clear so the snake never spawns into a wall. */
 const LEVELS: Cell[][] = [
   [],
@@ -220,6 +222,10 @@ export function SnakeGame() {
   const scoreRef = useRef(0);
   const levelRef = useRef(0);
   const stepTimer = useRef(0);
+  // Between-levels intermission: eating the last food of a level freezes
+  // the cleared board for LEVEL_DELAY seconds before the next one loads.
+  const levelClearRef = useRef(false);
+  const levelTimer = useRef(0);
   const upHeld = useRef(false);
   const downHeld = useRef(false);
   const leftHeld = useRef(false);
@@ -229,6 +235,7 @@ export function SnakeGame() {
   const [playing, setPlaying] = useState(false);
   usePauseGate(playing);
   const [gameOver, setGameOver] = useState(false);
+  const [levelClear, setLevelClear] = useState(false);
   const [level, setLevel] = useState(0);
   const [snake, setSnake] = useState<Cell[]>(startBoard.current.snake);
   const [food, setFood] = useState<Cell | null>(startBoard.current.food);
@@ -257,6 +264,9 @@ export function SnakeGame() {
     scoreRef.current = 0;
     levelRef.current = 0;
     setLevel(0);
+    levelClearRef.current = false;
+    setLevelClear(false);
+    levelTimer.current = 0;
     stepTimer.current = 0;
     upHeld.current = keys.moveForward;
     downHeld.current = keys.moveBackward;
@@ -271,6 +281,8 @@ export function SnakeGame() {
   const endGame = (message: string) => {
     const finalScore = toScore(scoreRef.current);
     playingRef.current = false;
+    levelClearRef.current = false;
+    setLevelClear(false);
     scoreRef.current = finalScore;
     setScore(finalScore);
     const nextBest = keepBest(readGameRecord(GAME_ID)?.best || 0, finalScore);
@@ -282,12 +294,27 @@ export function SnakeGame() {
     showSnackbar(message);
   };
 
+  // Fired the moment the last food of a level is eaten: freeze the
+  // cleared board and start the intermission instead of loading the
+  // next level right away.
+  const completeLevel = () => {
+    // Trophy shelf: reaching level 2 (index 1) is the first level-up.
+    unlockAchievements(["sn-level-1", "site-first-step"]);
+    levelClearRef.current = true;
+    setLevelClear(true);
+    levelTimer.current = 0;
+    playSoundEffect("/v1/sfx/short/goodbip.wav");
+    showSnackbar(`Level ${levelRef.current + 1} clear!`, 1600);
+  };
+
+  // Called by the intermission timer (and the Next level button / Space)
+  // to load the next board.
   const advanceLevel = () => {
     const nextLevel = levelRef.current + 1;
     levelRef.current = nextLevel;
-    // Trophy shelf: reaching level 2 (index 1) is the first level-up.
-    unlockAchievements(["sn-level-1", "site-first-step"]);
     setLevel(nextLevel);
+    levelClearRef.current = false;
+    setLevelClear(false);
     snakeRef.current = startSnake();
     foodRef.current = spawnFood(snakeRef.current, LEVELS[nextLevel]);
     dirRef.current = { ...START_DIR };
@@ -311,7 +338,7 @@ export function SnakeGame() {
     };
 
     const handleUp = (event: globalThis.PointerEvent) => {
-      if (!start || !playingRef.current || pausedRef.current) return;
+      if (!start || !playingRef.current || pausedRef.current || levelClearRef.current) return;
       const dx = event.clientX - start.x;
       const dy = event.clientY - start.y;
       start = null;
@@ -357,6 +384,23 @@ export function SnakeGame() {
   }, []);
 
   useLayoutEffect(() => {
+    if (levelClear) {
+      setHud(
+        <div
+          className={styles.levelClear}
+          style={{ backdropFilter: "blur(2px)", WebkitBackdropFilter: "blur(2px)" }}
+        >
+          <p className={styles.levelClearTitle}>Level {level + 1} clear!</p>
+          <p className={styles.levelClearCopy}>Score {toScore(score)}</p>
+          <button className={styles.nextLevel} type="button" onClick={advanceLevel}>
+            Next level
+          </button>
+          <p className={styles.levelClearHint}>or press Space</p>
+        </div>
+      );
+      return () => setHud(null);
+    }
+
     if (gameOver) {
       setHud(
         <div
@@ -390,21 +434,48 @@ export function SnakeGame() {
     );
 
     return () => setHud(null);
-  }, [best, gameOver, playing, score, setHud]);
+  }, [best, gameOver, level, levelClear, playing, score, setHud]);
+
+  // Space skips the between-levels intermission. Registered separately
+  // from the HUD effect so a re-render never leaves it dead.
+  useEffect(() => {
+    if (!levelClear) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "Space" && event.code !== "Enter") return;
+      if (pausedRef.current) return;
+      event.preventDefault();
+      advanceLevel();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [levelClear, pausedRef]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
 
-    if (keys.moveForward && !upHeld.current) queueTurn({ x: 0, z: -1 });
-    if (keys.moveBackward && !downHeld.current) queueTurn({ x: 0, z: 1 });
-    if (keys.moveLeft && !leftHeld.current) queueTurn({ x: -1, z: 0 });
-    if (keys.moveRight && !rightHeld.current) queueTurn({ x: 1, z: 0 });
+    if (!levelClearRef.current) {
+      if (keys.moveForward && !upHeld.current) queueTurn({ x: 0, z: -1 });
+      if (keys.moveBackward && !downHeld.current) queueTurn({ x: 0, z: 1 });
+      if (keys.moveLeft && !leftHeld.current) queueTurn({ x: -1, z: 0 });
+      if (keys.moveRight && !rightHeld.current) queueTurn({ x: 1, z: 0 });
+    }
     upHeld.current = keys.moveForward;
     downHeld.current = keys.moveBackward;
     leftHeld.current = keys.moveLeft;
     rightHeld.current = keys.moveRight;
 
     if (!playingRef.current || pausedRef.current) return;
+
+    // Between levels: the cleared board stays frozen for LEVEL_DELAY
+    // seconds (Esc pause holds the timer), then the next level loads.
+    if (levelClearRef.current) {
+      levelTimer.current += dt;
+      if (levelTimer.current >= LEVEL_DELAY) {
+        advanceLevel();
+        syncView();
+      }
+      return;
+    }
 
     stepTimer.current += dt;
     if (stepTimer.current < stepTime(scoreRef.current)) return;
@@ -448,7 +519,7 @@ export function SnakeGame() {
       unlockAchievements(["sn-first-snack"]);
       const lastLevel = levelRef.current >= LEVELS.length - 1;
       if (!lastLevel && scoreRef.current % FOOD_PER_LEVEL === 0) {
-        advanceLevel();
+        completeLevel();
         syncView();
         return;
       }

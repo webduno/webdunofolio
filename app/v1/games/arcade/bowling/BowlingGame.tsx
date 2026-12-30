@@ -44,10 +44,6 @@ import {
 import styles from "./bowling.module.css";
 
 const GAME_ID = "bowling";
-const PIN_W = 0.38;
-const PIN_BODY = 0.8;
-const PIN_NECK = 0.24;
-const BALL = BALL_R * 2;
 const MAX_DRAG = 3;
 const MIN_POWER = 0.08;
 const AIM_TURN = 0.3;
@@ -57,8 +53,29 @@ const SWEEP_DELAY = 1.4;
 const LANE_FRONT = FOUL_Z + 1.5;
 const LANE_LENGTH = LANE_FRONT - DECK_END;
 const LANE_CENTER = (LANE_FRONT + DECK_END) / 2;
-const GLASS = "#b4c0ce";
-const PIN_COLORS = ["#ff9900", "#ff0000", "#00cc44", "#0099ff", "#ffdd00", "#aa44ff", "#ff66cc", "#00d5c4", "#8b5a2b", "#1f3a93"];
+const PIN_COLOR = "#f5f1e8";
+const PIN_STRIPE = "#cc2233";
+// Classic tenpin profile (radius, height), base at y=0. LatheGeometry turns
+// this silhouette into the pin body; the red neck bands are separate tori.
+const PIN_PROFILE: [number, number][] = [
+  [0, 0],
+  [0.19, 0],
+  [0.21, 0.04],
+  [0.21, 0.16],
+  [0.19, 0.28],
+  [0.16, 0.4],
+  [0.135, 0.52],
+  [0.125, 0.62],
+  [0.135, 0.7],
+  [0.17, 0.78],
+  [0.18, 0.86],
+  [0.165, 0.96],
+  [0.13, 1.06],
+  [0.09, 1.14],
+  [0.05, 1.19],
+  [0.02, 1.21],
+  [0, 1.22],
+];
 const GROUND = new Plane(new Vector3(0, 1, 0), -LANE_TOP);
 
 type Step = "aim" | "roll" | "sweep" | "over";
@@ -158,7 +175,7 @@ function Lane() {
   );
 }
 
-function PinView({ index, pinsRef }: { index: number; pinsRef: RefObject<Pin[]> }) {
+export function PinView({ index, pinsRef }: { index: number; pinsRef: RefObject<Pin[]> }) {
   const outer = useRef<Group>(null);
   const inner = useRef<Group>(null);
 
@@ -177,26 +194,16 @@ function PinView({ index, pinsRef }: { index: number; pinsRef: RefObject<Pin[]> 
   return (
     <group ref={outer}>
       <group ref={inner}>
-        <SolidBox
-          args={[PIN_W * 0.75, PIN_BODY * 0.8, PIN_W * 0.75]}
-          color={PIN_COLORS[index % PIN_COLORS.length]}
-          position={[0, PIN_BODY * 0.4 + 0.03, 0]}
-          castShadow={false}
-        />
-        <SolidBox
-          args={[PIN_W, PIN_BODY, PIN_W]}
-          color={GLASS}
-          position={[0, PIN_BODY / 2, 0]}
-          opacity={0.3}
-          castShadow={false}
-        />
-        <SolidBox
-          args={[0.16, PIN_NECK, 0.16]}
-          color={GLASS}
-          position={[0, PIN_BODY + PIN_NECK / 2, 0]}
-          opacity={0.6}
-          castShadow={false}
-        />
+        <mesh castShadow={false} receiveShadow>
+          <latheGeometry args={[PIN_PROFILE.map(([r, y]) => new Vector2(r, y)), 24]} />
+          <meshStandardMaterial color={PIN_COLOR} roughness={0.35} />
+        </mesh>
+        {[0.68, 0.75].map((y) => (
+          <mesh key={y} position={[0, y, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow={false}>
+            <torusGeometry args={[0.138, 0.018, 8, 24]} />
+            <meshStandardMaterial color={PIN_STRIPE} roughness={0.4} />
+          </mesh>
+        ))}
       </group>
     </group>
   );
@@ -505,12 +512,10 @@ export function BowlingGame() {
       {Array.from({ length: PIN_COUNT }, (_, index) => (
         <PinView key={index} index={index} pinsRef={pinsRef} />
       ))}
-      <SolidBox
-        ref={ballMesh}
-        args={[BALL, BALL, BALL]}
-        color="#0099ff"
-        position={[0, LANE_TOP + BALL_R, FOUL_Z]}
-      />
+      <mesh ref={ballMesh} position={[0, LANE_TOP + BALL_R, FOUL_Z]} castShadow>
+        <sphereGeometry args={[BALL_R, 32, 24]} />
+        <meshStandardMaterial color="#4a3aff" roughness={0.25} />
+      </mesh>
       <AimDots aimRef={aimRef} stepRef={stepRef} />
     </>
   );

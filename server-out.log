@@ -1,0 +1,9 @@
+npm warn Unknown env config "devdir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+▲ Next.js 16.3.4
+- Local:         http://localhost:3210
+- Network:       http://100.113.117.215:3210
+✓ Ready in 218ms
+⚠ Warning: Next.js ignored package-lock.json in C:\projects\webduno because it is outside the current Git repository (C:\projects\webduno\webdunofolio).
+ To use this directory, set `outputFileTracingRoot` in your Next.js config.
+
+✓ Running next.config.ts took 40ms

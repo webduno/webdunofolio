@@ -15,13 +15,13 @@ migrateLegacyGame("contour-golf", { bestKey: "v1:terrain-golf" });
 export default function ContourGolfPage() {
   return (
     <V1PlayShell
-      camera={{ fov: 50, position: [-8, 12, -16] }}
-      fog={[30, 70]}
+      camera={{ fov: 50, position: [-20, 30, -30] }}
+      fog={[70, 160]}
       orbit={{
         autoRotate: false,
         enablePan: false,
         minDistance: 2,
-        maxDistance: 45,
+        maxDistance: 110,
         minPolar: 0.15,
         maxPolar: Math.PI / 2.1,
       }}

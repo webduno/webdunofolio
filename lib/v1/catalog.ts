@@ -41,6 +41,12 @@ export const V1_CATEGORIES: V1Category[] = [
     summary:
       "Games assembled from the proven systems of the other categories — one pure logic module per borrowed loop, wired together by the game component.",
   },
+  {
+    id: "showcase",
+    title: "Showcase",
+    summary:
+      "Walk-through galleries, not games: a main hall of doors, each opening onto a sub-hallway of models built from primitives, grouped by the category they came from.",
+  },
 ];
 
 export const V1_GAMES: V1Game[] = [
@@ -321,6 +327,15 @@ export const V1_GAMES: V1Game[] = [
     stack: "r3f",
     href: "/v1/games/runner/flip-skate",
     parts: ["r3f-stage", "solid-box", "solid-cylinder", "low-poly-person", "keyboard", "pointer", "game-hud", "storage", "achievements"],
+    status: "playable",
+  },
+  {
+    id: "item-hallway",
+    title: "Item Hallway",
+    category: "showcase",
+    stack: "r3f",
+    href: "/v1/games/showcase/item-hallway",
+    parts: ["r3f-stage", "capsule", "third-person-camera", "touch-joystick", "keyboard", "solid-box", "pointer"],
     status: "playable",
   },
 ];

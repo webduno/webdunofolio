@@ -25,6 +25,7 @@ import { SolidBox } from "@/components/v1/SolidBox";
 import { useGameCore, usePauseGate } from "@/components/v1/GameCore";
 import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import {
+  BACK_ROW_LOCK,
   BUILDINGS,
   BULLDOZE_COST,
   GRID,
@@ -33,6 +34,7 @@ import {
   emptyGrid,
   isBuildable,
   nightReport,
+  servedByRoad,
   tileKey,
   type NightReport,
   type TileKind,
@@ -124,7 +126,7 @@ import {
   type Fish,
   type FishId,
 } from "./logic/ponds";
-import { DeliveryVan, PondBobber, TILE, Citizen, CityGround, HoverTile, TileBuilding, TileHit, toWorld } from "./actors/CityActors";
+import { DeliveryVan, LockedRows, PondBobber, TILE, Citizen, CityGround, HoverTile, TileBuilding, TileHit, toWorld } from "./actors/CityActors";
 import styles from "./metro-greens.module.css";
 
 const GAME_ID = "metro-greens";
@@ -416,6 +418,8 @@ export function MetroGreensGame() {
   const [vanView, setVanView] = useState<{ id: number; x: number; z: number; yaw: number; ready: boolean }[]>([]);
   const [bagCode, setBagCode] = useState("");
   const [pondView, setPondView] = useState<PondView | null>(null);
+  const [showHelp, setShowHelp] = useState(false);
+  const [plantPlotIdx, setPlantPlotIdx] = useState(0);
   const codeField = useRef<HTMLInputElement>(null);
 
   const bestForMode = bests[view.mode] ?? 0;
@@ -721,7 +725,7 @@ export function MetroGreensGame() {
     }
     if (!isBuildable(z)) {
       playSoundEffect(SFX.error, 0.4);
-      showSnackbar("Back rows unlock as the town grows — build up front");
+      showSnackbar("That row is locked all game — build on the front 3 rows (greyed tiles at the back)");
       return;
     }
     const building = BUILDINGS.find((b) => b.id === selected);
@@ -1417,7 +1421,37 @@ export function MetroGreensGame() {
       return () => setHud(null);
     }
 
-    if (phase === "start") return;
+    if (phase === "start") {
+      // Start card must go through the HUD portal — HTML inside <Canvas> crashes R3F.
+      setHud(
+        <div className={styles.hud}>
+          <div className={styles.startCard}>
+            <h1 className={styles.startTitle}>Metro Greens</h1>
+            <p className={styles.startTagline}>
+              Build a town each morning, serve its customers by day, pay the bills at night.
+            </p>
+            <ol className={styles.startSteps}>
+              <li>
+                <strong>1 · Morning:</strong> place Roads, Houses &amp; Shops (front rows), stock the shop.
+              </li>
+              <li>
+                <strong>2 · Open (45s):</strong> click customer buttons to sell, bake, deliver &amp; fish.
+              </li>
+              <li>
+                <strong>3 · Night:</strong> rent arrives, bills are paid — below $0 is bankrupt.
+              </li>
+            </ol>
+            <p className={styles.startModes}>
+              {RUN_MODES.map((entry) => `${entry.label} — ${entry.blurb}`).join(" · ")}
+            </p>
+            <p className={styles.startHint}>
+              Pick a run length on the board, then hit the blue Play button. Full rules: the ? button in-game.
+            </p>
+          </div>
+        </div>,
+      );
+      return () => setHud(null);
+    }
 
     const dayLabel = totalDays ? `Day ${view.day}/${totalDays}` : `Day ${view.day}`;
     const report = nightReport(view.grid, view.happiness);
@@ -1428,203 +1462,337 @@ export function MetroGreensGame() {
     const depotCount = countTiles(view.grid, "depot");
     const waitingVan = phase === "open" ? vans.current.find((v) => v.state === "waiting") : undefined;
     const waitingBag = waitingVan ? bags.current[waitingVan.bagIndex] : undefined;
-    const toolBuilding = tool === "bulldoze" ? null : buildingById(tool);
-    const tip =
-      tool === "bulldoze"
-        ? "Bulldoze clears a tile for $2."
-        : toolBuilding?.id === "road"
-          ? "Roads let houses and shops earn. Lay one first."
-          : toolBuilding?.id === "house"
-            ? "Houses hold citizens. They need roads and jobs nearby."
-            : toolBuilding?.id === "shop"
-              ? "Shops need roads beside them to earn. Stock packs below, then Open Day."
-              : toolBuilding?.id === "garden"
-                ? "Plant plots below, water them, harvest ripe crops into the pantry."
-                : toolBuilding?.id === "pond"
-                  ? "Ponds: during Open Day, cast, wait for the nibble, then reel — ease off when it surges."
-                  : toolBuilding?.id === "depot"
-                    ? "Depots: during Open Day, type each waiting van's bag code to dispatch it for cash."
-                    : toolBuilding?.id === "plaza"
-                      ? "Plazas make nearby homes earn more and lift happiness."
-                      : "Factories earn big but need roads and workers.";
+    const roadCount = countTiles(view.grid, "road");
+    const houseCount = countTiles(view.grid, "house");
+    let earningHouses = 0;
+    view.grid.forEach((row, z) =>
+      row.forEach((kind, x) => {
+        if (kind === "house" && servedByRoad(view.grid, x, z)) earningHouses += 1;
+      }),
+    );
+    const stockTotal = PRODUCTS.reduce((sum, p) => sum + simView.stock[p.id], 0);
+    const ripeCount = simView.plots.filter((p) => isRipe(p)).length;
+    const thirstyCount = simView.plots.filter((p) => p.crop && !p.watered && !isRipe(p)).length;
+    const hasEmptyPlot = simView.plots.some((p) => !p.crop);
+    const phaseName =
+      phase === "build" ? "Morning — build" : phase === "open" ? "Open — serve customers" : "Night";
+
+    const renderTool = (entry: (typeof TOOLS)[number]) => {
+      const selected = tool === entry.id;
+      const isDanger = entry.id === "bulldoze";
+      const afford = view.cash >= entry.cost;
+      const small =
+        entry.id === "house"
+          ? "homes · road = earning"
+          : entry.id === "shop"
+            ? "jobs · road = earning"
+            : entry.id === "park"
+              ? "+happiness"
+              : entry.id === "road"
+                ? "connects buildings"
+                : entry.id === "garden"
+                  ? "pizza plots"
+                  : entry.id === "pond"
+                    ? "fishing spot"
+                    : entry.id === "depot"
+                      ? "deliveries"
+                      : entry.id === "plaza"
+                        ? "+happiness"
+                        : entry.id === "factory"
+                          ? "big income"
+                          : "clear tile";
+      return (
+        <button
+          key={entry.id}
+          className={[
+            styles.tool,
+            selected ? styles.toolSelected : "",
+            isDanger ? styles.toolDanger : "",
+            afford ? "" : styles.toolLocked,
+          ].join(" ")}
+          type="button"
+          disabled={phase !== "build"}
+          onClick={() => pickTool(entry.id)}
+        >
+          <span>{entry.name}</span>
+          <span className={styles.toolSmall}>
+            ${entry.cost} · {small}
+          </span>
+        </button>
+      );
+    };
+
+    // One obvious next step. Early returns keep this readable as the day logic.
+    const nextStepFor = () => {
+      if (phase === "open") {
+        return {
+          title: "Town is open",
+          text: "Click a customer's button below before their patience runs out. Fast service = tips + ★ Rating.",
+        };
+      }
+      if (phase !== "build") {
+        return { title: "Night", text: "The town settles — rent and bills are added up in the recap." };
+      }
+      if (roadCount === 0) {
+        return {
+          title: "Start here",
+          text: "Pick Road ($4) below, then click a front-row tile. Houses and Shops touching a road earn at night.",
+        };
+      }
+      if (houseCount === 0) {
+        return {
+          title: "Next",
+          text: "Build a House ($12) touching that road — it brings citizens who pay rent at night.",
+        };
+      }
+      if (earningHouses === 0) {
+        return {
+          title: "Nothing earned yet",
+          text: "Houses and Shops only earn at night when a road touches them. Lay a road next to your house.",
+        };
+      }
+      if (shopCount === 0) {
+        return {
+          title: "Next",
+          text: "Build a Shop ($20) touching a road. Once it exists, a Shop card appears here to buy stock.",
+        };
+      }
+      if (stockTotal === 0) {
+        return {
+          title: "Stock up",
+          text: "Your Shop is empty. Buy a pack in the Shop card (Apples $5 is cheapest), keep prices fair, then press Open town.",
+        };
+      }
+      if (gardenCount > 0 && ripeCount > 0) {
+        return {
+          title: "Harvest time",
+          text: `${ripeCount} crop${ripeCount === 1 ? "" : "s"} ready — Harvest into the pantry (floating buttons over the board, or the Kitchen card).`,
+        };
+      }
+      if (gardenCount > 0 && thirstyCount > 0) {
+        return {
+          title: "Water your crops",
+          text: "Tap Water on thirsty plots — unwatered plants dry out and die after 2 nights.",
+        };
+      }
+      if (gardenCount > 0 && hasEmptyPlot) {
+        return {
+          title: "Empty plot",
+          text: "Click an empty plot in the Kitchen card, then Plant. Remember to water after planting.",
+        };
+      }
+      if (tool === "bulldoze") {
+        return { title: "Bulldoze", text: "Click a built tile to clear it for $2." };
+      }
+      return {
+        title: "Ready when you are",
+        text: "Keep building, or press Open town. Tonight's bills are shown above — make sure rent + upkeep are covered.",
+      };
+    };
+    const nextStep = nextStepFor();
 
     setHud(
       <div className={styles.hud}>
-        <div className="game-hud">
-          <div className="game-hud-score">{toScore(view.score)}</div>
-          {bestForMode > 0 && <div className="game-hud-best">{toScore(bestForMode)}</div>}
+        <div className={styles.topBar}>
+          <div className={styles.dayPill}>
+            <div className={styles.dayLabel}>
+              {dayLabel} · {modeLabel}
+            </div>
+            <div className={styles.phaseLabel}>{phaseName}</div>
+            <div className={styles.cashLabel}>${toScore(view.cash)} cash</div>
+            <div className={styles.scoreLabel}>
+              Score {toScore(view.score)}
+              {bestForMode > 0 ? <span className={styles.scoreBest}> · Best {toScore(bestForMode)}</span> : null}
+            </div>
+          </div>
+          <div className={styles.goalCard}>
+            <div className={styles.goalTitle}>
+              Level {cfg.level}: {cfg.name}
+            </div>
+            <div className={styles.goalText}>
+              {cfg.goal} — you have ${toScore(view.cash)} · {district.name}
+            </div>
+            <div className={styles.goalDanger}>Below $0 after tonight’s bills = bankrupt</div>
+          </div>
         </div>
-        <div className={styles.day}>
-          {dayLabel} · {modeLabel}
-        </div>
-        <div className={styles.cash}>${toScore(view.cash)}</div>
-        <div className={styles.rep}>
-          Population {toScore(view.population)} · Jobs {toScore(report.jobs)} · Happiness{" "}
-          {toScore(view.happiness)}% · Reputation {toScore(simView.rep)}
+        <div className={styles.statsStrip}>
+          Population {toScore(view.population)} · Jobs {toScore(report.jobs)} · Happy {toScore(view.happiness)}% · ★ Rating{" "}
+          {toScore(simView.rep)} (more rating = more customers & tips)
           <br />
-          Tonight: earn ~${toScore(report.income)} · upkeep ${toScore(report.upkeep + rent)}
+          Tonight: +${toScore(report.income)} rent/tax − ${toScore(report.upkeep + rent)} upkeep & city bills
           {phase === "open" && openLines ? (
             <>
               <br />
-              Open {openLines.timeLeft}s · shoppers {openLines.shoppers} · diners {openLines.diners}
+              Open {openLines.timeLeft}s left · shoppers {openLines.shoppers} · diners {openLines.diners}
               {openLines.vans > 0 ? <> · vans {openLines.vans}</> : null}
-              {openLines.pendingBag ? <> · bag {openLines.pendingBag}</> : null}
+              {openLines.pendingBag ? <> · next bag {openLines.pendingBag}</> : null}
             </>
           ) : null}
         </div>
-        <div className={styles.tip}>{tip}</div>
-        <div className={styles.levelGoal}>
-          Level {cfg.level}: {cfg.name}
-          <br />
-          {cfg.goal} · {district.name}
+        <div className={styles.nextStep}>
+          <span className={styles.nextStepTitle}>{nextStep.title} — </span>
+          {nextStep.text}
         </div>
 
         <div className={styles.toolbar} onMouseDown={(event) => event.preventDefault()}>
-          {TOOLS.map((entry) => {
-            const selected = tool === entry.id;
-            const isDanger = entry.id === "bulldoze";
-            const name = entry.name;
-            const cost = entry.cost;
-            const small =
-              entry.id === "house"
-                ? "Homes · road = earning"
-                : entry.id === "shop"
-                  ? "Jobs · road = earning"
-                  : entry.id === "park"
-                    ? "+happiness"
-                    : entry.id === "road"
-                      ? "connects buildings"
-                      : entry.id === "garden"
-                        ? "food plots"
-                        : entry.id === "pond"
-                          ? "fishing spot"
-                          : entry.id === "depot"
-                            ? "deliveries"
-                            : entry.id === "plaza"
-                              ? "+happiness"
-                              : entry.id === "factory"
-                                ? "big income"
-                                : "clear tile";
-            return (
-              <button
-                key={entry.id}
-                className={[
-                  styles.tool,
-                  selected ? styles.toolSelected : "",
-                  isDanger ? styles.toolDanger : "",
-                ].join(" ")}
-                type="button"
-                disabled={phase !== "build"}
-                onClick={() => pickTool(entry.id)}
-              >
-                <span>{name}</span>
-                <span className={styles.toolSmall}>
-                  ${cost} · {small}
-                </span>
+          {phase === "build" ? (
+            <>
+              <div className={styles.toolGroup}>
+                <div className={styles.groupLabel}>Town</div>
+                {TOOLS.filter((e) => e.id === "road" || e.id === "house" || e.id === "shop" || e.id === "park").map(renderTool)}
+              </div>
+              <div className={styles.toolGroup}>
+                <div className={styles.groupLabel}>Earn</div>
+                {TOOLS.filter((e) => e.id === "garden" || e.id === "pond" || e.id === "depot" || e.id === "factory").map(renderTool)}
+              </div>
+              <div className={styles.toolGroup}>
+                <div className={styles.groupLabel}>Extras</div>
+                {TOOLS.filter((e) => e.id === "plaza").map(renderTool)}
+                {TOOLS.filter((e) => e.id === "bulldoze").map(renderTool)}
+              </div>
+              <button className={styles.endDay} type="button" onClick={openDay}>
+                Open town ▶
               </button>
-            );
-          })}
-          <button
-            className={styles.endDay}
-            type="button"
-            disabled={phase !== "build"}
-            onClick={openDay}
-          >
-            Open Day
-          </button>
-          <button
-            className={styles.endDay}
-            type="button"
-            disabled={phase !== "open"}
-            onClick={closeDay}
-          >
-            Close Day
-          </button>
+            </>
+          ) : null}
+          {phase === "open" ? (
+            <button className={styles.endDay} type="button" onClick={closeDay}>
+              Close &amp; pay bills
+            </button>
+          ) : null}
         </div>
 
         <div className={styles.simDesk}>
-          <div className={styles.simCard}>
-            <div className={styles.simTitle}>Shop ×{shopCount} — stock & prices</div>
-            {PRODUCTS.map((product) => (
-              <div key={product.id} className={styles.simRow}>
-                <span className={styles.simDot} style={{ background: product.color }} />
-                <span className={styles.simName}>{product.name}</span>
-                <span className={styles.simVal}>×{simView.stock[product.id]}</span>
-                <span className={styles.simVal}>${simView.prices[product.id]}</span>
+          {phase === "build" && shopCount === 0 && gardenCount === 0 && pondCount === 0 && depotCount === 0 ? (
+            <div className={styles.simCard}>
+              <div className={styles.simTitle}>Morning checklist — no businesses built yet</div>
+              <div className={styles.simHint}>
+                1. Road ($4) on a front-row tile → 2. House ($12) touching it → 3. Shop ($20) touching a road. Then this dock
+                shows a Shop card to buy stock. Garden / Pond / Depot cards appear once you build those tiles.
+              </div>
+            </div>
+          ) : null}
+
+          {shopCount > 0 ? (
+            <div className={styles.simCard}>
+              <div className={styles.simTitle}>
+                Shop ×{shopCount} — stock &amp; prices{" "}
+                <span style={{ fontWeight: 600, color: "#789" }}>(buy packs in the morning; shoppers buy during Open)</span>
+              </div>
+              {PRODUCTS.map((product) => {
+                const unlocked = shopUnlocked(product, view.day);
+                return (
+                  <div key={product.id} className={styles.simRow}>
+                    <span className={styles.simDot} style={{ background: product.color }} />
+                    <span className={styles.simName}>{product.name}</span>
+                    <span className={styles.simVal}>×{simView.stock[product.id]}</span>
+                    <span className={styles.simVal}>${simView.prices[product.id]}</span>
+                    {unlocked ? (
+                      <button
+                        className={styles.miniBtn}
+                        type="button"
+                        disabled={phase !== "build"}
+                        onClick={() => buyPack(product.id)}
+                      >
+                        Buy pack (${product.packSize}) ${product.packCost}
+                      </button>
+                    ) : (
+                      <span className={styles.simVal}>Day {product.unlockDay}</span>
+                    )}
+                    <button
+                      className={styles.miniBtn}
+                      type="button"
+                      disabled={phase !== "build"}
+                      onClick={() => bumpPrice(product.id, -1)}
+                      aria-label={`Lower ${product.name} price`}
+                    >
+                      −
+                    </button>
+                    <button
+                      className={styles.miniBtn}
+                      type="button"
+                      disabled={phase !== "build"}
+                      onClick={() => bumpPrice(product.id, 1)}
+                      aria-label={`Raise ${product.name} price`}
+                    >
+                      +
+                    </button>
+                  </div>
+                );
+              })}
+              <div className={styles.simHint}>
+                Price above what a shopper will pay and they walk away. Bread &amp; milk spoil overnight.
+              </div>
+            </div>
+          ) : null}
+
+          {gardenCount > 0 ? (
+            <div className={styles.simCard}>
+              <div className={styles.simTitle}>
+                Kitchen ×{gardenCount} — pantry: tomato {simView.pantry.tomato} · basil {simView.pantry.basil} · pepper{" "}
+                {simView.pantry.pepper}
+              </div>
+              <div className={styles.simRowWrap}>
+                {simView.plots.map((plot, index) => (
+                  <span
+                    key={index}
+                    className={[styles.plotChip, plot.crop ? "" : styles.plotChipEmpty].join(" ")}
+                    style={plantPlotIdx === index && !plot.crop ? { outline: "2px solid #0099ff" } : undefined}
+                  >
+                    {plot.crop ? `${cropById(plot.crop).name} ${plot.age}d${plot.watered ? " 💧" : ""}` : `📍 Plot ${index + 1} · empty`}
+                    {plot.crop && !plot.watered ? (
+                      <button className={styles.miniBtn} type="button" disabled={phase !== "build"} onClick={() => waterPlot(index)}>
+                        Water
+                      </button>
+                    ) : null}
+                    {plot.crop && isRipe(plot) ? (
+                      <button className={styles.miniBtn} type="button" disabled={phase !== "build"} onClick={() => harvestPlot(index)}>
+                        Harvest
+                      </button>
+                    ) : null}
+                    {!plot.crop ? (
+                      <button
+                        className={styles.miniBtn}
+                        type="button"
+                        disabled={phase !== "build"}
+                        onClick={() => setPlantPlotIdx(index)}
+                      >
+                        {plantPlotIdx === index ? "Selected" : "Select"}
+                      </button>
+                    ) : null}
+                  </span>
+                ))}
+              </div>
+              <div className={styles.simRowWrap} style={{ marginTop: 6 }}>
+                <span className={styles.simHint} style={{ marginTop: 0 }}>
+                  Plant into {simView.plots[plantPlotIdx]?.crop ? "— pick an empty plot first" : `plot ${plantPlotIdx + 1}`}:{" "}
+                </span>
+                {CROPS.map((crop) => (
+                  <button
+                    key={crop.id}
+                    className={styles.miniBtn}
+                    type="button"
+                    disabled={phase !== "build" || !!simView.plots[plantPlotIdx]?.crop}
+                    onClick={() => plantPlot(plantPlotIdx, crop.id)}
+                  >
+                    Plant {crop.name} ${crop.seedCost}
+                  </button>
+                ))}
                 <button
                   className={styles.miniBtn}
                   type="button"
-                  disabled={phase !== "build" || !shopUnlocked(product, view.day)}
-                  onClick={() => buyPack(product.id)}
+                  disabled={phase !== "build" || simView.ovenSlots >= BIG_OVEN_SLOTS}
+                  onClick={buyBigOven}
                 >
-                  Buy pack ${product.packCost}
-                </button>
-                <button
-                  className={styles.miniBtn}
-                  type="button"
-                  disabled={phase !== "build"}
-                  onClick={() => bumpPrice(product.id, -1)}
-                >
-                  −
-                </button>
-                <button
-                  className={styles.miniBtn}
-                  type="button"
-                  disabled={phase !== "build"}
-                  onClick={() => bumpPrice(product.id, 1)}
-                >
-                  +
+                  {simView.ovenSlots >= BIG_OVEN_SLOTS ? "Big oven installed" : `Big oven $${BIG_OVEN_COST}`}
                 </button>
               </div>
-            ))}
-          </div>
-
-          <div className={styles.simCard}>
-            <div className={styles.simTitle}>
-              Kitchen ×{gardenCount} — pantry tomato {simView.pantry.tomato} · basil {simView.pantry.basil} · pepper {simView.pantry.pepper}
+              <div className={styles.simHint}>
+                {PIZZAS.map((p) => `${p.name} $${p.price}`).join(" · ")} — during Open, tap a diner to start baking, tap again when
+                ready to serve.
+              </div>
             </div>
-            <div className={styles.simRowWrap}>
-              {simView.plots.map((plot, index) => (
-                <span key={index} className={styles.plotChip}>
-                  {plot.crop ? `${cropById(plot.crop).name} ${plot.age}d${plot.watered ? " 💧" : ""}` : "empty"}
-                  {plot.crop && !plot.watered ? (
-                    <button className={styles.miniBtn} type="button" disabled={phase !== "build"} onClick={() => waterPlot(index)}>
-                      Water
-                    </button>
-                  ) : null}
-                  {plot.crop && isRipe(plot) ? (
-                    <button className={styles.miniBtn} type="button" disabled={phase !== "build"} onClick={() => harvestPlot(index)}>
-                      Harvest
-                    </button>
-                  ) : null}
-                </span>
-              ))}
-            </div>
-            <div className={styles.simRowWrap}>
-              {CROPS.map((crop) => (
-                <button
-                  key={crop.id}
-                  className={styles.miniBtn}
-                  type="button"
-                  disabled={phase !== "build"}
-                  onClick={() => plantPlot(0, crop.id)}
-                >
-                  Plant {crop.name} ${crop.seedCost}
-                </button>
-              ))}
-              <button
-                className={styles.miniBtn}
-                type="button"
-                disabled={phase !== "build" || simView.ovenSlots >= BIG_OVEN_SLOTS}
-                onClick={buyBigOven}
-              >
-                Big oven ${BIG_OVEN_COST}
-              </button>
-            </div>
-            <div className={styles.simHint}>
-              {PIZZAS.map((p) => `${p.name} $${p.price}`).join(" · ")} — tap a diner to start baking, tap again when ready to serve.
-            </div>
-          </div>
+          ) : null}
 
           {depotCount > 0 && (
             <div className={styles.simCard}>
@@ -1779,7 +1947,7 @@ export function MetroGreensGame() {
 
           {phase === "open" && (
             <div className={styles.simCard}>
-              <div className={styles.simTitle}>Serving — shoppers & diners</div>
+              <div className={styles.simTitle}>Customers — click to serve before patience runs out</div>
               <div className={styles.simRowWrap}>
                 {shoppers.current.map((shopper) => (
                   <button
@@ -1788,7 +1956,8 @@ export function MetroGreensGame() {
                     type="button"
                     onClick={() => serveShopper(shopper.id)}
                   >
-                    {productById(shopper.want).name} ${simView.prices[shopper.want]} (pays ${shopper.pay})
+                    {productById(shopper.want).name} — sell ${simView.prices[shopper.want]} (pays up to ${shopper.pay}) ·{" "}
+                    {Math.ceil(shopper.patience)}s
                   </button>
                 ))}
                 {diners.current.map((diner) => (
@@ -1798,22 +1967,26 @@ export function MetroGreensGame() {
                     type="button"
                     onClick={() => serveDiner(diner.id)}
                   >
-                    {pizzaById(diner.order).name} (${Math.ceil(diner.patience)}s)
+                    {pizzaById(diner.order).name} — tap to bake · {Math.ceil(diner.patience)}s left
                   </button>
                 ))}
                 {orders.current.map((order) => (
                   <button
                     key={order.dinerId}
-                    className={styles.miniBtn}
+                    className={[styles.miniBtn, order.stage === "ready" ? styles.miniBtnReady : ""].join(" ")}
                     type="button"
                     disabled={order.stage !== "ready"}
                     onClick={() => claimOrder(order.dinerId)}
                   >
-                    {order.stage === "ready" ? `Serve ${pizzaById(order.pizza).name}` : `Baking ${pizzaById(order.pizza).name}…`}
+                    {order.stage === "ready"
+                      ? `✅ Serve ${pizzaById(order.pizza).name} +$${pizzaById(order.pizza).price + tipFor(KITCHEN_PAT)}`
+                      : `Baking ${pizzaById(order.pizza).name}…`}
                   </button>
                 ))}
                 {shoppers.current.length === 0 && diners.current.length === 0 && orders.current.length === 0 ? (
-                  <span className={styles.simHint}>Customers arriving…</span>
+                  <span className={styles.simHint}>
+                    Customers arriving… (the people walking on the board are just townsfolk — customers are these buttons.)
+                  </span>
                 ) : null}
               </div>
             </div>
@@ -1823,6 +1996,126 @@ export function MetroGreensGame() {
         <button className={styles.newGame} type="button" onClick={abandonRun}>
           New town
         </button>
+
+        <button
+          className={styles.helpBtn}
+          type="button"
+          aria-label="How to play"
+          onClick={() => setShowHelp(true)}
+        >
+          ?
+        </button>
+
+        {showHelp ? (
+          <div className={styles.helpOverlay} onClick={() => setShowHelp(false)}>
+            <div className={styles.helpCard} onClick={(event) => event.stopPropagation()}>
+              <h2 className={styles.helpTitle}>How to play Metro Greens</h2>
+              <p className={styles.helpSub}>
+                Build a tiny town each morning, serve its customers by day, and pay the bills at night. Survive the run and
+                hit each level’s cash goal.
+              </p>
+
+              <h3 className={styles.helpH}>Each day has 3 steps</h3>
+              <ol className={styles.helpSteps}>
+                <li>
+                  <strong>Morning — build.</strong> Pick a tool below, click a <strong>front-row</strong> tile. Stock the Shop,
+                  plant &amp; water crops. The <strong>back 3 rows are locked</strong> all game (greyed) — build up front.
+                </li>
+                <li>
+                  <strong>Open town (45 seconds).</strong> Customers appear as <strong>buttons in the dock below</strong> — click
+                  them to sell / bake / serve before their patience runs out. The people walking on the board are just townsfolk,
+                  not customers. Fast service earns tips and ★ Rating.
+                </li>
+                <li>
+                  <strong>Night.</strong> Earnings land, then rent/tax + upkeep + city bills are paid. Below $0 = bankrupt, run
+                  over.
+                </li>
+              </ol>
+
+              <h3 className={styles.helpH}>Money in / money out</h3>
+              <div className={styles.helpBody}>
+                <strong>In:</strong> night rent from road-served Houses/Shops (+50% near a road, +50% more next to a Park/Plaza);
+                shop sales, pizza sales + tips, van deliveries, fish sales during Open.
+                <br />
+                <strong>Out:</strong> building costs upfront; every night each building’s upkeep + city bills (rent rises each
+                day). Level goals: hold the cash shown top-right at closing (Level 1: $80) to clear the level.
+              </div>
+
+              <h3 className={styles.helpH}>Buildings</h3>
+              <table className={styles.helpTable}>
+                <thead>
+                  <tr>
+                    <th>Building</th>
+                    <th>Cost</th>
+                    <th>What it does</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Road</td>
+                    <td>$4</td>
+                    <td>Neighbours earn at night. Lay roads first.</td>
+                  </tr>
+                  <tr>
+                    <td>House</td>
+                    <td>$12</td>
+                    <td>Houses 3 citizens; rent at night if beside a road.</td>
+                  </tr>
+                  <tr>
+                    <td>Shop</td>
+                    <td>$20</td>
+                    <td>4 jobs; night rent + you stock it and serve shoppers during Open.</td>
+                  </tr>
+                  <tr>
+                    <td>Park</td>
+                    <td>$8</td>
+                    <td>+happiness; neighbours earn +50% more.</td>
+                  </tr>
+                  <tr>
+                    <td>Garden</td>
+                    <td>$16</td>
+                    <td>6 plots → pantry → pizzas during Open. Water crops or they dry out in 2 nights.</td>
+                  </tr>
+                  <tr>
+                    <td>Pond</td>
+                    <td>$18</td>
+                    <td>Fishing mini-game during Open: hold Cast, release, wait for the nibble, Hold to reel — ease off in surges. Space/Enter works too.</td>
+                  </tr>
+                  <tr>
+                    <td>Depot</td>
+                    <td>$24</td>
+                    <td>During Open, type each van’s bag code shown in the Depot card to dispatch it for cash.</td>
+                  </tr>
+                  <tr>
+                    <td>Plaza</td>
+                    <td>$14</td>
+                    <td>+5 happiness; neighbours earn +50% more (like a Park).</td>
+                  </tr>
+                  <tr>
+                    <td>Factory</td>
+                    <td>$30</td>
+                    <td>Big night income if beside a road; −1 happiness.</td>
+                  </tr>
+                  <tr>
+                    <td>Bulldoze</td>
+                    <td>$2</td>
+                    <td>Clear a tile.</td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <h3 className={styles.helpH}>Watch out</h3>
+              <div className={styles.helpBody}>
+                Bread &amp; milk spoil overnight — buy only what you’ll sell. Prices too high = shoppers refuse. Candy unlocks
+                Day 2, Milk Day 3, Soap Day 4. Score = cash on hand + everything you’ve earned all run.
+              </div>
+
+              <button className={styles.helpClose} type="button" onClick={() => setShowHelp(false)}>
+                Got it — back to town
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
     );
     return () => setHud(null);
@@ -1864,6 +2157,7 @@ export function MetroGreensGame() {
         )}
 
       {hover && phase === "build" && <HoverTile x={hover.x} z={hover.z} />}
+      {phase === "build" ? <LockedRows lock={BACK_ROW_LOCK} /> : null}
 
       {crowd.map((citizen) => (
         <Citizen
@@ -1897,11 +2191,19 @@ export function MetroGreensGame() {
         </group>
       ) : null}
 
-      {/* Slice 2: garden helper buttons float over the board (plant/water/harvest). */}
+      {/* Slice 2: garden helper buttons float over the board (water/harvest).
+          Anchored to the first Garden tile in the *view* grid (state, not refs)
+          so buttons sit on the garden you built. */}
       {phase === "build" &&
         countTiles(view.grid, "garden") > 0 &&
         simView.plots.map((plot, index) => {
-          const [wx, wz] = toWorld(index % GRID, GRID - 1 - Math.floor(index / GRID));
+          const gardenTile = view.grid
+            .flatMap((row, gz) => row.map((kind, gx) => (kind === "garden" ? { x: gx, z: gz } : null)))
+            .find((spot): spot is { x: number; z: number } => spot !== null);
+          const gardenWorld = gardenTile ? toWorld(gardenTile.x, gardenTile.z) : null;
+          const [wx, wz] = gardenWorld
+            ? [gardenWorld[0] + ((index % 3) - 1) * 0.35, gardenWorld[1] + (Math.floor(index / 3) - 0.5) * 0.35]
+            : toWorld(index % GRID, GRID - 1 - Math.floor(index / GRID));
           if (plot.crop && isRipe(plot)) {
             return (
               <group key={`plot-${index}`} position={[wx, 1.05, wz]}>
@@ -1970,16 +2272,6 @@ export function MetroGreensGame() {
             onClick={handleStart}
           >
             Play
-          </Text>
-          <Text
-            color="#123"
-            fontSize={0.22}
-            position={[1.9, 0.85, 3.4]}
-            rotation={[0, 0, 0]}
-            anchorX="center"
-            onClick={handleStart}
-          >
-            Click the BLUE Button to Play
           </Text>
           <Text
             color="#123"

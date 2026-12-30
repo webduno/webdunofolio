@@ -141,7 +141,7 @@ const SHRIMP_BODY: { radius: number; position: [number, number, number]; color: 
   { radius: 0.055, position: [0.145, 0.064, -0.02], color: "#ff7a33" },
 ];
 
-function FridgeShrimp({ position }: { position: [number, number, number] }) {
+export function FridgeShrimp({ position }: { position: [number, number, number] }) {
   return (
     <group position={position}>
       {SHRIMP_BODY.map((part, index) => (
@@ -186,7 +186,7 @@ const SPARK_POINTS: [number, number, number][] = [
   [-0.02, 0.075, 0.095],
 ];
 
-function FridgeSpark({
+export function FridgeSpark({
   type,
   position,
   spin,
@@ -233,7 +233,7 @@ function mixRgb(from: [number, number, number], to: [number, number, number], t:
   return `rgb(${Math.round(lerp(from[0], to[0], u))}, ${Math.round(lerp(from[1], to[1], u))}, ${Math.round(lerp(from[2], to[2], u))})`;
 }
 
-function IceMaker({
+export function IceMaker({
   heat,
   freezeProgress,
   freezing,

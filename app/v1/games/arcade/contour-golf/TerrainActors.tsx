@@ -15,12 +15,14 @@ import {
 import { SolidBox } from "@/components/v1/SolidBox";
 import {
   sampleField,
+  stepBall,
   vertexXZ,
+  type Ball,
   type HeightField,
   type SurfaceKind,
 } from "./terrainField";
 
-const AIM_DOTS = 10;
+const AIM_DOTS = 24;
 
 export type Aim = { active: boolean; dirX: number; dirZ: number; power: number };
 
@@ -28,7 +30,7 @@ export type Aim = { active: boolean; dirX: number; dirZ: number; power: number }
 export function SceneTheme({ field }: { field: HeightField }) {
   useFrame(({ scene }) => {
     scene.background = new Color(field.def.background);
-    scene.fog = new Fog(field.def.fog, 30, 70);
+    scene.fog = new Fog(field.def.fog, 70, 160);
   });
   return null;
 }
@@ -167,14 +169,25 @@ export function AimDots({
     const { active, dirX, dirZ, power } = aim.current;
     holder.visible = active && power > 0.02;
     if (!holder.visible) return;
-    const length = 0.4 + power * 3.2;
-    dots.current.forEach((dot, index) => {
-      if (!dot) return;
-      const t = ((index + 1) / AIM_DOTS) * length;
-      const x = ball.current.x + dirX * t;
-      const z = ball.current.z + dirZ * t;
-      dot.position.set(x, sampleField(field, x, z).height + 0.1, z);
-    });
+    // Roll the shot out with the real physics so the preview bends over
+    // slopes and stops in hazards exactly as the putt will.
+    const speed = power * 26;
+    const sim: Ball = { x: ball.current.x, z: ball.current.z, vx: dirX * speed, vz: dirZ * speed, moving: true, sunk: false };
+    const step = 1 / 60;
+    let dotIndex = 0;
+    for (let i = 0; i < AIM_DOTS * 16 && dotIndex < AIM_DOTS; i += 1) {
+      const outcome = stepBall(field, sim, step);
+      if (outcome !== "rolling") break;
+      if (i % 4 !== 0) continue;
+      const dot = dots.current[dotIndex];
+      if (!dot) break;
+      dot.position.set(sim.x, sampleField(field, sim.x, sim.z).height + 0.1, sim.z);
+      dotIndex += 1;
+    }
+    for (; dotIndex < AIM_DOTS; dotIndex += 1) {
+      const dot = dots.current[dotIndex];
+      if (dot) dot.position.set(sim.x, sampleField(field, sim.x, sim.z).height + 0.1, sim.z);
+    }
   });
 
   return (

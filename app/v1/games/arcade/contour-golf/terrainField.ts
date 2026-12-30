@@ -21,6 +21,8 @@ export type TerrainDef = {
   amp: number;
   // Flat apron around the cup so putts can actually drop.
   cupFlatRadius: number;
+  // Half-width of the mown corridor that follows the hole's bend.
+  fairwayHalf: number;
   // Theme colors.
   fairway: string;
   rough: string;
@@ -94,35 +96,84 @@ export function vertexXZ(def: TerrainDef, ix: number, iz: number) {
   };
 }
 
-const SURFACE_BY_HEIGHT: { max: number; kind: SurfaceKind }[] = [
-  { max: -0.55, kind: "water" },
-  { max: 0.28, kind: "sand" },
-  { max: 1.15, kind: "fairway" },
-];
-
-export function surfaceForHeight(height: number): SurfaceKind {
-  for (const band of SURFACE_BY_HEIGHT) {
-    if (height <= band.max) return band.kind;
-  }
-  return "rough";
+// Surface is decided by where a vertex sits (corridor / hazard / rim), not by
+// height alone: the old height bands painted every low hollow sand and water,
+// crusting the fairway with ponds the ball kept splashing into.
+export function surfaceForPlacement(
+  offFairway: number,
+  rim: number,
+  hazard: number,
+): SurfaceKind {
+  if (hazard >= 0.55) return "water";
+  if (hazard >= 0.35) return "sand";
+  if (offFairway > 0.75) return "rough";
+  return "fairway";
 }
 
-// Builds one playable hole. The tee and cup sit on flattened pads; the fairway
-// is the rectangle; outside it the heightfield rises into rim hills (the rough).
+// Centerline of the hole: a gentle S-bend (two sine components) the fairway
+// follows from tee to green. v runs 0 at the tee end to 1 at the cup end.
+function centerlineX(def: TerrainDef, bendA: number, bendB: number, phaseB: number, v: number) {
+  const taper = Math.sin(Math.PI * Math.min(1, Math.max(0, v)));
+  return def.cx + (bendA * Math.sin(v * Math.PI * 1.35 + 0.4) + bendB * taper * Math.sin(v * Math.PI * 2.6 + phaseB)) * taper;
+}
+
+// Builds one playable hole. A mown corridor follows a meandering centerline
+// from tee to cup; outside it the land stays rough, the rectangle's rim rises
+// into hills, and a few authored lakes/bunkers sit off the line of play.
 export function buildTerrain(def: TerrainDef, seed: number, par: number): HeightField {
   const rand = mulberry32(seed);
   const { cols, rows, d } = def;
   const heights = new Float32Array((cols + 1) * (rows + 1));
   const surfaces: SurfaceKind[] = new Array(heights.length).fill("fairway");
 
-  const tee = { x: def.cx, z: def.cz - d / 2 + 2.2 };
-  const cup = { x: def.cx, z: def.cz + d / 2 - 2.2 };
-  const padR = 1.7;
+  const tee = { x: def.cx, z: def.cz - d / 2 + 3.2 };
+  const cup = { x: def.cx, z: def.cz + d / 2 - 3.2 };
+  const padR = 2.4;
   const cupFlatR = def.cupFlatRadius;
+  const fairwayHalf = def.fairwayHalf;
 
-  // Two noise octaves: broad hills + finer detail.
+  // The centerline passes through both ends, so offsets use fractions of d.
+  const bendA = (rand() * 2 - 1) * (0.22 * d);
+  const bendB = (rand() * 2 - 1) * (0.13 * d);
+  const phaseB = rand() * Math.PI * 2;
+  const centerX = (v: number) => centerlineX(def, bendA, bendB, phaseB, v);
+
+  // Three noise octaves: landform, detail, and a micro layer for facet texture.
   const broad = makeNoise(rand, 4, 10);
   const fine = makeNoise(rand, 10, 18);
+  const micro = makeNoise(rand, 22, 36);
+
+  // Authored hazards, kept off the corridor so a sane line never crosses them.
+  type Hazard = { x: number; z: number; rx: number; rz: number; kind: "water" | "sand" };
+  const hazards: Hazard[] = [];
+  const addHazard = (kind: "water" | "sand", vCenter: number, side: number, rx: number, rz: number) => {
+    const z = def.cz - d / 2 + vCenter * d;
+    const x = Math.min(
+      def.cx + def.w / 2 - rx - 1.2,
+      Math.max(def.cx - def.w / 2 + rx + 1.2, centerX(vCenter) + side * (fairwayHalf + rx + 3.5 + rand() * 2)),
+    );
+    hazards.push({ x, z, rx, rz, kind });
+  };
+  const hazardCount = 3 + Math.floor(rand() * 2);
+  for (let i = 0; i < hazardCount; i += 1) {
+    addHazard(i % 2 === 0 ? "water" : "sand", 0.22 + i * 0.19 + rand() * 0.06, i % 2 === 0 ? 1 : -1, 3 + rand() * 2, 4 + rand() * 3);
+  }
+  // A sand guard for the green, set beside (never on) the apron.
+  addHazard("sand", 0.9, rand() > 0.5 ? 1 : -1, 3 + rand() * 1.5, 2.5 + rand() * 1.5);
+
+  const hazardAt = (x: number, z: number) => {
+    let best = 0;
+    let kind: Hazard["kind"] | null = null;
+    for (const hz of hazards) {
+      const e = Math.hypot((x - hz.x) / hz.rx, (z - hz.z) / hz.rz);
+      const level = 1 - e;
+      if (level > best) {
+        best = level;
+        kind = hz.kind;
+      }
+    }
+    return { level: best, kind };
+  };
 
   for (let iz = 0; iz <= rows; iz += 1) {
     for (let ix = 0; ix <= cols; ix += 1) {
@@ -132,11 +183,27 @@ export function buildTerrain(def: TerrainDef, seed: number, par: number): Height
       const distEdge = Math.min(ix, cols - ix, iz, rows - iz);
       const rim = smoothstep(0, 3.2, distEdge); // 0 at edge -> 1 inside
 
-      let h = (broad(u, v) * 0.75 + fine(u, v) * 0.35) * def.amp * rim;
-      // Rim hills: the border climbs so stray balls stay in play.
-      h += (1 - rim) * 2.4;
+      // Distance to the corridor, normalized: <1 inside the mown fairway.
+      const offFairway = Math.abs(x - centerX(v)) / fairwayHalf;
+      const corridor = smoothstep(0.85, 0.45, offFairway); // 1 on fairway -> 0 in rough
 
-      // Flatten pads at tee and cup (cup pad is smaller: just the putting apron).
+      // Landform: broad hills everywhere, damped on the fairway (gentle rolls
+      // the ball can read), plus a slight downhill tilt toward the cup.
+      let land = broad(u, v) * 0.75 + fine(u, v) * 0.25;
+      let h = land * def.amp * (0.3 + 0.7 * (1 - corridor));
+      h += micro(u, v) * 0.14 * def.amp * (1 - corridor * 0.6);
+      h += (0.5 - v) * 0.9;
+      // Rim hills: the border climbs so stray balls stay in play.
+      h += rim * (1 - rim) * 3.2 + (1 - rim) * 2.4;
+
+      // Hazards carve basins (water sinks, sand dips) with a matched rim.
+      const { level, kind } = hazardAt(x, z);
+      if (level > 0) {
+        const basin = kind === "water" ? -1.5 : -0.7;
+        h += basin * smoothstep(0, 0.65, level) + 0.35 * Math.max(0, level - 0.65) * (kind === "water" ? 2.2 : 1.4);
+      }
+
+      // Ease the land toward flat inside the corridor pads (tee / green).
       const dTee = Math.hypot(x - tee.x, z - tee.z);
       const dCup = Math.hypot(x - cup.x, z - cup.z);
       h *= smoothstep(padR * 0.45, padR, dTee);
@@ -144,20 +211,40 @@ export function buildTerrain(def: TerrainDef, seed: number, par: number): Height
 
       const index = iz * (cols + 1) + ix;
       heights[index] = h;
-      surfaces[index] = surfaceForHeight(h);
+      surfaces[index] = surfaceForPlacement(offFairway, rim, level);
     }
   }
 
-  // Force the tee pad flat.
-  for (let iz = 0; iz <= rows; iz += 1) {
-    for (let ix = 0; ix <= cols; ix += 1) {
-      const { x, z } = vertexXZ(def, ix, iz);
-      if (Math.hypot(x - tee.x, z - tee.z) <= padR * 0.55) {
-        heights[iz * (cols + 1) + ix] = 0;
-        surfaces[iz * (cols + 1) + ix] = "green";
+  // Blend tee and green areas to a flat pad at their local height (not y=0,
+  // which left the tee sunken on later holes).
+  const flattenPad = (cx: number, cz: number, radius: number, kind: SurfaceKind) => {
+    let sum = 0;
+    let count = 0;
+    for (let iz = 0; iz <= rows; iz += 1) {
+      for (let ix = 0; ix <= cols; ix += 1) {
+        const each = vertexXZ(def, ix, iz);
+        if (Math.hypot(each.x - cx, each.z - cz) <= radius) {
+          sum += heights[iz * (cols + 1) + ix];
+          count += 1;
+        }
       }
     }
-  }
+    if (count === 0) return;
+    const padH = sum / count;
+    for (let iz = 0; iz <= rows; iz += 1) {
+      for (let ix = 0; ix <= cols; ix += 1) {
+        const each = vertexXZ(def, ix, iz);
+        const dist = Math.hypot(each.x - cx, each.z - cz);
+        if (dist > radius * 1.5) continue;
+        const index = iz * (cols + 1) + ix;
+        const t = smoothstep(radius * 0.55, radius * 1.5, dist);
+        heights[index] = heights[index] * t + padH * (1 - t);
+        if (dist <= radius && surfaces[index] !== "water" && surfaces[index] !== "sand") surfaces[index] = kind;
+      }
+    }
+  };
+  flattenPad(tee.x, tee.z, padR * 0.55, "green");
+  flattenPad(cup.x, cup.z, cupFlatR * 0.62, "green");
 
   return { def, cols, rows, heights, surfaces, tee, cup, par, seed };
 }
@@ -317,12 +404,14 @@ export function stepBall(
 
 // The fixed course: six holes, each a seed + par + theme.
 // TerrainDefs share layout; seeds differ so every hole is a fresh landscape.
+// Play areas roughly tripled (12x26 -> 26x64) with finer grids so the larger
+// holes still roll smoothly; amplitude drops as holes grow longer.
 export const TERRAINS: TerrainDef[] = [
   {
     id: "meadow-ridge",
     name: "Meadow Ridge",
     tagline: "Gentle hills, kind slopes",
-    cx: 0, cz: 6, w: 12, d: 26, cols: 24, rows: 44, amp: 1.1, cupFlatRadius: 2.2,
+    cx: 0, cz: 8, w: 26, d: 64, cols: 52, rows: 116, amp: 1.0, cupFlatRadius: 3.4, fairwayHalf: 5,
     fairway: "#7dce82", rough: "#4d9e57", sand: "#e8d2b0", water: "#0099ff",
     wall: "#ff9900", ground: "#eef3f8", background: "#ffffff", fog: "#ffffff",
   },
@@ -330,7 +419,7 @@ export const TERRAINS: TerrainDef[] = [
     id: "dune-bowl",
     name: "Dune Bowl",
     tagline: "Sand basins and rollers",
-    cx: 0, cz: 6, w: 12, d: 26, cols: 24, rows: 44, amp: 1.5, cupFlatRadius: 2.0,
+    cx: 0, cz: 8, w: 26, d: 64, cols: 52, rows: 116, amp: 1.4, cupFlatRadius: 3.1, fairwayHalf: 4.8,
     fairway: "#3ec97e", rough: "#2f8f46", sand: "#fbbf24", water: "#06b6d4",
     wall: "#f97316", ground: "#fde68a", background: "#fef3c7", fog: "#fef3c7",
   },
@@ -338,7 +427,7 @@ export const TERRAINS: TerrainDef[] = [
     id: "pine-saddle",
     name: "Pine Saddle",
     tagline: "A saddle you must thread",
-    cx: 0, cz: 6, w: 12, d: 26, cols: 24, rows: 44, amp: 1.8, cupFlatRadius: 1.9,
+    cx: 0, cz: 8, w: 26, d: 64, cols: 52, rows: 116, amp: 1.7, cupFlatRadius: 2.9, fairwayHalf: 4.5,
     fairway: "#22c55e", rough: "#166534", sand: "#d6c48f", water: "#0ea5e9",
     wall: "#78716c", ground: "#dcfce7", background: "#f0fdf4", fog: "#f0fdf4",
   },
@@ -346,7 +435,7 @@ export const TERRAINS: TerrainDef[] = [
     id: "basalt-lake",
     name: "Basalt Lake",
     tagline: "Lava lakes, dark stone",
-    cx: 0, cz: 6, w: 12, d: 26, cols: 24, rows: 44, amp: 2.1, cupFlatRadius: 1.8,
+    cx: 0, cz: 8, w: 26, d: 64, cols: 52, rows: 116, amp: 2.0, cupFlatRadius: 2.7, fairwayHalf: 4.2,
     fairway: "#84cc16", rough: "#4d7c0f", sand: "#a8a29e", water: "#f97316",
     wall: "#292524", ground: "#1c1917", background: "#111827", fog: "#111827",
   },
@@ -354,7 +443,7 @@ export const TERRAINS: TerrainDef[] = [
     id: "aurora-frost",
     name: "Aurora Frost",
     tagline: "Ice lakes, whiteout walls",
-    cx: 0, cz: 6, w: 12, d: 26, cols: 24, rows: 44, amp: 2.4, cupFlatRadius: 1.7,
+    cx: 0, cz: 8, w: 26, d: 64, cols: 52, rows: 116, amp: 2.3, cupFlatRadius: 2.6, fairwayHalf: 4,
     fairway: "#a5d8e6", rough: "#7dd3fc", sand: "#ffffff", water: "#0284c7",
     wall: "#2563eb", ground: "#f0f9ff", background: "#e0f2fe", fog: "#e0f2fe",
   },
@@ -362,11 +451,11 @@ export const TERRAINS: TerrainDef[] = [
     id: "ember-caldera",
     name: "Ember Caldera",
     tagline: "The wildest terrain yet",
-    cx: 0, cz: 6, w: 12, d: 26, cols: 24, rows: 44, amp: 2.8, cupFlatRadius: 1.6,
+    cx: 0, cz: 8, w: 26, d: 64, cols: 52, rows: 116, amp: 2.7, cupFlatRadius: 2.4, fairwayHalf: 3.8,
     fairway: "#4d7c0f", rough: "#3f6212", sand: "#78716c", water: "#dc2626",
     wall: "#facc15", ground: "#292524", background: "#1c1917", fog: "#1c1917",
   },
 ];
 
 export const HOLE_SEEDS = [101, 202, 303, 404, 505, 606];
-export const HOLE_PARS = [3, 3, 4, 4, 4, 5];
+export const HOLE_PARS = [4, 4, 5, 5, 5, 6];

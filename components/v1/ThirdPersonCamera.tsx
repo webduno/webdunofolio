@@ -7,6 +7,9 @@ import { damp } from "@/lib/v1/math/scalar.js";
 type ThirdPersonCameraProps = {
   target: { current: { x: number; z: number } };
   yaw: { current: number };
+  // Optional vertical tilt: positive raises the camera (looks down),
+  // negative lowers it (looks up). Absent means level, as before.
+  pitch?: { current: number };
   distance?: number;
   height?: number;
   lookHeight?: number;
@@ -17,6 +20,7 @@ type ThirdPersonCameraProps = {
 export function ThirdPersonCamera({
   target,
   yaw,
+  pitch,
   distance = 4.2,
   height = 2.6,
   lookHeight = 0.9,
@@ -38,13 +42,16 @@ export function ThirdPersonCamera({
       }
     }
 
+    const tilt = pitch?.current ?? 0;
+    const horiz = Math.cos(tilt);
+
     // R3F cameras are updated in place inside useFrame.
     // eslint-disable-next-line react-hooks/immutability
     camera.fov = damp(camera.fov, fov, 6, dt);
     // eslint-disable-next-line react-hooks/immutability
-    camera.position.x = damp(camera.position.x, target.current.x + backX * reach, 8, dt);
-    camera.position.y = damp(camera.position.y, height, 8, dt);
-    camera.position.z = damp(camera.position.z, target.current.z + backZ * reach, 8, dt);
+    camera.position.x = damp(camera.position.x, target.current.x + backX * reach * horiz, 8, dt);
+    camera.position.y = damp(camera.position.y, height + Math.sin(tilt) * reach, 8, dt);
+    camera.position.z = damp(camera.position.z, target.current.z + backZ * reach * horiz, 8, dt);
     camera.lookAt(target.current.x, lookHeight, target.current.z);
     camera.updateProjectionMatrix();
   });
