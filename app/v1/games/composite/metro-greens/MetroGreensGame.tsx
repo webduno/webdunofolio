@@ -2262,7 +2262,10 @@ export function MetroGreensGame() {
         }
         stepDay(dt);
         stepShopScene(dt);
-        if (viewModeRef.current === "shop") runShopKeeper(dt);
+        // The keeper errand runs in BOTH views: the town Customers sheet
+        // starts errands via serveShopper, and gating this to shop view left
+        // shopErrand stuck forever ("Hands full") until you entered the shop.
+        runShopKeeper(dt);
       }
     }
     if (!pausedRef.current && (phaseRef.current === "day" || phaseRef.current === "closing")) {
