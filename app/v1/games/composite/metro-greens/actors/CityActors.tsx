@@ -6,8 +6,9 @@
 
 "use client";
 
-import { forwardRef } from "react";
+import { forwardRef, useRef } from "react";
 import { Text } from "@react-three/drei";
+import type { ThreeEvent } from "@react-three/fiber";
 import type { Group } from "three";
 import { LowPolyPerson } from "@/components/v1/LowPolyPerson";
 import { SolidBox } from "@/components/v1/SolidBox";
@@ -174,27 +175,42 @@ export function TileHit({
   onHover?: (x: number, z: number) => void;
 }) {
   const [wx, wz] = toWorld(x, z);
+  // Tap-vs-drag guard (bounded map orbit): record the press point so the
+  // click that ends an orbit/pan drag doesn't also place a building.
+  // Pointer-down lives on the wrapper group (SolidBox has no such prop);
+  // R3F events bubble from the hit mesh up to it.
+  const downPoint = useRef<{ x: number; y: number } | null>(null);
   return (
-    <SolidBox
-      args={[TILE, 0.5, TILE]}
-      color="#fff"
-      position={[wx, 0.25, wz]}
-      opacity={0}
-      castShadow={false}
-      receiveShadow={false}
-      onClick={(event) => {
+    <group
+      onPointerDown={(event: ThreeEvent<PointerEvent>) => {
         event.stopPropagation();
-        onTap(x, z);
+        downPoint.current = { x: event.clientX, y: event.clientY };
       }}
-      onPointerOver={(event) => {
-        event.stopPropagation();
-        onHover?.(x, z);
-      }}
-      onPointerOut={(event) => {
-        event.stopPropagation();
-        if (onHover) onHover(-1, -1);
-      }}
-    />
+    >
+      <SolidBox
+        args={[TILE, 0.5, TILE]}
+        color="#fff"
+        position={[wx, 0.25, wz]}
+        opacity={0}
+        castShadow={false}
+        receiveShadow={false}
+        onClick={(event) => {
+          event.stopPropagation();
+          const down = downPoint.current;
+          downPoint.current = null;
+          if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > 8) return;
+          onTap(x, z);
+        }}
+        onPointerOver={(event) => {
+          event.stopPropagation();
+          onHover?.(x, z);
+        }}
+        onPointerOut={(event) => {
+          event.stopPropagation();
+          if (onHover) onHover(-1, -1);
+        }}
+      />
+    </group>
   );
 }
 

@@ -412,6 +412,28 @@
   -webkit-touch-callout: none;
 }
 
+/* Reset-view chip: sits left of the ? button; re-frames the bounded town
+   orbit (drag to orbit, two-finger/right-drag to pan, scroll/pinch zoom). */
+.resetViewBtn {
+  position: fixed;
+  right: calc(env(safe-area-inset-right) + 68px);
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  z-index: 6;
+  pointer-events: auto;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #123;
+  width: 44px;
+  height: 44px;
+  font-size: 18px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 3px 3px 0 #b4c0ce;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+}
+
 /* ---------- Dock tabs + bottom sheet (UI_PATTERNS.md §1–2) ---------- */
 /* Stable thumb strip: category tabs for systems the player owns, plus the
    big phase button. The sheet above carries one system's controls at a

@@ -20,6 +20,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
 import { Vector3, type Group, type Mesh, type PerspectiveCamera } from "three";
 import { clamp, damp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
+import type { OrbitControls as OrbitControlsImpl } from "three/examples/jsm/controls/OrbitControls.js";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { Button3D } from "@/components/v1/Button3D";
 import { SolidBox } from "@/components/v1/SolidBox";
@@ -488,28 +489,83 @@ function MetroLights() {
   );
 }
 
+/**
+ * Camera rig (Ball Serpent / Redstone pattern): the shell owns bounded
+ * OrbitControls (see page.tsx: pan/rotate/zoom, azimuth ±63°, polar
+ * 20°–77°, distance 6–22). This rig drives the camera while framing a
+ * preset, then hands over — where the user orbits freely within those
+ * limits. The shop scene is the exception: it stays fully scripted
+ * (counterView, quarter-turns to the pricing side) and the controls are
+ * locked there. Town pan is clamped to the board every frame so the
+ * view can never slide off the diorama; the Reset-view chip re-arms
+ * framing, KL-style.
+ */
 function MetroCamera({
   phase,
   viewMode,
   pricingMode,
+  resetTick,
 }: {
   phase: Phase;
   viewMode: "town" | "shop";
   pricingMode: boolean;
+  // Bump to glide back to the default town view (⌂ chip); 0 = never armed.
+  resetTick: number;
 }) {
   const camera = useThree((state) => state.camera) as PerspectiveCamera;
+  const controls = useThree((state) => state.controls) as OrbitControlsImpl | null;
   const aspect = useThree((state) => state.size.width / state.size.height);
   const look = useRef(new Vector3(0, 0.5, -1));
   const turn = useRef(0);
+  const framed = useRef(false);
+  const framedView = useRef("");
+  const resetSeen = useRef(resetTick);
+  const inShop = viewMode === "shop";
 
-  // R3F cameras are updated in place inside useFrame.
+  // Entering the shop locks the orbit; back in town it unlocks and re-frames.
+  useEffect(() => {
+    if (!inShop) return;
+    framed.current = false;
+    framedView.current = "";
+  }, [inShop]);
+
+  // R3F cameras/controls are updated in place inside useFrame.
   // eslint-disable-next-line react-hooks/immutability
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
-    turn.current = damp(turn.current, viewMode === "shop" && pricingMode ? Math.PI : 0, 3, dt);
-    const view = viewMode === "shop" ? counterView(aspect, turn.current) : cameraView(phase, aspect);
+    const view = inShop ? counterView(aspect, turn.current) : cameraView(phase, aspect);
+    const viewKey = inShop
+      ? `shop-${pricingMode ? "front" : "behind"}-${Math.round(aspect * 10)}`
+      : `town-${phase}-${Math.round(aspect * 10)}`;
+
+    if (inShop) {
+      turn.current = damp(turn.current, pricingMode ? Math.PI : 0, 3, dt);
+    } else if (resetTick !== resetSeen.current) {
+      // Reset chip: drop the free view and glide home (town only).
+      resetSeen.current = resetTick;
+      framed.current = false;
+      framedView.current = "";
+    }
+
+    if (controls) controls.enabled = !inShop;
+
     // eslint-disable-next-line react-hooks/immutability
     camera.fov = damp(camera.fov, view.fov, 4, dt);
+
+    if (!inShop && framed.current) {
+      // Free bounded orbit: clamp the pan target to the board so the view
+      // never slides off the diorama, then let the damped controls run.
+      if (controls) {
+        controls.target.x = clamp(controls.target.x, -3.4, 3.4);
+        controls.target.y = clamp(controls.target.y, 0, 1.6);
+        controls.target.z = clamp(controls.target.z, -3.4, 3.4);
+        controls.update();
+      }
+      camera.updateProjectionMatrix();
+      return;
+    }
+
+    // Driving: damp toward the preset, then hand over once arrived.
     // eslint-disable-next-line react-hooks/immutability
     camera.position.x = damp(camera.position.x, view.position[0], 4, dt);
     camera.position.y = damp(camera.position.y, view.position[1], 4, dt);
@@ -518,7 +574,25 @@ function MetroCamera({
     look.current.y = damp(look.current.y, view.look[1], 4, dt);
     look.current.z = damp(look.current.z, view.look[2], 4, dt);
     camera.lookAt(look.current);
+    if (controls) {
+      controls.target.copy(look.current);
+      controls.update();
+    }
     camera.updateProjectionMatrix();
+
+    const arrived =
+      Math.hypot(
+        camera.position.x - view.position[0],
+        camera.position.y - view.position[1],
+        camera.position.z - view.position[2],
+      ) <= 0.12 && Math.abs(camera.fov - view.fov) <= 0.5;
+    if (!inShop && arrived) {
+      framed.current = true;
+      framedView.current = viewKey;
+    } else if (inShop) {
+      framed.current = false;
+      framedView.current = "";
+    }
   });
 
   return null;
@@ -849,7 +923,7 @@ function ShopCrate({
 }
 
 export function MetroGreensGame() {
-  const { pausedRef, playSoundEffect, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect, setOrbitLocked, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const city = useRef<City>(freshCity());
   const sim = useRef<Sim>(freshSim());
@@ -1008,6 +1082,13 @@ export function MetroGreensGame() {
   // and the rendered set change.
   const [viewMode, setViewMode] = useState<"town" | "shop">("town");
   const viewModeRef = useRef<"town" | "shop">("town");
+  // Bounded map orbit (town view): the Reset-view chip bumps this so the
+  // camera rig glides home. The shop camera is scripted — orbit locks there.
+  const [resetTick, setResetTick] = useState(0);
+  useEffect(() => {
+    setOrbitLocked(viewMode === "shop");
+    return () => setOrbitLocked(false);
+  }, [setOrbitLocked, viewMode]);
   const enterShop = () => {
     if (pausedRef.current || phaseRef.current !== "day") return;
     if (countTiles(city.current.grid, "shop") === 0) {
@@ -3170,6 +3251,23 @@ export function MetroGreensGame() {
           ?
         </button>
 
+        {/* Reset the bounded town orbit back to the default framing.
+            Town view only — the shop camera is scripted. */}
+        {viewMode === "town" ? (
+          <button
+            className={styles.resetViewBtn}
+            type="button"
+            aria-label="Reset view"
+            title="Reset view"
+            onClick={() => {
+              setResetTick((tick) => tick + 1);
+              playSoundEffect(SFX.click, 0.4);
+            }}
+          >
+            ⌂
+          </button>
+        ) : null}
+
         {showHelp ? (
           <div className={styles.helpOverlay} onClick={() => setShowHelp(false)}>
             <div className={styles.helpCard} onClick={(event) => event.stopPropagation()}>
@@ -3185,7 +3283,8 @@ export function MetroGreensGame() {
                   <strong>Morning — build.</strong> The town is awake from 07:00. Open the <strong>🔨 Build tab</strong> below, pick a tool, tap a{" "}
                   <strong>front-row</strong> tile. Buy stock from the <strong>Shop tab</strong>, plant &amp; water in the{" "}
                   <strong>Kitchen tab</strong>. Tapping a built Shop/Garden/Pond/Depot tile opens its tab. The{" "}
-                  <strong>back 3 rows are locked</strong> all game (greyed) — build up front.
+                  <strong>back 3 rows are locked</strong> all game (greyed) — build up front. Drag to orbit/pan the town,
+                  scroll or pinch to zoom — a tap still builds; <strong>⌂</strong> resets the view.
                 </li>
                 <li>
                   <strong>One day on the town clock (07:00 → 19:00).</strong> There's no separate build/open switch — build,
@@ -3296,7 +3395,7 @@ export function MetroGreensGame() {
       {/* No in-canvas GameHud on the start phase: it pushes through the same
           HUD slot as StartCard and would race/clobber the mode picker. */}
       <MetroLights />
-      <MetroCamera phase={phase} viewMode={viewMode} pricingMode={pricingMode} />
+      <MetroCamera phase={phase} viewMode={viewMode} pricingMode={pricingMode} resetTick={resetTick} />
 
       {viewMode === "shop" ? (
         <>
