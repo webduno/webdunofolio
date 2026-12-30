@@ -9,6 +9,8 @@ export type TileKind = "empty" | "house" | "shop" | "park" | "road" | "garden" |
 export type Building = {
   id: Exclude<TileKind, "empty">;
   name: string;
+  // Emoji shown on the compact build chip (icon + price).
+  icon: string;
   cost: number;
   upkeep: number;
   income: number;
@@ -23,20 +25,20 @@ export type Building = {
 // the same shape so borrowed economies (Pizza Garden, Fishing, Dock Door,
 // Echo Room, Robot Queue) plug into the same nightly report.
 export const BUILDINGS: Building[] = [
-  { id: "house", name: "House", cost: 12, upkeep: 1, income: 6, houses: 3, jobs: 0, happiness: 0, color: "#f3efe6", accent: "#e63946" },
-  { id: "shop", name: "Shop", cost: 20, upkeep: 2, income: 14, houses: 0, jobs: 4, happiness: 1, color: "#ffd166", accent: "#0099ff" },
-  { id: "park", name: "Park", cost: 8, upkeep: 1, income: 0, houses: 0, jobs: 0, happiness: 4, color: "#7dce82", accent: "#2f8f46" },
-  { id: "road", name: "Road", cost: 4, upkeep: 0, income: 0, houses: 0, jobs: 0, happiness: 0, color: "#5c6770", accent: "#fff" },
-  { id: "garden", name: "Garden", cost: 16, upkeep: 1, income: 10, houses: 0, jobs: 2, happiness: 2, color: "#8ac926", accent: "#ffca3a" },
-  { id: "pond", name: "Pond", cost: 18, upkeep: 1, income: 8, houses: 0, jobs: 1, happiness: 3, color: "#7ec8e3", accent: "#2a7fb8" },
-  { id: "depot", name: "Depot", cost: 24, upkeep: 2, income: 12, houses: 0, jobs: 3, happiness: 0, color: "#c9d3dd", accent: "#123" },
-  { id: "plaza", name: "Plaza", cost: 14, upkeep: 1, income: 4, houses: 0, jobs: 0, happiness: 5, color: "#e8e3d9", accent: "#ff9900" },
-  { id: "factory", name: "Factory", cost: 30, upkeep: 3, income: 20, houses: 0, jobs: 6, happiness: -1, color: "#9aa3ad", accent: "#333" },
+  { id: "house", name: "House", icon: "🏠", cost: 12, upkeep: 1, income: 6, houses: 3, jobs: 0, happiness: 0, color: "#f3efe6", accent: "#e63946" },
+  { id: "shop", name: "Shop", icon: "🛒", cost: 20, upkeep: 2, income: 14, houses: 0, jobs: 4, happiness: 1, color: "#ffd166", accent: "#0099ff" },
+  { id: "park", name: "Park", icon: "🌳", cost: 8, upkeep: 1, income: 0, houses: 0, jobs: 0, happiness: 4, color: "#7dce82", accent: "#2f8f46" },
+  { id: "road", name: "Road", icon: "🛣️", cost: 4, upkeep: 0, income: 0, houses: 0, jobs: 0, happiness: 0, color: "#5c6770", accent: "#fff" },
+  { id: "garden", name: "Garden", icon: "🥕", cost: 16, upkeep: 1, income: 10, houses: 0, jobs: 2, happiness: 2, color: "#8ac926", accent: "#ffca3a" },
+  { id: "pond", name: "Pond", icon: "🎣", cost: 18, upkeep: 1, income: 8, houses: 0, jobs: 1, happiness: 3, color: "#7ec8e3", accent: "#2a7fb8" },
+  { id: "depot", name: "Depot", icon: "🚐", cost: 24, upkeep: 2, income: 12, houses: 0, jobs: 3, happiness: 0, color: "#c9d3dd", accent: "#123" },
+  { id: "plaza", name: "Plaza", icon: "⛲", cost: 14, upkeep: 1, income: 4, houses: 0, jobs: 0, happiness: 5, color: "#e8e3d9", accent: "#ff9900" },
+  { id: "factory", name: "Factory", icon: "🏭", cost: 30, upkeep: 3, income: 20, houses: 0, jobs: 6, happiness: -1, color: "#9aa3ad", accent: "#333" },
 ];
 
-export type Tool = Building | { id: "bulldoze"; name: string; cost: number };
+export type Tool = Building | { id: "bulldoze"; name: string; icon: string; cost: number };
 
-export const TOOLS: Tool[] = [...BUILDINGS, { id: "bulldoze", name: "Bulldoze", cost: 2 }];
+export const TOOLS: Tool[] = [...BUILDINGS, { id: "bulldoze", name: "Bulldoze", icon: "🚜", cost: 2 }];
 
 export const GRID = 6;
 // Front rows are clickable from the standing camera; back rows are locked

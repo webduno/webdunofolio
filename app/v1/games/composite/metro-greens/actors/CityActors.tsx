@@ -33,7 +33,8 @@ export function BoardBase({ tint = "#dce8d8" }: { tint?: string }) {
 export function CityGround({ tint = "#dce8d8" }: { tint?: string }) {
   return (
     <>
-      <SolidBox args={[20, 0.2, 20]} color="#eef3f8" position={[0, -0.35, 0]} castShadow={false} />
+      {/* Outer plane only (light green); the inner board tint is BoardBase's. */}
+      <SolidBox args={[20, 0.2, 20]} color="#b9e2ae" position={[0, -0.35, 0]} castShadow={false} />
       <BoardBase tint={tint} />
     </>
   );

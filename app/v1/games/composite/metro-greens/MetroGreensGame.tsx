@@ -149,6 +149,17 @@ const SFX = {
   pass: "/v1/sfx/short/passbip.mp3",
   door: "/v1/sfx/short/wdoor.mp3",
   pickUp: "/v1/sfx/short/bop.mp3",
+  // Thematic cuts from the v1-sfx library (public/v1-sfx/pizza), same set
+  // Pizza Garden uses: real garden/kitchen foley for the repeated actions
+  // that previously all shared the generic bop/kash bips. Menu bips above
+  // stay as-is.
+  plant: "/v1-sfx/pizza/plant.wav",
+  water: "/v1-sfx/pizza/water.wav",
+  harvest: ["/v1-sfx/pizza/harvest1.wav", "/v1-sfx/pizza/harvest2.wav", "/v1-sfx/pizza/harvest3.wav"],
+  oven: "/v1-sfx/pizza/oven.wav",
+  pizzaSale: "/v1-sfx/pizza/sale.wav",
+  dispatch: "/v1-sfx/pizza/ding.wav",
+  castSnap: "/v1-sfx/pizza/snap.wav",
 };
 // Pattern: cityBuilderEconomy START_CASH / START_HAPPINESS.
 const START_CASH = 60;
@@ -441,6 +452,39 @@ function StartCard({
         <p className={styles.startHint}>Full rules: the ? button in-game.</p>
       </div>
     </div>
+  );
+}
+
+// Shadow sun (Corner Shop ShopLights pattern): the shell rig lights the
+// scene but casts no shadows, leaving the board flat. This adds one
+// shadow-casting directional at the same daylight intensity — steep angle
+// (~54°) so shadows run about 3/4 of the caster's height, 2048 shadow map
+// over the board/shop bounds for hard edges. Lit faces brighten against the
+// hemisphere fill, which is what reads as "more contrast"; no day/night
+// change, the shell rig is untouched.
+function MetroLights() {
+  return (
+    <>
+      {/* Light-blue sky: background + matching fog (same [28,70] range the
+          shell sets from page.tsx, recolored — attach replaces both). */}
+      <color attach="background" args={["#b8e0f7"]} />
+      <fog attach="fog" args={["#b8e0f7", 28, 70]} />
+      <directionalLight
+        position={[5, 9, 4]}
+        intensity={2}
+        castShadow
+        shadow-mapSize-width={2048}
+        shadow-mapSize-height={2048}
+        shadow-camera-left={-8}
+        shadow-camera-right={8}
+        shadow-camera-top={8}
+        shadow-camera-bottom={-8}
+        shadow-camera-near={1}
+        shadow-camera-far={30}
+        shadow-bias={-0.0005}
+        shadow-normalBias={0.02}
+      />
+    </>
   );
 }
 
@@ -1496,7 +1540,7 @@ export function MetroGreensGame() {
     }
     city.current.cash -= seed.seedCost;
     s.plots[index] = { crop, age: 0, watered: false, dry: 0 };
-    playSoundEffect(SFX.pickUp, 0.5);
+    playSoundEffect(SFX.plant, 0.5);
     syncCity();
     syncSim();
   };
@@ -1507,7 +1551,7 @@ export function MetroGreensGame() {
     const plot = s.plots[index];
     if (!plot?.crop || plot.watered) return;
     s.plots[index] = { ...plot, watered: true };
-    playSoundEffect(SFX.pickUp, 0.5);
+    playSoundEffect(SFX.water, 0.5);
     syncSim();
   };
 
@@ -1525,7 +1569,7 @@ export function MetroGreensGame() {
     const taken = Math.min(crop.harvest, room);
     s.pantry[plot.crop] += taken;
     s.plots[index] = { crop: null, age: 0, watered: false, dry: 0 };
-    playSoundEffect(SFX.sale, 0.5);
+    playSoundEffect(SFX.harvest[Math.floor(Math.random() * SFX.harvest.length)], 0.5);
     syncSim();
   };
 
@@ -1640,7 +1684,7 @@ export function MetroGreensGame() {
     }
     setBagCode("");
     if (codeField.current) codeField.current.value = "";
-    playSoundEffect(SFX.door, 0.5);
+    playSoundEffect(SFX.dispatch, 0.5);
     showSnackbar(`Dispatched ${BAG_KIND_LABEL[bag.kind]} bag — $${bag.points} on delivery`, 2000);
     syncVanView();
   };
@@ -1701,7 +1745,7 @@ export function MetroGreensGame() {
     pondBiteTimer.current = randomBiteDelay();
     pondCastTimer.current = 0;
     pondSetPhase("waiting");
-    playSoundEffect(SFX.pass, 0.5);
+    playSoundEffect(SFX.castSnap, 0.5);
     showSnackbar(`Landed in the ${ZONE_LABELS[zone]}. Wait for a bite…`, 2200);
   };
 
@@ -2108,7 +2152,7 @@ export function MetroGreensGame() {
     for (const need of pizza.needs) s.pantry[need] -= 1;
     orders.current.push({ pizza: diner.order, dinerId, stage: "bake", bake: BAKE_SECONDS, slot });
     diners.current = diners.current.filter((c) => c.id !== dinerId);
-    playSoundEffect(SFX.pickUp, 0.5);
+    playSoundEffect(SFX.oven, 0.5);
     syncSim();
     showSnackbar(`Baking ${pizza.name}…`, 1400);
   };
@@ -2122,7 +2166,7 @@ export function MetroGreensGame() {
     const tip = tipFor(KITCHEN_PAT);
     dayKitchen.current += pizza.price + tip;
     s.rep = clampKitchenRep(s.rep + 1);
-    playSoundEffect(SFX.sale, 0.5);
+    playSoundEffect(SFX.pizzaSale, 0.5);
     syncSim();
     orders.current = orders.current.filter((o) => o.dinerId !== dinerId);
     showSnackbar(`Served ${pizza.name} +$${pizza.price + tip}`, 1600);
@@ -2460,30 +2504,12 @@ export function MetroGreensGame() {
           : "Daytime — build & serve (07:00–19:00)"
         : "Night";
 
+    // Compact build chip: emoji + price only. The name/effect live in the
+    // aria-label/title (hover/long-press) and the ? help modal's table.
     const renderTool = (entry: (typeof TOOLS)[number]) => {
       const selected = tool === entry.id;
       const isDanger = entry.id === "bulldoze";
       const afford = view.cash >= entry.cost;
-      const small =
-        entry.id === "house"
-          ? "homes · road = earning"
-          : entry.id === "shop"
-            ? "jobs · road = earning"
-            : entry.id === "park"
-              ? "+happiness"
-              : entry.id === "road"
-                ? "connects buildings"
-                : entry.id === "garden"
-                  ? "pizza plots"
-                  : entry.id === "pond"
-                    ? "fishing spot"
-                    : entry.id === "depot"
-                      ? "deliveries"
-                      : entry.id === "plaza"
-                        ? "+happiness"
-                        : entry.id === "factory"
-                          ? "big income"
-                          : "clear tile";
       return (
         <button
           key={entry.id}
@@ -2495,12 +2521,14 @@ export function MetroGreensGame() {
           ].join(" ")}
           type="button"
           disabled={phase !== "day"}
+          aria-label={entry.name}
+          title={entry.name}
           onClick={() => pickTool(entry.id)}
         >
-          <span>{entry.name}</span>
-          <span className={styles.toolSmall}>
-            ${entry.cost} · {small}
-          </span>
+          <span className={styles.toolIcon} aria-hidden="true">
+            {entry.icon}
+          </span>{" "}
+          ${entry.cost}
         </button>
       );
     };
@@ -2674,41 +2702,45 @@ export function MetroGreensGame() {
             </div>
             <div className={styles.goalDanger}>Below $0 after tonight’s bills = bankrupt</div>
           </div>
-        </div>
-        <div
-          className={[styles.statsStrip, statsOpen ? styles.statsExpanded : styles.statsCollapsed].join(" ")}
-          role="button"
-          tabIndex={0}
-          aria-expanded={statsOpen}
-          aria-label={statsOpen ? "Collapse town stats" : "Expand town stats"}
-          onClick={() => setStatsOpen((open) => !open)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              setStatsOpen((open) => !open);
-            }
-          }}
-        >
-          <div className={styles.statsMainLine}>
-            Pop {toScore(view.population)} · Jobs {toScore(report.jobs)} · Happy {toScore(view.happiness)}% · ★{" "}
-            {toScore(simView.rep)}{" "}
-            <span className={styles.statsToggle}>{statsOpen ? "▲ less" : "▼ more"}</span>
-          </div>
-          <div>
-            Tonight: +${toScore(report.income)} rent/tax − ${toScore(report.upkeep + rent)} upkeep & city bills (more
-            rating = more customers & tips)
-          </div>
-          {phase === "day" ? (
-            <div>
-              🕖 {clockLabel()} · {openLines ? <>shoppers {openLines.shoppers} · diners {openLines.diners}</> : null}
-              {openLines && openLines.vans > 0 ? <> · vans {openLines.vans}</> : null}
-              {openLines?.pendingBag ? <> · next bag {openLines.pendingBag}</> : null}
+          {/* Stats strip + next-step bar flow INSIDE topBar (flex-basis: 100%
+              rows) so they always sit below the pill at its real height —
+              they previously used fixed magic offsets (52+64px) that the
+              taller pill (clock/cash lines) outgrew, causing overlap. */}
+          <div
+            className={[styles.statsStrip, statsOpen ? styles.statsExpanded : styles.statsCollapsed].join(" ")}
+            role="button"
+            tabIndex={0}
+            aria-expanded={statsOpen}
+            aria-label={statsOpen ? "Collapse town stats" : "Expand town stats"}
+            onClick={() => setStatsOpen((open) => !open)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                setStatsOpen((open) => !open);
+              }
+            }}
+          >
+            <div className={styles.statsMainLine}>
+              Pop {toScore(view.population)} · Jobs {toScore(report.jobs)} · Happy {toScore(view.happiness)}% · ★{" "}
+              {toScore(simView.rep)}{" "}
+              <span className={styles.statsToggle}>{statsOpen ? "▲ less" : "▼ more"}</span>
             </div>
-          ) : null}
-        </div>
-        <div className={styles.nextStep}>
-          <span className={styles.nextStepTitle}>{nextStep.title} — </span>
-          {nextStep.text}
+            <div>
+              Tonight: +${toScore(report.income)} rent/tax − ${toScore(report.upkeep + rent)} upkeep & city bills (more
+              rating = more customers & tips)
+            </div>
+            {phase === "day" ? (
+              <div>
+                🕖 {clockLabel()} · {openLines ? <>shoppers {openLines.shoppers} · diners {openLines.diners}</> : null}
+                {openLines && openLines.vans > 0 ? <> · vans {openLines.vans}</> : null}
+                {openLines?.pendingBag ? <> · next bag {openLines.pendingBag}</> : null}
+              </div>
+            ) : null}
+          </div>
+          <div className={styles.nextStep}>
+            <span className={styles.nextStepTitle}>{nextStep.title} — </span>
+            {nextStep.text}
+          </div>
         </div>
 
         <div className={styles.bottomStack}>
@@ -2719,24 +2751,21 @@ export function MetroGreensGame() {
               <div className={styles.sheetHandle} aria-hidden="true" />
               <div className={styles.sheetHead}>
                 <div className={styles.sheetTitle}>Build — pick a tool, then tap a front-row tile</div>
+                <button
+                  className={styles.sheetHelp}
+                  type="button"
+                  onClick={() => setShowHelp(true)}
+                  aria-label="What does each tool do?"
+                  title="What does each tool do?"
+                >
+                  ?
+                </button>
                 <button className={styles.sheetClose} type="button" onClick={closeSheet} aria-label="Close build panel">
                   ✕ Close
                 </button>
               </div>
               <div className={styles.toolbar} onMouseDown={(event) => event.preventDefault()}>
-                <div className={styles.toolGroup}>
-                  <div className={styles.groupLabel}>Town</div>
-                  {TOOLS.filter((e) => e.id === "road" || e.id === "house" || e.id === "shop" || e.id === "park").map(renderTool)}
-                </div>
-                <div className={styles.toolGroup}>
-                  <div className={styles.groupLabel}>Earn</div>
-                  {TOOLS.filter((e) => e.id === "garden" || e.id === "pond" || e.id === "depot" || e.id === "factory").map(renderTool)}
-                </div>
-                <div className={styles.toolGroup}>
-                  <div className={styles.groupLabel}>Extras</div>
-                  {TOOLS.filter((e) => e.id === "plaza").map(renderTool)}
-                  {TOOLS.filter((e) => e.id === "bulldoze").map(renderTool)}
-                </div>
+                {TOOLS.map(renderTool)}
               </div>
             </div>
           </div>
@@ -3190,52 +3219,52 @@ export function MetroGreensGame() {
                 </thead>
                 <tbody>
                   <tr>
-                    <td>Road</td>
+                    <td>🛣️ Road</td>
                     <td>$4</td>
                     <td>Neighbours earn at night. Lay roads first.</td>
                   </tr>
                   <tr>
-                    <td>House</td>
+                    <td>🏠 House</td>
                     <td>$12</td>
                     <td>Houses 3 citizens; rent at night if beside a road.</td>
                   </tr>
                   <tr>
-                    <td>Shop</td>
+                    <td>🛒 Shop</td>
                     <td>$20</td>
                     <td>4 jobs; night rent + you stock it and serve shoppers during Open.</td>
                   </tr>
                   <tr>
-                    <td>Park</td>
+                    <td>🌳 Park</td>
                     <td>$8</td>
                     <td>+happiness; neighbours earn +50% more.</td>
                   </tr>
                   <tr>
-                    <td>Garden</td>
+                    <td>🥕 Garden</td>
                     <td>$16</td>
                     <td>6 plots → pantry → pizzas during Open. Water crops or they dry out in 2 nights.</td>
                   </tr>
                   <tr>
-                    <td>Pond</td>
+                    <td>🎣 Pond</td>
                     <td>$18</td>
                     <td>Fishing mini-game during Open: hold Cast, release, wait for the nibble, Hold to reel — ease off in surges. Space/Enter works too.</td>
                   </tr>
                   <tr>
-                    <td>Depot</td>
+                    <td>🚐 Depot</td>
                     <td>$24</td>
                     <td>During Open, type each van’s bag code shown in the Depot tab to dispatch it for cash.</td>
                   </tr>
                   <tr>
-                    <td>Plaza</td>
+                    <td>⛲ Plaza</td>
                     <td>$14</td>
                     <td>+5 happiness; neighbours earn +50% more (like a Park).</td>
                   </tr>
                   <tr>
-                    <td>Factory</td>
+                    <td>🏭 Factory</td>
                     <td>$30</td>
                     <td>Big night income if beside a road; −1 happiness.</td>
                   </tr>
                   <tr>
-                    <td>Bulldoze</td>
+                    <td>🚜 Bulldoze</td>
                     <td>$2</td>
                     <td>Clear a tile.</td>
                   </tr>
@@ -3266,6 +3295,7 @@ export function MetroGreensGame() {
     <>
       {/* No in-canvas GameHud on the start phase: it pushes through the same
           HUD slot as StartCard and would race/clobber the mode picker. */}
+      <MetroLights />
       <MetroCamera phase={phase} viewMode={viewMode} pricingMode={pricingMode} />
 
       {viewMode === "shop" ? (

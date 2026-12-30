@@ -32,6 +32,9 @@ type MiniGameStageProps = {
   };
   fog?: [number, number] | false;
   orbit?: boolean | OrbitOptions;
+  // Per-game fill level (hemisphere intensity). Defaults to the shared rig
+  // value, so games that don't pass it render exactly as before.
+  hemisphere?: number;
 };
 
 function StageCanvas({
@@ -39,6 +42,7 @@ function StageCanvas({
   camera,
   fog,
   orbit,
+  hemisphere,
 }: MiniGameStageProps) {
   const { paused, pausedRef, pauseArmedRef, setPaused, snackbar, orbitLocked, togglePaused } = useGameCore();
   const [hud, setHud] = useState<ReactNode>(null);
@@ -97,7 +101,7 @@ function StageCanvas({
         )}
         <ambientLight intensity={0.02} />
         <pointLight position={[2, 2, 2]} />
-        <hemisphereLight args={["#ffffff", "#666666", 1.4]} />
+        <hemisphereLight args={["#ffffff", "#666666", hemisphere ?? 1.4]} />
         <directionalLight position={[4, 6, 3]} intensity={2.2} />
         <Suspense fallback={null}>{children}</Suspense>
       </Canvas>

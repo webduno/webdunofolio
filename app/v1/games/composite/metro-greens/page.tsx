@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function Page() {
   return (
-    <V1PlayShell camera={{ fov: 50, position: [4, 5, 9] }} fog={[28, 70]} orbit={false}>
+    <V1PlayShell camera={{ fov: 50, position: [4, 5, 9] }} fog={[28, 70]} orbit={false} hemisphere={0.85}>
       <MetroGreensGame />
     </V1PlayShell>
   );

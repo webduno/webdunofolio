@@ -30,15 +30,16 @@ type V1PlayShellProps = {
   };
   fog?: [number, number] | false;
   orbit?: boolean | OrbitOptions;
+  hemisphere?: number;
 };
 
-export default function V1PlayShell({ children, camera, fog, orbit }: V1PlayShellProps) {
+export default function V1PlayShell({ children, camera, fog, orbit, hemisphere }: V1PlayShellProps) {
   return (
     <div className="play-shell">
       <Link className="back-link" href="/v1">
         Hub
       </Link>
-      <MiniGameStage camera={camera} fog={fog} orbit={orbit}>
+      <MiniGameStage camera={camera} fog={fog} orbit={orbit} hemisphere={hemisphere}>
         {children}
       </MiniGameStage>
     </div>
