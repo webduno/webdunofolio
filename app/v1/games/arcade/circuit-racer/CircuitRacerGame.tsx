@@ -30,6 +30,15 @@ import {
   historyRivalScale,
   type RacerSave,
 } from "./circuitRacerHistory";
+import {
+  decodeGhost,
+  encodeGhost,
+  ghostAt,
+  GHOST_MAX_SAMPLES,
+  GHOST_SAMPLE_HZ,
+  type GhostData,
+  type GhostSample,
+} from "./circuitRacerGhost";
 import styles from "./circuit-racer.module.css";
 
 const ACCEL = 14;
@@ -51,14 +60,23 @@ const RIVALS = [
   { slot: GRID_SLOTS[2], speed: 15.4, color: "#7ad7ff" },
 ];
 const GAME_ID = "circuit-racer";
+const GHOST_PARAM = "g";
+const GHOST_GAP_LABEL = 8; // race seconds the gap pill waits before showing
 const DEFAULT_SAVE: RacerSave = { historyUnlocked: 0, historyPlaces: [], historyDone: [] };
 
-type RaceMode = "practice" | "history";
+type RaceMode = "practice" | "history" | "ghost";
 type Phase = "start" | "play" | "over";
 type PlayerCar = { x: number; z: number; heading: number; speed: number; progress: number; index: number };
 type RivalCar = { progress: number; offset: number; speed: number };
 type Pedals = { left: boolean; right: boolean; gas: boolean; brake: boolean };
-type Result = { place: number; time: number; points: number; qualified: boolean; chapter: number };
+type Result = {
+  place: number;
+  time: number;
+  points: number;
+  qualified: boolean;
+  chapter: number;
+  shareCode: string | null;
+};
 type View = {
   position: [number, number, number];
   look: [number, number, number];
@@ -196,11 +214,24 @@ export function CircuitRacerGame() {
   const setHud = useGameHudSetter();
   const keys = useKeyboardControls();
   const [save, setSave] = useState<RacerSave>(DEFAULT_SAVE);
-  const [mode, setMode] = useState<RaceMode>("practice");
+  // Shared-run (?g=) state, read once. This component only renders
+  // client-side, so window is available. A valid link puts the player
+  // straight into ghost mode on the run's track — mode, track and car all
+  // start correct on first render, so the hint effect below only has to
+  // talk (and strip the param, so a refresh never re-triggers the race).
+  const [ghostLink] = useState<{ ghost: GhostData | null; broken: boolean }>(() => {
+    const code = new URLSearchParams(window.location.search).get(GHOST_PARAM);
+    if (!code) return { ghost: null, broken: false };
+    const ghost = decodeGhost(code);
+    return { ghost, broken: ghost === null };
+  });
+  const incomingGhost = ghostLink.ghost;
+  const ghostLinkBroken = ghostLink.broken;
+  const [mode, setMode] = useState<RaceMode>(incomingGhost ? "ghost" : "practice");
   const [chapter, setChapter] = useState(0);
-  const modeRef = useRef<RaceMode>("practice");
+  const modeRef = useRef<RaceMode>(incomingGhost ? "ghost" : "practice");
   const chapterRef = useRef(0);
-  const [trackIndex, setTrackIndex] = useState(0);
+  const [trackIndex, setTrackIndex] = useState(incomingGhost ? incomingGhost.trackIndex : 0);
   const track = TRACKS[trackIndex];
   const scene = SCENES[trackIndex];
   const carMesh = useRef<Group>(null);
@@ -218,6 +249,16 @@ export function CircuitRacerGame() {
   const shownPlace = useRef(4);
   const bumpTimer = useRef(0);
   const playingRef = useRef(false);
+  // Ghost refs: the replay pose (frame loop reads this, no re-renders), the
+  // recording of my own run, and the track the current race started on.
+  const ghostRef = useRef<GhostData | null>(incomingGhost);
+  const ghostMesh = useRef<Group>(null);
+  const recording = useRef<GhostSample[]>([]);
+  const recordTimer = useRef(0);
+  const raceTrackIndex = useRef(0);
+  const [shareReady, setShareReady] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [gap, setGap] = useState<number | null>(null);
   const [best, setBest] = useState(0);
   const [lore, setLore] = useState<string | null>(null);
   const [lap, setLap] = useState(1);
@@ -233,6 +274,26 @@ export function CircuitRacerGame() {
   const phase: Phase = result ? "over" : playing ? "play" : "start";
   const activeChapter = HISTORY_CHAPTERS[chapter];
   const allHistoryDone = save.historyDone.every(Boolean) && save.historyDone.length === HISTORY_CHAPTERS.length;
+  const vsGhost = mode === "ghost" && incomingGhost !== null;
+  // practice/history place on the grid during idle too; ghost mode only
+  // shows the other driver once the race clocks start, so the idle camera
+  // keeps its two-car grid view.
+  const ghostCarVisible = playing && vsGhost;
+
+  // Shared-link hints, once on mount. The param is stripped so a refresh
+  // (or a StrictMode remount) reads a clean URL and this fires only once.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has(GHOST_PARAM)) return;
+    url.searchParams.delete(GHOST_PARAM);
+    window.history.replaceState(null, "", url.toString());
+    if (ghostLinkBroken) {
+      showSnackbar("That shared race link looks broken — racing practice instead");
+    } else if (incomingGhost) {
+      showSnackbar(`Racing a ghost — finished P${incomingGhost.place} in ${incomingGhost.time.toFixed(1)}s`);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [incomingGhost, ghostLinkBroken]);
 
   // The lore card shows at race start, then fades away so the track stays
   // visible; it comes back on the next race.
@@ -243,6 +304,8 @@ export function CircuitRacerGame() {
   }, []);
 
   useEffect(() => {
+    // A shared link wins over the saved story position (see the ?g= effect).
+    if (modeRef.current === "ghost") return;
     const record = readGameRecord<RacerSave>(GAME_ID);
     if (!record) return;
     if (record.best) setBest(record.best);
@@ -299,6 +362,13 @@ export function CircuitRacerGame() {
       placeOnGrid(TRACKS[target.trackIndex], historyRivalScale(chapterRef.current));
       setTrackIndex(target.trackIndex);
       showSnackbar(target.title);
+    } else if (next === "ghost") {
+      // No link loaded: sit on the ghost's track once a run has been shared
+      // in; otherwise there is simply nothing to race yet.
+      if (incomingGhost) {
+        placeOnGrid(TRACKS[incomingGhost.trackIndex], 1);
+        setTrackIndex(incomingGhost.trackIndex);
+      }
     } else {
       placeOnGrid(track, 1);
     }
@@ -338,6 +408,9 @@ export function CircuitRacerGame() {
   const startGame = () => {
     const scale = modeRef.current === "history" ? historyRivalScale(chapterRef.current) : 1;
     placeOnGrid(track, scale);
+    raceTrackIndex.current = trackIndex;
+    recording.current = [];
+    recordTimer.current = 0;
     if (modeRef.current === "history") showLore(HISTORY_CHAPTERS[chapterRef.current].lore);
     pedals.current = { left: false, right: false, gas: false, brake: false };
     setGasOn(false);
@@ -355,6 +428,8 @@ export function CircuitRacerGame() {
     setSeconds(0);
     setLabel(String(COUNTDOWN));
     setResult(null);
+    setGap(null);
+    setShareReady(false);
     setPlaying(true);
   };
 
@@ -365,6 +440,18 @@ export function CircuitRacerGame() {
     loreTimer.current = window.setTimeout(() => setLoreVisible(false), 9000);
   };
 
+  // Pack the recorded run into its ?g= link code; null when the run was
+  // too short to be worth sharing (or hit the sample cap).
+  const buildShareCode = (finalPlace: number): string | null => {
+    if (recording.current.length < 20 || recording.current.length >= GHOST_MAX_SAMPLES) return null;
+    return encodeGhost({
+      trackIndex: raceTrackIndex.current,
+      time: raceTime.current,
+      place: finalPlace,
+      samples: recording.current,
+    });
+  };
+
   const finishRace = (finalPlace: number) => {
     const raceMode = modeRef.current;
     const raceChapter = chapterRef.current;
@@ -372,12 +459,15 @@ export function CircuitRacerGame() {
     playingRef.current = false;
     setPlaying(false);
     setLore(null);
+    // The ghost always races beside live practice rules — a beaten ghost
+    // still counts toward your best (its points come from the race).
+    const shareCode = buildShareCode(finalPlace);
 
-    if (raceMode === "practice") {
+    if (raceMode === "practice" || raceMode === "ghost") {
       const storedBest = readGameRecord<RacerSave>(GAME_ID)?.best || best;
       const nextBest = keepBest(storedBest, points);
       commitSave(save, nextBest);
-      setResult({ place: finalPlace, time: toScore(raceTime.current), points, qualified: false, chapter: raceChapter });
+      setResult({ place: finalPlace, time: toScore(raceTime.current), points, qualified: false, chapter: raceChapter, shareCode });
       playSoundEffect("/v1/sfx/short/badbip.wav");
       showSnackbar(finalPlace === 1 ? "You won the race" : `Finished P${finalPlace}`);
       return;
@@ -415,7 +505,7 @@ export function CircuitRacerGame() {
       showSnackbar(`P${finalPlace} — finish top ${HISTORY_QUALIFY_PLACE} to unlock the next chapter`);
     }
 
-    setResult({ place: finalPlace, time: toScore(raceTime.current), points, qualified, chapter: raceChapter });
+    setResult({ place: finalPlace, time: toScore(raceTime.current), points, qualified, chapter: raceChapter, shareCode });
     playSoundEffect("/v1/sfx/short/badbip.wav");
   };
 
@@ -423,6 +513,45 @@ export function CircuitRacerGame() {
     if (shownLabel.current === next) return;
     shownLabel.current = next;
     setLabel(next);
+  };
+
+  // Sample the car on the fixed 10 Hz grid so the replay lands in the same
+  // place on the other player's screen (see circuitRacerGhost.ts).
+  const recordTick = (dt: number) => {
+    recordTimer.current += dt;
+    if (recordTimer.current < 1 / GHOST_SAMPLE_HZ) return;
+    recordTimer.current -= 1 / GHOST_SAMPLE_HZ;
+    if (recording.current.length >= GHOST_MAX_SAMPLES) return;
+    const me = car.current;
+    recording.current.push({
+      t: raceTime.current,
+      x: me.x,
+      z: me.z,
+      heading: me.heading,
+      progress: me.progress,
+    });
+  };
+
+  const shareRace = async (code: string) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set(GHOST_PARAM, code);
+    const link = url.toString();
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: "Circuit Racer", text: "Race my ghost", url: link });
+        return;
+      } catch {
+        // Cancelled or unavailable — fall through to copying the link.
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      showSnackbar("Race link copied — send it to race your ghost");
+    } catch {
+      showSnackbar("Could not copy the link — it is still in your address bar");
+      window.history.replaceState(null, "", url.toString());
+    }
   };
 
   const holdPedal = (pedal: keyof Pedals, down: boolean) => {
@@ -509,6 +638,9 @@ export function CircuitRacerGame() {
       goTimer.current = GO_TIME;
       showLabel("GO");
     }
+    // Both clocks start at GO: the ghost's recorded t and our raceTime run
+    // on the same origin. (When racing a ghost, the recording starts too —
+    // beat it, then forward the chain with your own share link.)
 
     if (goTimer.current > 0) {
       goTimer.current -= dt;
@@ -516,6 +648,7 @@ export function CircuitRacerGame() {
     }
 
     raceTime.current += dt;
+    recordTick(dt);
     const nextSecond = toScore(raceTime.current);
     if (nextSecond !== shownSecond.current) {
       shownSecond.current = nextSecond;
@@ -531,6 +664,22 @@ export function CircuitRacerGame() {
     if (nextPlace !== shownPlace.current) {
       shownPlace.current = nextPlace;
       setPlace(nextPlace);
+    }
+
+    // Ghost gap pill: once both cars are rolling, show +ahead / -behind in
+    // seconds of track (progress gap over the shared segment length),
+    // smoothed so it reads steadily between record samples.
+    if (modeRef.current === "ghost" && ghostRef.current && raceTime.current > GHOST_GAP_LABEL) {
+      const ghostPose = ghostAt(ghostRef.current, raceTime.current);
+      if (ghostPose) {
+        const gapSeconds = ((me.progress - ghostPose.progress) * track.segment) / TOP_SPEED;
+        setGap((current) => {
+          const next = current === null ? gapSeconds : current + (gapSeconds - current) * 0.15;
+          return Math.abs(next) < 0.05 ? 0 : next;
+        });
+      }
+    } else if (gap !== null) {
+      setGap(null);
     }
 
     if (me.progress >= FINISH) {
@@ -562,6 +711,14 @@ export function CircuitRacerGame() {
     if (!body) return;
     body.position.set(car.current.x, 0, car.current.z);
     body.rotation.y = car.current.heading;
+
+    if (modeRef.current === "ghost" && ghostRef.current && ghostMesh.current) {
+      const pose = ghostAt(ghostRef.current, playingRef.current ? raceTime.current : 0);
+      if (pose) {
+        ghostMesh.current.position.set(pose.x, 0, pose.z);
+        ghostMesh.current.rotation.y = pose.heading;
+      }
+    }
   });
 
   useLayoutEffect(() => {
@@ -569,7 +726,7 @@ export function CircuitRacerGame() {
     // screen's HUD on top (effect cleanups only run on unmount here).
     return () => setHud(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeChapter, best, chapter, gasOn, label, lap, lore, loreVisible, mode, place, playing, result, save, seconds, setHud, trackIndex, allHistoryDone]);
+  }, [activeChapter, best, chapter, copied, gap, gasOn, incomingGhost, label, lap, lore, loreVisible, mode, place, playing, result, save, seconds, setHud, shareReady, trackIndex, allHistoryDone, vsGhost]);
 
   useLayoutEffect(() => {
     const trackPicker = (
@@ -632,6 +789,13 @@ export function CircuitRacerGame() {
         >
           History{allHistoryDone ? " ✓" : ""}
         </button>
+        <button
+          className={`${styles.modeButton} ${mode === "ghost" ? styles.modeButtonOn : ""}`}
+          type="button"
+          onClick={() => switchMode("ghost")}
+        >
+          {incomingGhost ? "Ghost 👻" : "Ghost"}
+        </button>
       </div>
     );
 
@@ -648,7 +812,7 @@ export function CircuitRacerGame() {
             <div className={styles.gameOverCard}>
               <p className={styles.gameOverTitle}>Finished P{result.place}</p>
               <p className={styles.gameOverCopy}>
-                {finishedChapter.title}
+                {mode === "ghost" ? "Ghost race" : finishedChapter.title}
                 {result.qualified ? " · ✓" : ""}
               </p>
               <p className={styles.gameOverCopy}>Race time {result.time}s</p>
@@ -661,7 +825,21 @@ export function CircuitRacerGame() {
                     Best {toScore(best)}
                   </span>
                 )}
+                {incomingGhost && (
+                  <span className={`${styles.pill} ${styles.pillGhost}`}>
+                    Ghost {incomingGhost.time.toFixed(1)}s · P{incomingGhost.place}
+                  </span>
+                )}
               </div>
+              {result.shareCode && (
+                <button
+                  className={styles.shareButton}
+                  type="button"
+                  onClick={() => void shareRace(result.shareCode!)}
+                >
+                  {copied ? "Link copied ✓" : "Share race 👻"}
+                </button>
+              )}
               <button className={styles.restart} type="button" onClick={startGame}>
                 Restart
               </button>
@@ -679,8 +857,13 @@ export function CircuitRacerGame() {
         <>
           <div className={styles.idleCard}>
             <div className={styles.idleTitle}>
-              {mode === "history" ? activeChapter.title : "Practice"}
+              {mode === "history" ? activeChapter.title : mode === "ghost" ? "Ghost race 👻" : "Practice"}
             </div>
+            {mode === "ghost" && !incomingGhost && (
+              <div className={styles.idleMeta}>
+                <span className={styles.pill}>Finish a race, then tap Share race 👻</span>
+              </div>
+            )}
             <div className={styles.idleMeta}>
               {mode === "history" && save.historyDone[chapter] && (
                 <span className={`${styles.pill} ${styles.pillGreen}`}>Chapter ✓</span>
@@ -713,6 +896,16 @@ export function CircuitRacerGame() {
           </span>
           <span className={styles.pill}>{toScore(seconds)}s</span>
           {mode === "practice" && <span className={`${styles.pill} ${styles.pillGreen}`}>Practice</span>}
+          {mode === "ghost" && (
+            <span className={`${styles.pill} ${styles.pillGhost}`}>
+              Ghost 👻 {incomingGhost?.time.toFixed(1)}s · P{incomingGhost?.place}
+            </span>
+          )}
+          {vsGhost && gap !== null && (
+            <span className={`${styles.pill} ${styles.pillGhost}`}>
+              {gap >= 0 ? `+${gap.toFixed(1)}s ahead` : `${Math.abs(gap).toFixed(1)}s behind`}
+            </span>
+          )}
           {best > 0 && <span className={`${styles.pill} ${styles.pillGold}`}>Best {toScore(best)}</span>}
         </div>
         <div className={styles.place}>P{place}</div>
@@ -756,7 +949,10 @@ export function CircuitRacerGame() {
     activeChapter,
     best,
     chapter,
+    copied,
+    gap,
     gasOn,
+    incomingGhost,
     label,
     lap,
     lore,
@@ -768,8 +964,10 @@ export function CircuitRacerGame() {
     save,
     seconds,
     setHud,
+    shareReady,
     trackIndex,
     allHistoryDone,
+    vsGhost,
   ]);
 
   const startSpot = startCar(track);
@@ -802,6 +1000,14 @@ export function CircuitRacerGame() {
         position={[startSpot.x, 0, startSpot.z]}
         heading={startSpot.heading}
       />
+      {ghostCarVisible && incomingGhost && (
+        <Car
+          ref={ghostMesh}
+          color="#b18cff"
+          position={[incomingGhost.samples[0].x, 0, incomingGhost.samples[0].z]}
+          heading={incomingGhost.samples[0].heading}
+        />
+      )}
       {phase === "start" && (
         <>
           <SolidBox

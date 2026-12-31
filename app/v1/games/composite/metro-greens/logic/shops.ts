@@ -45,6 +45,12 @@ export function emptyStock(): Stock {
   return { apples: 0, lemonade: 0, bread: 0, candy: 0, milk: 0, soap: 0 };
 }
 
+// Every newly placed Shop opens with one of each Day-1 staple on the
+// counter, so the first customers can be served before buying packs.
+export function starterStock(): Stock {
+  return { apples: 1, lemonade: 1, bread: 1, candy: 0, milk: 0, soap: 0 };
+}
+
 export function fairPrices(): Stock {
   return { apples: 3, lemonade: 5, bread: 6, candy: 2, milk: 4, soap: 8 };
 }

@@ -6,10 +6,10 @@
 
 "use client";
 
-import { forwardRef, useRef } from "react";
-import { Text } from "@react-three/drei";
+import { forwardRef, useMemo, useRef } from "react";
+import { Billboard, Text } from "@react-three/drei";
 import type { ThreeEvent } from "@react-three/fiber";
-import type { Group } from "three";
+import { CanvasTexture, DoubleSide, type Group } from "three";
 import { LowPolyPerson } from "@/components/v1/LowPolyPerson";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { SolidCylinder } from "@/components/v1/SolidCylinder";
@@ -20,6 +20,15 @@ export const BOARD_Y = 0;
 
 export function toWorld(x: number, z: number): [number, number] {
   return [(x - (GRID - 1) * 0.5) * TILE, (z - (GRID - 1) * 0.5) * TILE];
+}
+
+// World (ground plane, y = 0) → grid cell, the exact inverse of toWorld.
+// Returns null outside the board so off-board hovers clear pointing.
+export function worldToCell(wx: number, wz: number): { x: number; z: number } | null {
+  const x = Math.round(wx / TILE + (GRID - 1) * 0.5);
+  const z = Math.round(wz / TILE + (GRID - 1) * 0.5);
+  if (x < 0 || x >= GRID || z < 0 || z >= GRID) return null;
+  return { x, z };
 }
 
 export function BoardBase({ tint = "#dce8d8" }: { tint?: string }) {
@@ -92,15 +101,57 @@ function RoadTile() {
   );
 }
 
+// Garden occupies a 1×2 footprint (see BUILDINGS cells): one building,
+// two halves. The FRONT cell (anchor, local +z) is the shop face — stall
+// counter, awning, crates. The BACK cell (-z) is the garden — fenced soil
+// beds with crops + a water barrel. Rendered once at the anchor.
 function Garden() {
   const building = buildingById("garden");
   return (
     <group>
-      <SolidBox args={[0.9, 0.08, 0.9]} color="#7a5a33" position={[0, 0.04, 0]} castShadow={false} />
-      {[-0.28, 0, 0.28].map((offset) => (
-        <SolidCylinder key={offset} args={[0.13, 0.13, 0.16]} color={building.color} position={[offset, 0.16, 0]} castShadow={false} />
+      {/* ---- front half: garden shop stall ---- */}
+      {/* stall body + posts */}
+      <SolidBox args={[0.85, 0.5, 0.7]} color="#f3efe6" position={[0, 0.25, 0.28]} />
+      {/* counter ledge facing the street */}
+      <SolidBox args={[0.95, 0.07, 0.35]} color="#c47a3a" position={[0, 0.52, 0.55]} castShadow={false} />
+      {/* striped awning (garden green + cream) over the counter */}
+      <group position={[0, 0.95, 0.42]} rotation={[0.35, 0, 0]}>
+        <SolidBox args={[1.0, 0.05, 0.62]} color={building.color} position={[0, 0.01, 0]} castShadow={false} />
+        <SolidBox args={[1.0, 0.05, 0.62]} color="#f3efe6" position={[0, -0.01, 0]} castShadow={false} />
+      </group>
+      {/* produce crates on the counter */}
+      <SolidBox args={[0.24, 0.14, 0.24]} color={building.accent} position={[-0.28, 0.62, 0.55]} castShadow={false} />
+      <SolidBox args={[0.24, 0.14, 0.24]} color="#e63946" position={[0.05, 0.62, 0.55]} castShadow={false} />
+      <SolidBox args={[0.24, 0.14, 0.24]} color="#2a9d4b" position={[0.35, 0.62, 0.55]} castShadow={false} />
+      {/* door/window on the stall front */}
+      <SolidBox args={[0.5, 0.3, 0.04]} color="#7ec8e3" position={[0, 0.28, 0.64]} castShadow={false} />
+
+      {/* ---- back half: garden beds ---- */}
+      {/* soil beds (two boxes side by side, one per planting column) */}
+      <SolidBox args={[0.42, 0.1, 1.0]} color="#7a5a33" position={[-0.24, 0.05, -1.12]} castShadow={false} />
+      <SolidBox args={[0.42, 0.1, 1.0]} color="#7a5a33" position={[0.24, 0.05, -1.12]} castShadow={false} />
+      {/* crop rows: three mounds per bed */}
+      {[-0.24, 0.24].map((x) =>
+        [-1.48, -1.12, -0.76].map((z) => (
+          <SolidCylinder
+            key={`${x}-${z}`}
+            args={[0.11, 0.13, 0.18]}
+            color={building.color}
+            position={[x, 0.18, z]}
+            castShadow={false}
+          />
+        )),
+      )}
+      {/* ripe fruit dots on the middle mounds */}
+      {[-0.24, 0.24].map((x) => (
+        <SolidCylinder key={`fruit-${x}`} args={[0.07, 0.07, 0.08]} color="#e63946" position={[x, 0.3, -1.12]} castShadow={false} />
       ))}
-      <SolidBox args={[0.3, 0.12, 0.3]} color={building.accent} position={[0, 0.3, 0.28]} castShadow={false} />
+      {/* low fence around the garden half */}
+      <SolidBox args={[0.95, 0.16, 0.06]} color="#a9713d" position={[0, 0.13, -1.68]} castShadow={false} />
+      <SolidBox args={[0.06, 0.16, 1.15]} color="#a9713d" position={[-0.48, 0.13, -1.12]} castShadow={false} />
+      <SolidBox args={[0.06, 0.16, 1.15]} color="#a9713d" position={[0.48, 0.13, -1.12]} castShadow={false} />
+      {/* water barrel beside the beds */}
+      <SolidCylinder args={[0.14, 0.16, 0.3]} color="#2a7fb8" position={[0.38, 0.15, -0.62]} castShadow={false} />
     </group>
   );
 }
@@ -163,54 +214,99 @@ export function TileBuilding({ kind }: { kind: TileKind }) {
   return <Factory />;
 }
 
-export function TileHit({
-  x,
-  z,
+// One invisible ground plane picks the hovered/tapped CELL from the ray's
+// actual hit point on the ground (worldToCell) — replaces the old per-tile
+// 0.5-tall invisible boxes. Those boxes stood proud of the ground, so from
+// the low town camera the front tile's box front face intercepted rays
+// aimed at the tile BEHIND it: the hover lagged one cell toward the viewer
+// and only flipped at the far edge of the intended tile. A flat ground
+// plane has no front face, so the reported cell is always the ground
+// exactly under the cursor tip. Renders nothing (invisible, no raycast
+// cost beyond the one plane); DoubleSide keeps hits on grazing orbits.
+export function TileHitPlane({
   onTap,
   onHover,
 }: {
-  x: number;
-  z: number;
   onTap: (x: number, z: number) => void;
   onHover?: (x: number, z: number) => void;
 }) {
-  const [wx, wz] = toWorld(x, z);
   // Tap-vs-drag guard (bounded map orbit): record the press point so the
   // click that ends an orbit/pan drag doesn't also place a building.
-  // Pointer-down lives on the wrapper group (SolidBox has no such prop);
-  // R3F events bubble from the hit mesh up to it.
   const downPoint = useRef<{ x: number; y: number } | null>(null);
+  const reported = useRef<{ x: number; z: number } | null>(null);
+  // The hit point in world space. R3F events carry `event.point`, and
+  // onPointerMove fires continuously, so tracking it directly (rather than
+  // per-tile over/out transitions) keeps the hover glued to the cursor.
+  // onClick is ThreeEvent<MouseEvent> in R3F, the pointer handlers
+  // ThreeEvent<PointerEvent> — both carry the same world `point`.
+  const pick = (event: ThreeEvent<PointerEvent> | ThreeEvent<MouseEvent>): { x: number; z: number } | null =>
+    worldToCell(event.point.x, event.point.z);
+  const report = (cell: { x: number; z: number } | null) => {
+    const prev = reported.current;
+    if (prev && cell && prev.x === cell.x && prev.z === cell.z) return;
+    if (!prev && !cell) return;
+    reported.current = cell;
+    onHover?.(cell ? cell.x : -1, cell ? cell.z : -1);
+  };
   return (
-    <group
+    <mesh
+      rotation={[-Math.PI / 2, 0, 0]}
       onPointerDown={(event: ThreeEvent<PointerEvent>) => {
         event.stopPropagation();
         downPoint.current = { x: event.clientX, y: event.clientY };
       }}
+      onPointerMove={(event: ThreeEvent<PointerEvent>) => {
+        event.stopPropagation();
+        report(pick(event));
+      }}
+      onPointerOut={(event: ThreeEvent<PointerEvent>) => {
+        event.stopPropagation();
+        report(null);
+      }}
+      onClick={(event) => {
+        event.stopPropagation();
+        const down = downPoint.current;
+        downPoint.current = null;
+        if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > 8) return;
+        const cell = pick(event);
+        if (cell) onTap(cell.x, cell.z);
+      }}
     >
-      <SolidBox
-        args={[TILE, 0.5, TILE]}
-        color="#fff"
-        position={[wx, 0.25, wz]}
-        opacity={0}
-        castShadow={false}
-        receiveShadow={false}
-        onClick={(event) => {
-          event.stopPropagation();
-          const down = downPoint.current;
-          downPoint.current = null;
-          if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > 8) return;
-          onTap(x, z);
-        }}
-        onPointerOver={(event) => {
-          event.stopPropagation();
-          onHover?.(x, z);
-        }}
-        onPointerOut={(event) => {
-          event.stopPropagation();
-          if (onHover) onHover(-1, -1);
-        }}
-      />
-    </group>
+      <planeGeometry args={[GRID * TILE, GRID * TILE]} />
+      <meshBasicMaterial transparent opacity={0} depthWrite={false} side={DoubleSide} />
+    </mesh>
+  );
+}
+
+// Selected-tool emoji floating over the hovered tile, so the cursor says
+// what you are about to place. Drei <Text> is SDF and can't render emoji
+// reliably, so the glyph is drawn on a canvas texture and billboarded to
+// face the camera. White disc behind keeps it readable over any tile.
+export function HoverToolIcon({ x, z, icon }: { x: number; z: number; icon: string }) {
+  const [wx, wz] = toWorld(x, z);
+  const texture = useMemo(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.font = "96px serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(icon, 64, 70);
+    const tex = new CanvasTexture(canvas);
+    tex.colorSpace = "srgb";
+    return tex;
+  }, [icon]);
+  if (!texture) return null;
+  return (
+    <Billboard position={[wx, 0.85, wz]}>
+      <SolidCylinder args={[0.26, 0.26, 0.03]} color="#ffffff" opacity={0.9} castShadow={false} receiveShadow={false} rotation={[Math.PI / 2, 0, 0]} />
+      <mesh position={[0, 0, 0.03]} raycast={() => null}>
+        <planeGeometry args={[0.44, 0.44]} />
+        <meshBasicMaterial map={texture} transparent depthWrite={false} />
+      </mesh>
+    </Billboard>
   );
 }
 

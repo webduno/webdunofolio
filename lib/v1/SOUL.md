@@ -222,6 +222,62 @@ A game is not ready if it is not playable on mobile.
 - Any text input in a game must open the mobile keyboard and accept typed text.
 - Complex games will ask for text, such as a password for a scene. That input must work on mobile.
 
+## UI tips (from fixing Metro Greens)
+
+Lessons from the Metro Greens HUD/build/recap fixes — apply to any game UI:
+
+- **Text-heavy screens belong in DOM, not 3D.** Floating drei `<Text>` billboards
+  tilt with the camera, collide with HUD pills, and shrink on small screens.
+  Push readable screens (recaps, results, menus) through the HUD portal as a
+  real DOM card: dimmed/blurred backdrop, centred card, `pointer-events: auto`
+  only on the card/buttons. Reserve 3D text for short in-world labels (names,
+  prices on tags) that the player reads at a glance. The night recap's DOM
+  card (`recapBackdrop`/`recapCard`) now reads cleanly where the 3D billboard
+  overlapped everything.
+- **Labelled rows beat sentences.** A recap/score line like
+  "Shops $20 · kitchens $0 · vans $0 · pond $0" is hard to scan. Use one row
+  per quantity — label left in muted grey, value right in bold, tabular
+  numbers — and colour-code direction (green = gained, red = lost/charged).
+  The final total gets its own emphasized line (bigger, separated by a rule).
+- **One obvious next action, then a button.** A timed recap that auto-flips
+  to the next day rushes the player. Reveal rows one by one (same sounds/
+  timing), then hold with a single clear button ("Start Day 2 ▶" / "See
+  result") that runs the deferred step. The player controls when play resumes.
+- **Buy-first, then place — show what you hold.** Picking a tool should charge
+  and put a copy in inventory; placing consumes it. Show the owned count on
+  the chip (`×N` pill) AND on the cursor (emoji badge trailing the mouse,
+  offset so it doesn't cover the tile), plus a 3D ghost emoji over the
+  hovered tile. No copy owned = no cursor emoji, so the cursor always says
+  "you have something to place". Bulldoze-style free tools stay exempt
+  (charged per use). Persist the inventory in the save; old saves start empty.
+- **Show stock/counts where the player already looks.** Stock added on
+  placement was invisible because it only showed on crates inside the shop
+  scene. Surface it in the always-visible HUD (day pill: `🍎×1 🍋×1 🍞×1`,
+  later unlocks only when > 0) as well as in-scene. Newly placed shops open
+  stocked (1/1/1) so the first customers can be served before buying packs.
+- **Gate tips/sheets on the thing existing.** A "tap to serve" tip or a
+  Customers sheet must not appear before the first Shop/Garden/Pond/Depot is
+  placed — gate the fallback panel, the sheet render, the dock tab, AND the
+  auto-open on `hasBusiness`. Otherwise the serve tip shows on an empty board.
+- **Backfill old saves.** When a feature starts granting something (starter
+  stock, inventory), restore-time backfill in `loadCity` so existing towns
+  get it too (a shop with 0 staples restores to 1/1/1) instead of staying
+  broken until the player rebuilds.
+- **Don't highlight everything blue.** Selected/active states read through a
+  light fill (`#e6f5ff`), not a saturated blue outline on every chip — the
+  outline made every essential tool and the active tab look "selected" at
+  once. Reserve strong outlines/borders for the one true selected item.
+- **Group extras behind a second tab in the same sheet.** Essentials
+  (Road/House/Shop) show first, labelled; extras + Bulldoze sit on a
+  "More buildings" sub-tab inside the same Build sheet. Keep the selected
+  tool on the visible tab (`setToolBoth` moves the tab to match), so a
+  restored extra tool never hides behind the essentials tab.
+- **Emoji ghosts need canvas textures, not drei `<Text>`.** drei Text is SDF
+  and can't render emoji reliably. Draw the glyph on a `<canvas>`, wrap it in
+  a `CanvasTexture`, and billboard a white disc + plane over the hovered tile
+  so it faces the camera and stays readable over any tile. DOM emoji (chips,
+  HUD pills, cursor badge) renders natively — use that for HUD waits.
+
 ## Catalog
 
 When a game is added or changed:

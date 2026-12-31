@@ -19,22 +19,27 @@ export type Building = {
   happiness: number;
   color: string;
   accent: string;
+  // Grid footprint in cells (width × depth). Default 1×1; the Garden is
+  // physically bigger than one tile, so it occupies 1×2 (two cells deep).
+  cells?: { w: number; d: number };
   // Toolbar category. "essential" (house/road/shop) gets a labelled chip on
-  // the first row; everything else stays a compact icon+price chip below.
+  // the Essentials tab; everything else stays a compact icon+price chip on
+  // the More buildings tab.
   category?: "essential" | "extras";
 };
 
 // Seeded from City Builder BUILDINGS; garden/pond/depot/plaza/factory extend
 // the same shape so borrowed economies (Pizza Garden, Fishing, Dock Door,
 // Echo Room, Robot Queue) plug into the same nightly report.
-// Essentials lead the array (house/road/shop) so the labelled first toolbar
-// row reads Road → House → Shop via ESSENTIAL_TOOLS below; extras follow.
+// Essentials lead the array (house/road/shop) so the labelled Essentials
+// tab reads Road → House → Shop via ESSENTIAL_TOOLS below; extras follow
+// on the More buildings tab.
 export const BUILDINGS: Building[] = [
   { id: "house", name: "House", icon: "🏠", cost: 12, upkeep: 1, income: 6, houses: 3, jobs: 0, happiness: 0, color: "#f3efe6", accent: "#e63946", category: "essential" },
   { id: "shop", name: "Shop", icon: "🛒", cost: 20, upkeep: 2, income: 14, houses: 0, jobs: 4, happiness: 1, color: "#ffd166", accent: "#0099ff", category: "essential" },
   { id: "park", name: "Park", icon: "🌳", cost: 8, upkeep: 1, income: 0, houses: 0, jobs: 0, happiness: 4, color: "#7dce82", accent: "#2f8f46" },
   { id: "road", name: "Road", icon: "🛣️", cost: 4, upkeep: 0, income: 0, houses: 0, jobs: 0, happiness: 0, color: "#5c6770", accent: "#fff", category: "essential" },
-  { id: "garden", name: "Garden", icon: "🥕", cost: 16, upkeep: 1, income: 10, houses: 0, jobs: 2, happiness: 2, color: "#8ac926", accent: "#ffca3a" },
+  { id: "garden", name: "Garden", icon: "🥕", cost: 16, upkeep: 1, income: 10, houses: 0, jobs: 2, happiness: 2, color: "#8ac926", accent: "#ffca3a", cells: { w: 1, d: 2 } },
   { id: "pond", name: "Pond", icon: "🎣", cost: 18, upkeep: 1, income: 8, houses: 0, jobs: 1, happiness: 3, color: "#7ec8e3", accent: "#2a7fb8" },
   { id: "depot", name: "Depot", icon: "🚐", cost: 24, upkeep: 2, income: 12, houses: 0, jobs: 3, happiness: 0, color: "#c9d3dd", accent: "#123" },
   { id: "plaza", name: "Plaza", icon: "⛲", cost: 14, upkeep: 1, income: 4, houses: 0, jobs: 0, happiness: 5, color: "#e8e3d9", accent: "#ff9900" },
@@ -45,9 +50,10 @@ export type Tool = Building | { id: "bulldoze"; name: string; icon: string; cost
 
 export const TOOLS: Tool[] = [...BUILDINGS, { id: "bulldoze", name: "Bulldoze", icon: "🚜", cost: 2 }];
 
-// Build-sheet rows: essentials (road/house/shop) first — labelled chips —
-// then every other building plus Bulldoze as compact chips. Order follows
-// the morning checklist (Road → House → Shop), not BUILDINGS order.
+// Build-sheet tabs: essentials (road/house/shop) first — labelled chips —
+// then every other building plus Bulldoze as compact chips on the second
+// tab. Order follows the morning checklist (Road → House → Shop), not
+// BUILDINGS order.
 const ESSENTIAL_ORDER: TileKind[] = ["road", "house", "shop"];
 export const ESSENTIAL_TOOLS: Tool[] = ESSENTIAL_ORDER.map((id) => TOOLS.find((tool) => tool.id === id)!).filter(Boolean);
 export const EXTRA_TOOLS: Tool[] = TOOLS.filter((tool) => !ESSENTIAL_TOOLS.some((essential) => essential.id === tool.id));
@@ -71,6 +77,48 @@ export function emptyGrid(): TileKind[][] {
 export function tileAt(grid: TileKind[][], x: number, z: number): TileKind {
   if (x < 0 || z < 0 || x >= GRID || z >= GRID) return "empty";
   return grid[z][x];
+}
+
+// Footprint cells for a building anchored at (x, z) — the anchor is the
+// front-left cell; a 1×2 Garden extends one cell toward the back (z-1).
+export function footprintCells(kind: TileKind, x: number, z: number): { x: number; z: number }[] {
+  if (kind === "empty") return [];
+  const cells = buildingById(kind).cells ?? { w: 1, d: 1 };
+  const out: { x: number; z: number }[] = [];
+  for (let dz = 0; dz < cells.d; dz += 1) {
+    for (let dx = 0; dx < cells.w; dx += 1) {
+      out.push({ x: x + dx, z: z - dz });
+    }
+  }
+  return out;
+}
+
+// True when a building of `kind` anchored at (x, z) fits: every footprint
+// cell is in bounds and empty (or already the same kind — re-tapping a
+// placed wide building's own cells shouldn't read as "occupied").
+export function canPlace(grid: TileKind[][], kind: TileKind, x: number, z: number): boolean {
+  const cells = footprintCells(kind, x, z);
+  if (cells.length === 0) return false;
+  return cells.every((c) => c.x >= 0 && c.x < GRID && c.z >= 0 && c.z < GRID && (grid[c.z][c.x] === "empty" || grid[c.z][c.x] === kind));
+}
+
+// Anchor (front-left cell) of the building occupying (x, z). Wide buildings
+// store their kind in every footprint cell; the footprint extends from the
+// anchor toward smaller z, so the anchor is the largest z of the contiguous
+// same-kind span at this x. Falls back to the tapped cell when the span
+// doesn't match the footprint depth (e.g. two same-kind buildings adjacent
+// in old saves).
+export function buildingAnchor(grid: TileKind[][], x: number, z: number): { x: number; z: number } | null {
+  const kind = tileAt(grid, x, z);
+  if (kind === "empty") return null;
+  const depth = (buildingById(kind).cells ?? { w: 1, d: 1 }).d;
+  if (depth <= 1) return { x, z };
+  let front = z;
+  while (front + 1 < GRID && tileAt(grid, x, front + 1) === kind) front += 1;
+  let back = z;
+  while (back - 1 >= 0 && tileAt(grid, x, back - 1) === kind) back -= 1;
+  if (front - back + 1 === depth) return { x, z: front };
+  return { x, z };
 }
 
 function neighbours(grid: TileKind[][], x: number, z: number) {
@@ -98,6 +146,9 @@ export type NightReport = {
 // Everything a finished board pays (or costs) overnight.
 // Pattern: cityBuilderEconomy.nightReport — garden/pond/depot/factory income
 // is fed by their own modules (gardens/ponds/depots) via the report's inputs.
+// Wide buildings (cells > 1×1, e.g. the 1×2 Garden) count ONCE, at their
+// anchor cell; their other footprint cells only contribute road/park
+// adjacency.
 export function nightReport(grid: TileKind[][], happiness: number): NightReport {
   let income = 0;
   let upkeep = 0;
@@ -109,10 +160,14 @@ export function nightReport(grid: TileKind[][], happiness: number): NightReport 
       const tile = grid[z][x];
       if (tile === "empty") continue;
       const building = buildingById(tile);
-      upkeep += building.upkeep;
-      houses += building.houses;
-      jobs += building.jobs;
-      if (tile === "park" || tile === "plaza") parkBonus += building.happiness;
+      const anchor = buildingAnchor(grid, x, z);
+      const isAnchor = anchor !== null && anchor.x === x && anchor.z === z;
+      if (isAnchor) {
+        upkeep += building.upkeep;
+        houses += building.houses;
+        jobs += building.jobs;
+        if (tile === "park" || tile === "plaza") parkBonus += building.happiness;
+      }
       if (tile === "house" || tile === "shop" || tile === "factory") {
         if (servedByRoad(grid, x, z)) {
           income += building.income * ROAD_BONUS;

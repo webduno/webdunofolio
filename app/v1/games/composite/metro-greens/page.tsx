@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import V1PlayShell from "@/components/v1/V1PlayShell";
 import { MetroGreensGame } from "./MetroGreensGame";
+import styles from "./metro-greens.module.css";
 
 export const metadata: Metadata = {
   title: "Metro Greens — Composite city builder",
@@ -30,6 +31,8 @@ export default function Page() {
         target: [0, 0, 0.5],
       }}
       hemisphere={0.85}
+      // Lift the shared snackbar above this game's bottom dock/toolbar.
+      snackbarClassName={styles.snackbarLift}
     >
       <MetroGreensGame />
     </V1PlayShell>

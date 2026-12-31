@@ -40,9 +40,42 @@ export function clampRep(rep: number) {
   return clamp(rep, 0, 100);
 }
 
-// Better reputation brings diners in faster.
-export function spawnGap(rep: number) {
-  return clamp(4.4 - rep * 0.028, 2, 4.4) * randRange(0.75, 1.25);
+// Early days run at a trickle so the first kitchen is learnable: Day 1
+// spaces diners far apart (one at a time), easing back to the normal pace
+// by Day 5. Mirrors the shop's dayPace (shops.ts) so both businesses ramp
+// together. Patience stretches with the pace so the lone early diner is
+// never rushed out by the slow spawn timer.
+export function dayPace(day: number) {
+  if (day <= 1) return 6;
+  if (day === 2) return 3.5;
+  if (day === 3) return 2;
+  if (day === 4) return 1.4;
+  return 1;
+}
+
+export function dinerPatience(day: number) {
+  return Math.min(60, PATIENCE * dayPace(day));
+}
+
+// Better reputation brings diners in faster; the day pace slows the
+// trickle on the first days.
+export function spawnGap(rep: number, day = 99) {
+  return clamp(4.4 - rep * 0.028, 2, 4.4) * randRange(0.75, 1.25) * dayPace(day);
+}
+
+// How many diners may be active at once. A brand-new kitchen in an empty
+// town draws a trickle (1–3); the crowd thickens as houses (residents who
+// dine) and gardens are added. Hard-capped so the counter queue never
+// floods. Mirrors maxActiveShoppers (shops.ts), slightly tighter — the
+// oven is the real bottleneck.
+export const MAX_ACTIVE_DINERS = 8;
+export function maxActiveDiners(population: number, gardenCount: number, day = 99) {
+  if (day <= 1) return 1;
+  if (day === 2) return 2;
+  if (day === 3) return 3;
+  const fromHouses = 1 + Math.floor(population / 4);
+  const fromGardens = gardenCount;
+  return Math.min(MAX_ACTIVE_DINERS, Math.max(2, fromHouses + fromGardens));
 }
 
 // A tip for fast service, from how much patience the customer had left.

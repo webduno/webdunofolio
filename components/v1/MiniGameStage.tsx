@@ -35,6 +35,9 @@ type MiniGameStageProps = {
   // Per-game fill level (hemisphere intensity). Defaults to the shared rig
   // value, so games that don't pass it render exactly as before.
   hemisphere?: number;
+  // Extra class on the shared snackbar toast (e.g. a CSS-module override
+  // lifting it above a game's bottom dock). Default: shared .snackbar only.
+  snackbarClassName?: string;
 };
 
 function StageCanvas({
@@ -43,6 +46,7 @@ function StageCanvas({
   fog,
   orbit,
   hemisphere,
+  snackbarClassName,
 }: MiniGameStageProps) {
   const { paused, pausedRef, pauseArmedRef, setPaused, snackbar, orbitLocked, togglePaused } = useGameCore();
   const [hud, setHud] = useState<ReactNode>(null);
@@ -115,7 +119,7 @@ function StageCanvas({
           <p className="pause-hint">Press Esc to resume</p>
         </div>
       ) : null}
-      {snackbar ? <div className="snackbar">{snackbar}</div> : null}
+      {snackbar ? <div className={["snackbar", snackbarClassName].filter(Boolean).join(" ")}>{snackbar}</div> : null}
     </HudSetterContext.Provider>
   );
 }

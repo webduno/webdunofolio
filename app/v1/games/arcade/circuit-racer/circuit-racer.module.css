@@ -43,6 +43,11 @@
   color: #00b300;
 }
 
+/* Ghost-mode chips: a purple tint marks the shared-run pills. */
+.pillGhost {
+  color: #7c4dff;
+}
+
 .pillBig {
   margin-left: 6px;
   color: #0099ff;
@@ -355,6 +360,30 @@
   box-shadow: 2px 2px 0 #b4c0ce;
 }
 
+/* Share button: same solid style as Restart, purple to mark it special. */
+.shareButton {
+  pointer-events: auto;
+  margin-top: 12px;
+  min-width: 180px;
+  min-height: 50px;
+  border: 0;
+  border-radius: 10px;
+  background: #7c4dff;
+  color: #fff;
+  padding: 12px 24px;
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 5px 5px 0 #b4c0ce;
+  -webkit-touch-callout: none;
+}
+
+.shareButton:active {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0 #b4c0ce;
+}
+
 /* Track/chapter picker: fluid width, the name shrinks/wraps instead of
    pushing the arrows off-screen on narrow phones. */
 .trackPicker {
@@ -472,6 +501,7 @@
 .gas:focus-visible,
 .playButton:focus-visible,
 .restart:focus-visible,
+.shareButton:focus-visible,
 .modeButton:focus-visible,
 .trackArrow:focus-visible {
   outline: 3px solid #123;

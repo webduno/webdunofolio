@@ -1,6 +1,6 @@
 // MetroGreensGame — wiring only: state → module steps → render.
-// One continuous day runs on the PC clock (07:00–19:00; 1 real second =
-// 1 in-game minute, so a full day is 12 real minutes). There is no separate
+// One continuous day runs on the PC clock (07:00–19:00; 6 in-game minutes
+// per real second, so a full day is 2 real minutes). There is no separate
 // build/open phase: you build, stock, cook, fish and deliver all day while
 // citizens walk and customers queue, and at 19:00 the day settles at night
 // (rent/upkeep), then the next morning starts. Enter a Shop tile (or the
@@ -15,7 +15,7 @@
 
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
 import { Vector3, type Group, type Mesh, type PerspectiveCamera } from "three";
@@ -34,8 +34,11 @@ import {
   EXTRA_TOOLS,
   GRID,
   TOOLS,
+  buildingAnchor,
   buildingById,
+  canPlace,
   emptyGrid,
+  footprintCells,
   isBuildable,
   nightReport,
   servedByRoad,
@@ -67,6 +70,7 @@ import {
   PRODUCTS,
   emptyStock,
   fairPrices,
+  starterStock,
   isUnlocked as shopUnlocked,
   maxActiveShoppers,
   shopperPatience,
@@ -102,7 +106,10 @@ import {
   pizzaById,
   randomOrder,
   spawnGap as kitchenSpawnGap,
+  dinerPatience,
+  maxActiveDiners,
   tipFor,
+  type Pizza,
   type PizzaId,
 } from "./logic/kitchens";
 import {
@@ -134,13 +141,19 @@ import {
   type FishId,
 } from "./logic/ponds";
 import { LowPolyPerson } from "@/components/v1/LowPolyPerson";
-import { DeliveryVan, LockedRows, MapShopper, PondBobber, TILE, Citizen, CityGround, HoverTile, TileBuilding, TileHit, toWorld } from "./actors/CityActors";
+import { DeliveryVan, LockedRows, MapShopper, PondBobber, TILE, Citizen, CityGround, HoverTile, HoverToolIcon, TileBuilding, TileHitPlane, toWorld } from "./actors/CityActors";
 import styles from "./metro-greens.module.css";
 
 const GAME_ID = "metro-greens";
 const BAD = "/v1/sfx/short/badbip.wav";
 const SFX = {
   start: "/v1/sfx/short/start.mp3",
+  intros: [
+    "/v1/sfx/intros/piano intro (1).mp3",
+    "/v1/sfx/intros/piano intro (2).mp3",
+    "/v1/sfx/intros/piano intro (3).mp3",
+    "/v1/sfx/intros/piano intro (4).mp3",
+  ],
   build: "/v1/sfx/short/bop.mp3",
   coins: "/v1/sfx/short/coinss.mp3",
   click: "/v1/sfx/short/clicky.mp3",
@@ -167,12 +180,13 @@ const SFX = {
 // Pattern: cityBuilderEconomy START_CASH / START_HAPPINESS.
 const START_CASH = 60;
 const START_HAPPINESS = 50;
-// One continuous day on the PC clock: 07:00 → 19:00 at 1 real second per
-// in-game minute (12 real minutes per day). The shop scene and every town
+// One continuous day on the PC clock: 07:00 → 19:00 at 6 in-game minutes
+// per real second (2 real minutes per day). The shop scene and every town
 // economy tick off this one clock, so serving shoppers never pauses the town.
 const DAY_START_HOUR = 7;
 const DAY_END_HOUR = 19;
 const DAY_MINUTES = (DAY_END_HOUR - DAY_START_HOUR) * 60;
+const DAY_MINUTES_PER_SECOND = 6;
 // Shop scene (Corner Shop pattern): queue spots in front of the counter,
 // keeper lanes behind it, and the walking shoppers between them.
 const SHOP_COUNTER_Z = 2;
@@ -194,8 +208,38 @@ const SHOP_EXIT_PATH: [number, number][] = [
   [0.2, -5.6],
 ];
 const SHOP_WALK_SPEED = 2.2;
+// Too-pricey bargain window: seconds at the counter before a shopper whose
+// price is still above their pay limit walks out (haggled down in time and
+// they stay to buy).
+const BARGAIN_SECONDS = 5;
 const SHOP_KEEPER_SPEED = 4;
 const SHOP_KEEPER_HOME: [number, number] = [3.3, 2.8];
+// Kitchen scene (Pizza Garden pattern, inside the town): diners queue at the
+// counter like shoppers, the chef ferries toppings menu → pantry → oven →
+// counter, and the garden plots sit behind the back wall (through the gate).
+const KITCHEN_COUNTER_Z = 2;
+const KITCHEN_COUNTER_TOP = 1;
+const KITCHEN_MENU_X = [-1.6, 0, 1.6];
+const KITCHEN_LANE = 2.9;
+const KITCHEN_CHEF_HOME: [number, number] = [0.7, 3.75];
+const KITCHEN_PANTRY_X = -2.75;
+const KITCHEN_OVEN_X = 2.75;
+const KITCHEN_BACK_WALL_Z = 4.4;
+const KITCHEN_PLOT_SPOTS: [number, number][] = [
+  [-2, 6.3],
+  [0, 6.3],
+  [2, 6.3],
+  [-2, 8],
+  [0, 8],
+  [2, 8],
+];
+const KITCHEN_GATE_IN: [number, number] = [0, 3.9];
+const KITCHEN_GATE_OUT: [number, number] = [0, 4.95];
+const KITCHEN_PANTRY_SPOT: [number, number] = [KITCHEN_PANTRY_X, KITCHEN_LANE];
+const KITCHEN_OVEN_SPOT: [number, number] = [KITCHEN_OVEN_X, KITCHEN_LANE];
+const FACE_BACK = 0;
+const FACE_FRONT = Math.PI;
+const KITCHEN_OVEN_BAR = 0.9;
 
 // Pattern: cityBuilderEconomy.finalScore — lifetime earnings banked plus cash on hand.
 function finalScore(cash: number, earnedTotal: number) {
@@ -210,6 +254,10 @@ type Shopper = {
   pay: number;
   patience: number;
   maxPatience: number;
+  // Seconds left in the too-pricey bargain window (0 = not bargaining).
+  // While > 0 the shopper waits at the counter: lower the price to their
+  // pay limit in time and they buy; still too high at 0 and they walk out.
+  bargain: number;
   served: boolean;
   taken: boolean;
   // Shop-scene body (Corner Shop pattern): walks in through the doorway,
@@ -227,7 +275,7 @@ type Shopper = {
   mfacing: number;
   mpath: [number, number][];
 };
-type ShopSceneView = { id: number; color: string; want: ProductId | null; mapWant: ProductId | null; label: boolean };
+type ShopSceneView = { id: number; color: string; want: ProductId | null; mapWant: ProductId | null; label: boolean; bargain: number };
 type KeeperState = { x: number; z: number; facing: number };
 
 type Diner = {
@@ -235,12 +283,33 @@ type Diner = {
   color: string;
   order: PizzaId;
   patience: number;
+  // Kitchen-scene body (Pizza Garden pattern): walks in through the doorway,
+  // queues at the counter, leaves by the exit path once served/gone. The
+  // town Customers sheet serves the same diner without needing the body.
+  x: number;
+  z: number;
+  facing: number;
+  checked: boolean;
+  served: boolean;
+  leaving: boolean;
+  path: [number, number][];
 };
 
+type KitchenSceneView = { id: number; color: string; order: PizzaId | null; label: boolean };
+type ChefState = { x: number; z: number; facing: number };
+type ChefCarry =
+  | { kind: "toppings"; colors: string[] }
+  | { kind: "pizza"; pizza: PizzaId }
+  | null;
+
+// wait: toppings are promised in the pantry (reserved at tap time). carry:
+// the chef holds the toppings. bake and ready: in an oven slot. deliver:
+// the chef carries the finished pizza to the diner. The town-board sheet
+// shortcuts bake → serve via serveDiner/claimOrder, sharing this queue.
 type Order = {
   pizza: PizzaId;
   dinerId: number;
-  stage: "bake" | "ready";
+  stage: "wait" | "carry" | "bake" | "ready" | "deliver";
   bake: number;
   slot: number;
 };
@@ -277,6 +346,11 @@ type City = {
   earnedTotal: number;
   population: number;
   grid: TileKind[][];
+  // Bought-but-not-yet-placed tools: picking a tool in the Build sheet buys
+  // one copy into this inventory (charged at pick time); placing a tile
+  // consumes one. Bulldoze is never bought — it stays free to select and
+  // is charged per demolition at tap time (see tapTile).
+  inventory: Partial<Record<ToolId, number>>;
 };
 
 // Slice 2 sim state (one shop counter + one kitchen, scaled by tile count).
@@ -289,8 +363,12 @@ type Sim = {
   ovenSlots: number;
 };
 
-type Save = { city: City; sim: Sim; tool: ToolId; bests?: Bests; dayMinutes?: number };
+type Save = { city: City; sim: Sim; tool: ToolId; bests?: Bests; dayMinutes?: number; sfxEnabled?: boolean };
 type Recap = { lines: RecapLine[]; shown: number; timer: number; finish: () => void };
+// Held after the reveal completes, until the player taps "Start Day N":
+// carries the finish closure (finishDay with its captured args) so
+// dismissRecap can run advanceMorning + finish on that tap.
+type PendingRecapFinish = { finish: () => void };
 
 function freshCity(mode: RunMode = "week"): City {
   return {
@@ -303,7 +381,30 @@ function freshCity(mode: RunMode = "week"): City {
     earnedTotal: 0,
     population: 0,
     grid: emptyGrid(),
+    inventory: {},
   };
+}
+
+// Menu backdrop town: a tiny finished corner (road with houses + shop +
+// garden + park beside it) so the start screen shows what the game looks
+// like instead of a bare board with floating buttons. Display-only — the
+// initial view seeds from it, and starting a run replaces it wholesale.
+function menuBackdropGrid(): TileKind[][] {
+  const grid = emptyGrid();
+  const put = (x: number, z: number, kind: TileKind) => {
+    grid[z][x] = kind;
+  };
+  // A road along the front row, buildings touching it (they earn at night).
+  for (let x = 0; x < GRID; x++) put(x, 5, "road");
+  put(1, 4, "house");
+  put(2, 4, "house");
+  put(3, 4, "shop");
+  // Garden is 1×2: anchor at (4,4), second cell behind it at (4,3).
+  put(4, 4, "garden");
+  put(4, 3, "garden");
+  put(3, 3, "park");
+  put(1, 3, "house");
+  return grid;
 }
 
 function freshSim(): Sim {
@@ -322,7 +423,7 @@ function cloneGrid(grid: TileKind[][]) {
 }
 
 function cloneCity(city: City): City {
-  return { ...city, grid: cloneGrid(city.grid) };
+  return { ...city, grid: cloneGrid(city.grid), inventory: { ...city.inventory } };
 }
 
 function cloneSim(sim: Sim): Sim {
@@ -349,7 +450,7 @@ function cameraView(phase: Phase, aspect: number): View {
   if (phase === "start") {
     return mobile
       ? { position: [5, 6, 10], look: [0, 0.5, -1], fov }
-      : { position: [4, 5, 9], look: [0, 0.5, -1], fov };
+      : { position: [3, 5, 11], look: [0, 0.5, -1], fov };
   }
   if (phase === "over" || phase === "clear") {
     return mobile
@@ -385,20 +486,60 @@ function counterView(aspect: number, turn: number): View {
   };
 }
 
-// Start-screen card (DOM, pushed through the HUD slot). Rendered as a component
-// element so it reconciles like normal DOM — the picked run mode stays visibly
-// highlighted and the Play button names the chosen sprint/week/endless.
+// Kitchen framing (Pizza Garden pattern): the counter, menu pizzas, pantry
+// table and oven in view at turn 0. In garden mode (turn PI) the camera
+// swings to the far side and looks DOWN at the plot rows — the plots are
+// the subject there, not the counter — so planting/watering/harvesting
+// reads at a glance. Both ends ease through the shared turn mix.
+function kitchenView(aspect: number, turn: number): View {
+  const mobile = aspect < 0.8;
+  const kitchen = mobile
+    ? { distance: 7.6, height: 6.2, ahead: 3, lookY: -0.2, fov: 62 }
+    : { distance: 4.8, height: 3.6, ahead: 2.8, lookY: -0.2, fov: 50 };
+  // Garden end: anchored on the plots themselves (rows at z 6.3 / 8), the
+  // camera sits beyond the far row, high enough to look down over both
+  // rows with the back wall + kitchen behind the view.
+  const plotCenterZ = (KITCHEN_PLOT_SPOTS[0][1] + KITCHEN_PLOT_SPOTS[KITCHEN_PLOT_SPOTS.length - 1][1]) / 2;
+  const garden = mobile
+    ? { pos: [0, 8.5, plotCenterZ + 5.2] as [number, number, number], look: [0, 0, plotCenterZ] as [number, number, number], fov: 62 }
+    : { pos: [0, 6.8, plotCenterZ + 4.6] as [number, number, number], look: [0, 0, plotCenterZ] as [number, number, number], fov: 50 };
+  const t = (1 - Math.cos(turn)) / 2;
+  const mix = (a: number, b: number) => a + (b - a) * t;
+  // Kitchen end (turn 0): in front of the counter, looking at it.
+  const kitchenPos: [number, number, number] = [0, KITCHEN_COUNTER_TOP + kitchen.height, KITCHEN_COUNTER_Z + kitchen.distance];
+  const kitchenLook: [number, number, number] = [0, KITCHEN_COUNTER_TOP + kitchen.lookY, KITCHEN_COUNTER_Z - kitchen.ahead];
+  return {
+    position: [mix(kitchenPos[0], garden.pos[0]), mix(kitchenPos[1], garden.pos[1]), mix(kitchenPos[2], garden.pos[2])],
+    look: [mix(kitchenLook[0], garden.look[0]), mix(kitchenLook[1], garden.look[1]), mix(kitchenLook[2], garden.look[2])],
+    fov: mix(kitchen.fov, garden.fov),
+  };
+}
+
+// Initial menu screen (DOM, pushed through the HUD slot). Rendered as a
+// component element so it reconciles like normal DOM — the picked run mode
+// stays visibly highlighted and the Play button names the chosen
+// sprint/week/endless. Views: main (Continue / New Game / Settings),
+// new-game (run-mode picker + Play), settings (SFX on/off).
 function StartCard({
   pickedMode,
   bests,
+  savedRun,
+  sfxEnabled,
   onPick,
   onPlay,
+  onContinue,
+  onSetSfx,
 }: {
   pickedMode: RunMode;
   bests: Bests;
+  savedRun: Save | null;
+  sfxEnabled: boolean;
   onPick: (mode: RunMode) => void;
   onPlay: () => void;
+  onContinue: () => void;
+  onSetSfx: (next: boolean) => void;
 }) {
+  const [menuView, setMenuView] = useState<"main" | "new" | "settings">("main");
   const picked = RUN_MODES.find((entry) => entry.id === pickedMode);
   const pickedKey = picked?.id ?? "week";
   return (
@@ -408,51 +549,99 @@ function StartCard({
         <p className={styles.startTagline}>
           Build a town each morning, serve its customers by day, pay the bills at night.
         </p>
-        <div className={styles.startModesRow} role="group" aria-label="Run length">
-          {RUN_MODES.map((entry) => {
-            const selected = pickedMode === entry.id;
-            const best = bests[entry.id] ?? 0;
-            return (
+        {menuView === "main" ? (
+          <>
+            <div className={styles.startMenuRow}>
+              {savedRun ? (
+                <button className={styles.startPlay} type="button" onClick={onContinue}>
+                  Continue — Day {savedRun.city.day}
+                </button>
+              ) : null}
               <button
-                key={entry.id}
+                className={[styles.startPlay, styles.startPlayGreen].join(" ")}
                 type="button"
-                className={[styles.startModeBtn, selected ? styles.startModeSelected : ""].join(" ")}
-                aria-pressed={selected}
-                onClick={() => onPick(entry.id)}
+                onClick={() => setMenuView("new")}
               >
-                <span className={styles.startModeName}>
-                  {selected ? "● " : ""}
-                  {entry.label}
-                </span>
-                <span className={styles.startModeBlurb}>{entry.blurb}</span>
-                {best > 0 ? <span className={styles.startModeBest}>Best {toScore(best)}</span> : null}
+                {`Play — ${picked?.label ?? "7-Day Week"}`}
               </button>
-            );
-          })}
-        </div>
-        <button className={styles.startPlay} type="button" onClick={onPlay}>
-          ▶ Play — {picked?.label ?? "7-Day Week"}
-          {picked?.days ? ` (${picked.days} ${picked.days === 1 ? "day" : "days"})` : " (no finish line)"}
-        </button>
-        <p className={styles.startChosen}>
-          Chosen: <strong>{picked?.label ?? "7-Day Week"}</strong>
-          {picked?.days
-            ? ` — ${picked.days} days to build, serve & pay bills each night.`
-            : " — endless: survive as many nights as you can; bills rise after day 7."}
-          {(bests[pickedKey] ?? 0) > 0 ? ` Best score ${toScore(bests[pickedKey] ?? 0)}.` : ""}
-        </p>
-        <ol className={styles.startSteps}>
-          <li>
-            <strong>1 · Morning:</strong> place Roads, Houses &amp; Shops (front rows), stock the shop.
-          </li>
-          <li>
-            <strong>2 · All day (07:00–19:00):</strong> tap your Shop to step inside and serve, bake, deliver &amp; fish — the town clock keeps running.
-          </li>
-          <li>
-            <strong>3 · Night (19:00):</strong> rent arrives, bills are paid — below $0 is bankrupt.
-          </li>
-        </ol>
-        <p className={styles.startHint}>Full rules: the ? button in-game.</p>
+              <button className={styles.startMenuBtn} type="button" onClick={() => setMenuView("settings")}>
+                ⚙ Settings — SFX {sfxEnabled ? "on" : "off"}
+              </button>
+            </div>
+            <details className={styles.startDetails}>
+              <summary className={styles.startSummary}>How to play — the 3 steps of a day</summary>
+              <ol className={styles.startSteps}>
+                <li>
+                  <strong>1 · Morning:</strong> place Roads, Houses &amp; Shops (front rows), stock the shop.
+                </li>
+                <li>
+                  <strong>2 · All day (07:00–19:00):</strong> tap your Shop to step inside and serve, bake, deliver &amp; fish — the town clock keeps running.
+                </li>
+                <li>
+                  <strong>3 · Night (19:00):</strong> rent arrives, bills are paid — below $0 is bankrupt.
+                </li>
+              </ol>
+              <p className={styles.startHint}>Full rules: the ? button in-game.</p>
+            </details>
+          </>
+        ) : menuView === "new" ? (
+          <>
+            <div className={styles.startModesRow} role="group" aria-label="Run length">
+              {RUN_MODES.map((entry) => {
+                const selected = pickedMode === entry.id;
+                const best = bests[entry.id] ?? 0;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    className={[styles.startModeBtn, selected ? styles.startModeSelected : ""].join(" ")}
+                    aria-pressed={selected}
+                    onClick={() => onPick(entry.id)}
+                  >
+                    <span className={styles.startModeName}>
+                      {selected ? "● " : ""}
+                      {entry.label}
+                    </span>
+                    <span className={styles.startModeBlurb}>{entry.blurb}</span>
+                    {best > 0 ? <span className={styles.startModeBest}>Best {toScore(best)}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+            <button className={styles.startPlay} type="button" onClick={onPlay}>
+              ▶ Start new town — {picked?.label ?? "7-Day Week"}
+              {picked?.days ? ` (${picked.days} ${picked.days === 1 ? "day" : "days"})` : " (no finish line)"}
+            </button>
+            <p className={styles.startChosen}>
+              Chosen: <strong>{picked?.label ?? "7-Day Week"}</strong>
+              {picked?.days
+                ? ` — ${picked.days} days to build, serve & pay bills each night.`
+                : " — endless: survive as many nights as you can; bills rise after day 7."}
+              {(bests[pickedKey] ?? 0) > 0 ? ` Best score ${toScore(bests[pickedKey] ?? 0)}.` : ""}
+            </p>
+            <button className={styles.startBackBtn} type="button" onClick={() => setMenuView("main")}>
+              ← Back to menu
+            </button>
+          </>
+        ) : (
+          <>
+            <div className={styles.startSettingsRow}>
+              <span className={styles.startSettingLabel}>🔊 Sound effects (SFX)</span>
+              <button
+                className={[styles.startToggleBtn, sfxEnabled ? styles.startToggleOn : ""].join(" ")}
+                type="button"
+                aria-pressed={sfxEnabled}
+                onClick={() => onSetSfx(!sfxEnabled)}
+              >
+                {sfxEnabled ? "On" : "Off"}
+              </button>
+            </div>
+            <p className={styles.startChosen}>Turning SFX off silences builds, sales, clicks and the night recap. Saved automatically.</p>
+            <button className={styles.startBackBtn} type="button" onClick={() => setMenuView("main")}>
+              ← Back to menu
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -509,7 +698,7 @@ function MetroCamera({
   resetTick,
 }: {
   phase: Phase;
-  viewMode: "town" | "shop";
+  viewMode: "town" | "shop" | "kitchen";
   pricingMode: boolean;
   // Bump to glide back to the default town view (⌂ chip); 0 = never armed.
   resetTick: number;
@@ -523,24 +712,32 @@ function MetroCamera({
   const framedView = useRef("");
   const resetSeen = useRef(resetTick);
   const inShop = viewMode === "shop";
+  const inKitchen = viewMode === "kitchen";
+  const inInterior = inShop || inKitchen;
 
-  // Entering the shop locks the orbit; back in town it unlocks and re-frames.
+  // Entering an interior locks the orbit; back in town it unlocks and re-frames.
   useEffect(() => {
-    if (!inShop) return;
+    if (!inInterior) return;
     framed.current = false;
     framedView.current = "";
-  }, [inShop]);
+  }, [inInterior]);
 
   // R3F cameras/controls are updated in place inside useFrame.
   // eslint-disable-next-line react-hooks/immutability
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 30);
-    const view = inShop ? counterView(aspect, turn.current) : cameraView(phase, aspect);
+    const view = inShop
+      ? counterView(aspect, turn.current)
+      : inKitchen
+        ? kitchenView(aspect, turn.current)
+        : cameraView(phase, aspect);
     const viewKey = inShop
       ? `shop-${pricingMode ? "front" : "behind"}-${Math.round(aspect * 10)}`
-      : `town-${phase}-${Math.round(aspect * 10)}`;
+      : inKitchen
+        ? `kitchen-${pricingMode ? "garden" : "inside"}-${Math.round(aspect * 10)}`
+        : `town-${phase}-${Math.round(aspect * 10)}`;
 
-    if (inShop) {
+    if (inInterior) {
       turn.current = damp(turn.current, pricingMode ? Math.PI : 0, 3, dt);
     } else if (resetTick !== resetSeen.current) {
       // Reset chip: drop the free view and glide home (town only).
@@ -549,12 +746,12 @@ function MetroCamera({
       framedView.current = "";
     }
 
-    if (controls) controls.enabled = !inShop;
+    if (controls) controls.enabled = !inInterior;
 
     // eslint-disable-next-line react-hooks/immutability
     camera.fov = damp(camera.fov, view.fov, 4, dt);
 
-    if (!inShop && framed.current) {
+    if (!inInterior && framed.current) {
       // Free bounded orbit: clamp the pan target to the board so the view
       // never slides off the diorama, then let the damped controls run.
       if (controls) {
@@ -576,7 +773,11 @@ function MetroCamera({
     look.current.y = damp(look.current.y, view.look[1], 4, dt);
     look.current.z = damp(look.current.z, view.look[2], 4, dt);
     camera.lookAt(look.current);
-    if (controls) {
+    // Only sync the target while driving in town. Calling update() in the
+    // shop would re-clamp the scripted price-side view (180° azimuth,
+    // short distance) back to the town orbit limits (±63°, 6–22) — the
+    // camera would pin at the azimuth limit and never fully rotate.
+    if (controls && !inInterior) {
       controls.target.copy(look.current);
       controls.update();
     }
@@ -588,10 +789,10 @@ function MetroCamera({
         camera.position.y - view.position[1],
         camera.position.z - view.position[2],
       ) <= 0.12 && Math.abs(camera.fov - view.fov) <= 0.5;
-    if (!inShop && arrived) {
+    if (!inInterior && arrived) {
       framed.current = true;
       framedView.current = viewKey;
-    } else if (inShop) {
+    } else if (inInterior) {
       framed.current = false;
       framedView.current = "";
     }
@@ -626,12 +827,46 @@ function loadCity(): Save | null {
       ...save.city,
       mode,
       level: typeof save.city.level === "number" ? save.city.level : 1,
-      grid: cloneGrid(save.city.grid ?? emptyGrid()),
+      grid: (() => {
+        const grid = cloneGrid(save.city.grid ?? emptyGrid());
+        // Legacy saves (pre-1×2 Garden) hold a lone garden cell: backfill
+        // the second footprint cell behind it when that cell is free, so
+        // the wide model renders whole. Occupied cells are left alone —
+        // buildingAnchor falls back gracefully either way.
+        for (let z = 0; z < GRID; z += 1) {
+          for (let x = 0; x < GRID; x += 1) {
+            if (grid[z][x] !== "garden") continue;
+            const partnerAbove = z + 1 < GRID && grid[z + 1][x] === "garden";
+            const partnerBelow = z - 1 >= 0 && grid[z - 1][x] === "garden";
+            if (!partnerAbove && !partnerBelow) {
+              if (z - 1 >= 0 && grid[z - 1][x] === "empty") grid[z - 1][x] = "garden";
+              else if (z + 1 < GRID && grid[z + 1][x] === "empty") grid[z + 1][x] = "garden";
+            }
+          }
+        }
+        return grid;
+      })(),
+      // Pre-inventory saves have no bought tools — start empty.
+      inventory: { ...(save.city.inventory ?? {}) },
     },
     sim: {
       ...fallback,
       ...(save.sim ?? {}),
-      stock: { ...emptyStock(), ...(save.sim?.stock ?? {}) },
+      // Towns whose Shop was placed before opening stock existed restore
+      // with all-zero staples — backfill so they open stocked like a new
+      // Shop (1 apple / 1 lemonade / 1 bread). Only when a shop exists.
+      stock: (() => {
+        const restored = { ...emptyStock(), ...(save.sim?.stock ?? {}) };
+        const grid = cloneGrid(save.city.grid ?? emptyGrid());
+        const hasShop = grid.some((row) => row.includes("shop"));
+        const starter = starterStock();
+        for (const product of PRODUCTS) {
+          if (hasShop && starter[product.id] > 0 && restored[product.id] <= 0) {
+            restored[product.id] = starter[product.id];
+          }
+        }
+        return restored;
+      })(),
       prices: { ...fairPrices(), ...(save.sim?.prices ?? {}) },
       pantry: { ...startPantry(), ...(save.sim?.pantry ?? {}) },
       plots:
@@ -793,7 +1028,7 @@ function ShopScene({
                 <SolidBox args={[0.24, 0.24, 0.24]} color={want.color} position={[0, 0.14, 0]} castShadow={false} />
                 {isFront && (
                   <Text color="#123" fontSize={0.18} position={[0, 0.46, 0]} anchorX="center" anchorY="middle">
-                    {want.name}
+                    {item.bargain > 0 ? `Too pricey ${Math.ceil(item.bargain)}s` : want.name}
                   </Text>
                 )}
                 <SolidBox
@@ -924,14 +1159,484 @@ function ShopCrate({
   );
 }
 
+// ---------- Kitchen scene (Pizza Garden pattern, inside the town) ----------
+// A standalone interior mirroring ShopScene: room + counter + menu pizzas,
+// pantry table and oven behind the counter, garden plots behind the back
+// wall (through the gate the chef walks), a walking queue of diners with
+// order bubbles + patience bars, and the chef who ferries toppings → oven
+// → counter. Reuses the same pantry/plots/oven sim as the town Kitchen
+// sheet it replaces; the town still advances diners in the background.
+function KitchenScene({
+  sim,
+  scene,
+  oven,
+  carrying,
+  pickingPlot,
+  onServePizza,
+  onTapPlot,
+  onPlant,
+  onBuyOven,
+  onToggleGarden,
+  gardenMode,
+  onExit,
+  attachDiner,
+  attachDinerBar,
+  attachOvenBar,
+  chefRef,
+}: {
+  sim: Sim;
+  scene: KitchenSceneView[];
+  oven: { slot: number; pizza: PizzaId; ready: boolean }[];
+  carrying: ChefCarry;
+  pickingPlot: number | null;
+  onServePizza: (id: PizzaId) => void;
+  onTapPlot: (index: number) => void;
+  onPlant: (index: number, crop: CropId) => void;
+  onBuyOven: () => void;
+  onToggleGarden: () => void;
+  gardenMode: boolean;
+  onExit: () => void;
+  attachDiner: (id: number, group: Group | null) => void;
+  attachDinerBar: (id: number, mesh: Mesh | null) => void;
+  attachOvenBar: (slot: number, mesh: Mesh | null) => void;
+  chefRef: React.RefObject<Group | null>;
+}) {
+  const slots: ({ pizza: Pizza; ready: boolean } | null)[] = Array.from({ length: sim.ovenSlots }, (_, slot) => {
+    const item = oven.find((entry) => entry.slot === slot);
+    return item ? { pizza: pizzaById(item.pizza), ready: item.ready } : null;
+  });
+  return (
+    <>
+      {/* room: floor, back wall with doorway, side walls, counter — same shell as the shop, garden behind */}
+      <SolidBox args={[30, 0.2, 30]} color="#eef3f8" position={[0, -0.2, 2]} castShadow={false} />
+      <SolidBox args={[9, 0.16, 8.4]} color="#f3efe6" position={[0, -0.08, 0.2]} castShadow={false} />
+      <SolidBox args={[9, 0.1, 2]} color="#d9dde3" position={[0, -0.13, -5.1]} castShadow={false} />
+      <SolidBox args={[3.8, 2.2, 0.2]} color="#f1e3cf" position={[-2.6, 1.1, -4]} />
+      <SolidBox args={[3.8, 2.2, 0.2]} color="#f1e3cf" position={[2.6, 1.1, -4]} />
+      <SolidBox args={[1.4, 0.5, 0.2]} color="#f1e3cf" position={[0, 1.95, -4]} />
+      <SolidBox args={[0.12, 1.7, 0.26]} color="#333333" position={[-0.76, 0.85, -4]} />
+      <SolidBox args={[0.12, 1.7, 0.26]} color="#333333" position={[0.76, 0.85, -4]} />
+      <SolidBox args={[0.2, 1.4, 8.4]} color="#f1e3cf" position={[-4.5, 0.7, 0.2]} />
+      <SolidBox args={[0.2, 1.4, 8.4]} color="#f1e3cf" position={[4.5, 0.7, 0.2]} />
+      <SolidBox args={[3.8, 1.1, 0.2]} color="#f1e3cf" position={[-2.6, 0.55, KITCHEN_BACK_WALL_Z]} />
+      <SolidBox args={[3.8, 1.1, 0.2]} color="#f1e3cf" position={[2.6, 0.55, KITCHEN_BACK_WALL_Z]} />
+      <SolidBox args={[2.8, 0.55, 0.12]} color="#e63946" position={[0, 2.6, -4.12]} />
+      <Text color="#fff" fontSize={0.3} position={[0, 2.6, -4.2]} rotation={[0, Math.PI, 0]} anchorX="center" anchorY="middle">
+        METRO GARDEN
+      </Text>
+      <SolidBox args={[5.4, KITCHEN_COUNTER_TOP - 0.06, 0.8]} color="#c47a3a" position={[0, (KITCHEN_COUNTER_TOP - 0.06) / 2, KITCHEN_COUNTER_Z]} />
+      <SolidBox args={[5.6, 0.06, 0.9]} color="#f3efe6" position={[0, KITCHEN_COUNTER_TOP - 0.03, KITCHEN_COUNTER_Z]} />
+      {/* garden yard behind the back wall */}
+      <SolidBox args={[9, 0.1, 5.4]} color="#a8d98a" position={[0, -0.11, 7.2]} castShadow={false} />
+      <SolidBox args={[0.1, 0.5, 5.4]} color="#ffffff" position={[-4.5, 0.25, 7.2]} />
+      <SolidBox args={[0.1, 0.5, 5.4]} color="#ffffff" position={[4.5, 0.25, 7.2]} />
+      <SolidBox args={[9.1, 0.5, 0.1]} color="#ffffff" position={[0, 0.25, 9.9]} />
+      {/* Back to town */}
+      <Button3D
+        args={[1.4, 0.36, 0.1]}
+        position={[3.4, 2.2, -3.8]}
+        color="#0099ff"
+        ink="#fff"
+        label="Back to town"
+        fontSize={0.15}
+        onPress={onExit}
+      />
+      {/* Garden / Kitchen swing (mirrors the shop's pricing swing). Offset
+          right of the counter so it never covers the front diner or their
+          order bubble in the queue. In garden view the camera looks down
+          at the plots from beyond the far row, so this counter-side button
+          is behind the view — the garden-side return below is the way back. */}
+      {!gardenMode ? (
+        <Button3D
+          args={[1.9, 0.34, 0.1]}
+          position={[2.25, 2.15, KITCHEN_COUNTER_Z]}
+          color="#7dce82"
+          ink="#123"
+          label="🥕 VIEW PLOTS"
+          fontSize={0.16}
+          onPress={onToggleGarden}
+        />
+      ) : null}
+      {/* Garden-side return (mirrors the BUY OVEN button on the other side
+          of this wall): mounted on the wall's garden face, facing the
+          garden camera, so it's always in view while tending plots. */}
+      {gardenMode ? (
+        <Button3D
+          args={[2.1, 0.42, 0.1]}
+          position={[1.9, 0.72, KITCHEN_BACK_WALL_Z + 0.16]}
+          color="#7dce82"
+          ink="#123"
+          label="⌂ BACK TO PIZZA"
+          fontSize={0.15}
+          onPress={onToggleGarden}
+        />
+      ) : null}
+      {/* menu pizzas on the counter — tap to serve the next diner */}
+      {PIZZAS.map((pizza, index) => (
+        <KitchenMenuPizza key={pizza.id} pizza={pizza} x={KITCHEN_MENU_X[index]} onServe={() => onServePizza(pizza.id)} />
+      ))}
+      {/* pantry table + oven behind the counter */}
+      <KitchenPantryTable pantry={sim.pantry} />
+      <KitchenOven slots={slots} barRef={attachOvenBar} />
+      {sim.ovenSlots < BIG_OVEN_SLOTS ? (
+        <Button3D
+          args={[2.1, 0.42, 0.1]}
+          position={[-1.9, 0.72, KITCHEN_BACK_WALL_Z + 0.16]}
+          color="#ff9900"
+          ink="#fff"
+          label={`BUY 2-PIZZA OVEN $${BIG_OVEN_COST}`}
+          fontSize={0.15}
+          onPress={onBuyOven}
+        />
+      ) : null}
+      {/* chef (ferries toppings/pizzas between pantry, oven and counter) */}
+      <KitchenChef ref={chefRef} carrying={carrying} />
+      {/* garden plots behind the back wall */}
+      {sim.plots.map((plot, index) => (
+        <KitchenPlot
+          key={index}
+          plot={plot}
+          index={index}
+          picking={pickingPlot === index}
+          onTap={() => onTapPlot(index)}
+          onPlant={(crop) => onPlant(index, crop.id)}
+        />
+      ))}
+      {/* walking diners with order bubbles + patience bars */}
+      {scene.map((item) => {
+        const order = item.order ? pizzaById(item.order) : null;
+        return (
+          <group key={item.id} ref={(g) => attachDiner(item.id, g)}>
+            <LowPolyPerson shirt={item.color} scale={0.85} />
+            {order && (
+              <group position={[0, 1.55, 0]}>
+                <group position={[0, 0.06, 0]} rotation={[0.5, 0, 0]}>
+                  <PizzaModel pizza={order} radius={0.2} />
+                </group>
+                {item.label && (
+                  <Text color="#123" fontSize={0.18} position={[0, 0.46, 0]} anchorX="center" anchorY="middle">
+                    {order.name}
+                  </Text>
+                )}
+                <SolidBox
+                  ref={(m) => attachDinerBar(item.id, m)}
+                  args={[0.6, 0.06, 0.04]}
+                  color="#7dce82"
+                  position={[0, -0.08, 0]}
+                  castShadow={false}
+                />
+              </group>
+            )}
+          </group>
+        );
+      })}
+    </>
+  );
+}
+
+// A flat pizza with its toppings scattered on top (Pizza Garden pattern).
+function PizzaModel({ pizza, radius = 0.36 }: { pizza: Pizza; radius?: number }) {
+  const toppings = pizza.needs.filter((id) => id !== "tomato").map((id) => cropById(id).color);
+  const bits = Array.from({ length: 6 }, (_, index) => {
+    const angle = (index / 6) * Math.PI * 2;
+    return { angle, color: toppings[index % toppings.length] };
+  });
+  return (
+    <group>
+      <mesh position={[0, 0.025, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[radius, radius, 0.05, 12]} />
+        <meshStandardMaterial color="#e9b872" flatShading />
+      </mesh>
+      <mesh position={[0, 0.054, 0]} receiveShadow>
+        <cylinderGeometry args={[radius * 0.84, radius * 0.84, 0.01, 12]} />
+        <meshStandardMaterial color="#d1495b" flatShading />
+      </mesh>
+      <mesh position={[0, 0.062, 0]} receiveShadow>
+        <cylinderGeometry args={[radius * 0.7, radius * 0.7, 0.01, 10]} />
+        <meshStandardMaterial color="#fff3c4" flatShading />
+      </mesh>
+      {bits.map((bit) => (
+        <mesh
+          key={bit.angle}
+          position={[Math.cos(bit.angle) * radius * 0.45, 0.08, Math.sin(bit.angle) * radius * 0.45]}
+          castShadow
+        >
+          <boxGeometry args={[radius * 0.2, radius * 0.08, radius * 0.2]} />
+          <meshStandardMaterial color={bit.color} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+function KitchenMenuPizza({ pizza, x, onServe }: { pizza: Pizza; x: number; onServe: () => void }) {
+  const press = (event: { stopPropagation: () => void }) => {
+    event.stopPropagation();
+    onServe();
+  };
+  return (
+    <group position={[x, KITCHEN_COUNTER_TOP, KITCHEN_COUNTER_Z]}>
+      <SolidBox args={[1.2, 0.05, 0.66]} color="#ffffff" position={[0, 0.025, 0]} />
+      <group position={[0, 0.05, 0]}>
+        <PizzaModel pizza={pizza} radius={0.28} />
+      </group>
+      <SolidBox
+        args={[1.4, 0.6, 0.8]}
+        position={[0, 0.3, 0]}
+        opacity={0}
+        castShadow={false}
+        receiveShadow={false}
+        onClick={press}
+      />
+      <Text color="#123" fontSize={0.15} position={[0, -0.24, 0.42]} anchorX="center" anchorY="middle">
+        {`${pizza.name} $${pizza.price}`}
+      </Text>
+      <Text color="#5b2f12" fontSize={0.1} position={[0, -0.42, 0.42]} anchorX="center" anchorY="middle">
+        {pizza.needs.map((id) => cropById(id).name).join(" + ")}
+      </Text>
+    </group>
+  );
+}
+
+const KITCHEN_BIN_X = [-0.65, 0, 0.65];
+const KITCHEN_BIT = 0.1;
+const KITCHEN_BIT_GAP = 0.12;
+
+function KitchenPantryTable({ pantry }: { pantry: Pantry }) {
+  return (
+    <group position={[KITCHEN_PANTRY_X, 0, 3.75]}>
+      <SolidBox args={[2, 0.08, 0.8]} color="#c9a27a" position={[0, 0.86, 0]} />
+      <SolidBox args={[0.1, 0.82, 0.1]} color="#8a6a4a" position={[-0.9, 0.41, -0.3]} />
+      <SolidBox args={[0.1, 0.82, 0.1]} color="#8a6a4a" position={[-0.9, 0.41, 0.3]} />
+      <SolidBox args={[0.1, 0.82, 0.1]} color="#8a6a4a" position={[0.9, 0.41, -0.3]} />
+      <SolidBox args={[0.1, 0.82, 0.1]} color="#8a6a4a" position={[0.9, 0.41, 0.3]} />
+      {CROPS.map((crop, index) => (
+        <group key={crop.id} position={[KITCHEN_BIN_X[index], 0.9, 0]}>
+          <SolidBox args={[0.56, 0.08, 0.56]} color="#f3efe6" position={[0, 0.04, 0]} />
+          {Array.from({ length: Math.min(pantry[crop.id], MAX_PANTRY) }, (_, bit) => {
+            const layer = Math.floor(bit / 16);
+            const row = Math.floor((bit % 16) / 4);
+            const col = bit % 4;
+            return (
+              <SolidBox
+                key={bit}
+                args={[KITCHEN_BIT, KITCHEN_BIT, KITCHEN_BIT]}
+                color={crop.color}
+                position={[(col - 1.5) * KITCHEN_BIT_GAP, 0.08 + KITCHEN_BIT / 2 + layer * KITCHEN_BIT_GAP, (row - 1.5) * KITCHEN_BIT_GAP]}
+              />
+            );
+          })}
+          <Text color="#123" fontSize={0.11} position={[0, 0.42, 0.3]} rotation={[-0.6, 0, 0]} anchorX="center" anchorY="middle">
+            {`${crop.name} ${pantry[crop.id]}`}
+          </Text>
+        </group>
+      ))}
+    </group>
+  );
+}
+
+type KitchenOvenSlot = { pizza: Pizza; ready: boolean } | null;
+const KITCHEN_SLOT_GAP = 0.42;
+
+function KitchenOven({
+  slots,
+  barRef,
+}: {
+  slots: KitchenOvenSlot[];
+  barRef: (slot: number, mesh: Mesh | null) => void;
+}) {
+  const double = slots.length > 1;
+  const doorWidth = double ? 0.5 : 0.7;
+  const hot = slots.some((slot) => slot !== null);
+  return (
+    <group position={[KITCHEN_OVEN_X, 0, 3.75]}>
+      <SolidBox args={[1.3, 1.1, 0.9]} color="#b5523b" position={[0, 0.55, 0]} />
+      <SolidBox args={[1.1, 0.12, 0.8]} color="#8f3d2c" position={[0, 1.16, 0]} />
+      <SolidBox args={[0.26, 0.7, 0.26]} color="#5c6770" position={[0.4, 1.55, 0.15]} />
+      {slots.map((item, slot) => (
+        <mesh key={slot} position={[double ? (slot - 0.5) * 0.6 : 0, 0.62, -0.46]}>
+          <boxGeometry args={[doorWidth, 0.36, 0.04]} />
+          <meshStandardMaterial
+            color={item ? "#ffb347" : "#2b1d14"}
+            emissive={item ? "#ff7a1a" : "#000000"}
+            emissiveIntensity={item ? 2 : 0}
+          />
+        </mesh>
+      ))}
+      {hot && <pointLight position={[0, 0.9, -0.8]} color="#ff9a3c" intensity={3} distance={4} />}
+      {slots.map(
+        (item, slot) =>
+          item && (
+            <group key={slot} position={[0, slot * KITCHEN_SLOT_GAP, 0]}>
+              <Text color="#123" fontSize={0.14} position={[0, 1.72, 0.55]} rotation={[-0.6, 0, 0]} anchorX="center" anchorY="middle">
+                {item.ready ? `${item.pizza.name} ready` : `Baking ${item.pizza.name}`}
+              </Text>
+              <group position={[0, 1.5, 0.55]} rotation={[-0.6, 0, 0]}>
+                <SolidBox args={[0.9, 0.08, 0.04]} color="#d9dde3" castShadow={false} />
+                <SolidBox
+                  ref={(mesh) => barRef(slot, mesh)}
+                  args={[KITCHEN_OVEN_BAR, 0.08, 0.05]}
+                  color="#ff9900"
+                  position={[0, 0, 0.01]}
+                  castShadow={false}
+                />
+              </group>
+            </group>
+          ),
+      )}
+    </group>
+  );
+}
+
+const KITCHEN_PLOT_SIZE: [number, number] = [1.4, 1.2];
+const KITCHEN_LEAF = "#6cbf5a";
+const KITCHEN_DRY_LEAF = "#c9b458";
+const KITCHEN_SOIL = "#8a5a3b";
+const KITCHEN_WET_SOIL = "#5b3a24";
+const KITCHEN_PICK_SOIL = "#b07a52";
+const KITCHEN_TILT: [number, number, number] = [-0.6, 0, 0];
+
+function KitchenPlant({ x, height, leaf, fruit }: { x: number; height: number; leaf: string; fruit: string | null }) {
+  return (
+    <group position={[x, 0, 0]}>
+      <SolidBox args={[0.05, height, 0.05]} color={leaf} position={[0, height / 2, 0]} />
+      <SolidBox args={[0.3 * (0.5 + height), 0.05, 0.1]} color={leaf} position={[0, height * 0.6, 0]} />
+      <SolidBox args={[0.1, 0.05, 0.3 * (0.5 + height)]} color={leaf} position={[0, height * 0.85, 0]} />
+      {fruit && (
+        <>
+          <SolidBox args={[0.13, 0.13, 0.13]} color={fruit} position={[0.1, height * 0.7, 0.08]} />
+          <SolidBox args={[0.13, 0.13, 0.13]} color={fruit} position={[-0.1, height * 0.95, -0.06]} />
+        </>
+      )}
+    </group>
+  );
+}
+
+function kitchenPlotNote(plot: Plot) {
+  if (!plot.crop) return "Empty · tap to plant";
+  const crop = cropById(plot.crop);
+  if (isRipe(plot)) return `${crop.name} ripe · tap to pick`;
+  if (!plot.watered) return `${crop.name} · tap to water`;
+  return `${crop.name} · grows tonight`;
+}
+
+function KitchenPlot({
+  plot,
+  index,
+  picking,
+  onTap,
+  onPlant,
+}: {
+  plot: Plot;
+  index: number;
+  picking: boolean;
+  onTap: () => void;
+  onPlant: (crop: (typeof CROPS)[number]) => void;
+}) {
+  const [x, z] = KITCHEN_PLOT_SPOTS[index];
+  const tap = (event: { stopPropagation: () => void }) => {
+    event.stopPropagation();
+    onTap();
+  };
+  const crop = plot.crop ? cropById(plot.crop) : null;
+  const ripe = isRipe(plot);
+  const growth = crop ? Math.min(1, plot.age / crop.growDays) : 0;
+  const leaf = plot.dry > 0 && !plot.watered ? KITCHEN_DRY_LEAF : KITCHEN_LEAF;
+  const soil = picking ? KITCHEN_PICK_SOIL : plot.watered ? KITCHEN_WET_SOIL : KITCHEN_SOIL;
+  return (
+    <group position={[x, 0, z]}>
+      <SolidBox args={[KITCHEN_PLOT_SIZE[0], 0.12, KITCHEN_PLOT_SIZE[1]]} color={soil} position={[0, 0, 0]} />
+      {crop &&
+        [-0.35, 0.35].map((plantX) => (
+          <KitchenPlant
+            key={plantX}
+            x={plantX}
+            height={0.18 + growth * 0.42}
+            leaf={leaf}
+            fruit={ripe ? crop.color : null}
+          />
+        ))}
+      <SolidBox
+        args={[KITCHEN_PLOT_SIZE[0], 0.7, KITCHEN_PLOT_SIZE[1]]}
+        position={[0, 0.35, 0]}
+        opacity={0}
+        castShadow={false}
+        receiveShadow={false}
+        onClick={tap}
+      />
+      <Text
+        color="#123"
+        fontSize={0.13}
+        maxWidth={1.6}
+        textAlign="center"
+        position={[0, picking ? 1.2 : 0.95, 0]}
+        rotation={KITCHEN_TILT}
+        anchorX="center"
+        anchorY="middle"
+      >
+        {picking ? "Pick a seed" : kitchenPlotNote(plot)}
+      </Text>
+      {picking &&
+        CROPS.map((seed, seedIndex) => (
+          <Button3D
+            key={seed.id}
+            args={[0.62, 0.3, 0.06]}
+            position={[(seedIndex - 1) * 0.68, 0.8, 0.1]}
+            rotation={KITCHEN_TILT}
+            color={seed.color}
+            ink="#fff"
+            label={`${seed.name} $${seed.seedCost}`}
+            fontSize={0.1}
+            onPress={() => onPlant(seed)}
+          />
+        ))}
+    </group>
+  );
+}
+
+// The chef in whites (Pizza Garden pattern): carries toppings on the way to
+// the oven, a finished pizza on the way back to the counter.
+const KitchenChef = forwardRef<Group, { carrying: ChefCarry }>(function KitchenChef({ carrying }, ref) {
+  const carryPizza = carrying?.kind === "pizza" ? pizzaById(carrying.pizza) : null;
+  return (
+    <group ref={ref} position={[KITCHEN_CHEF_HOME[0], 0, KITCHEN_CHEF_HOME[1]]} rotation={[0, Math.PI, 0]}>
+      <LowPolyPerson shirt="#ffffff" carrying={carrying !== null}>
+        <mesh position={[0, 1.58, 0]} castShadow>
+          <cylinderGeometry args={[0.15, 0.15, 0.08, 8]} />
+          <meshStandardMaterial color="#f7f7f7" flatShading />
+        </mesh>
+        <mesh position={[0, 1.7, 0]} castShadow>
+          <sphereGeometry args={[0.18, 7, 5]} />
+          <meshStandardMaterial color="#f7f7f7" flatShading />
+        </mesh>
+      </LowPolyPerson>
+      {carrying?.kind === "toppings" &&
+        carrying.colors.map((color, index) => (
+          <SolidBox
+            key={`${color}-${index}`}
+            args={[0.12, 0.12, 0.12]}
+            color={color}
+            position={[(index - (carrying.colors.length - 1) / 2) * 0.15, 1.02, 0.42]}
+          />
+        ))}
+      {carryPizza && (
+        <group position={[0, 0.98, 0.42]}>
+          <PizzaModel pizza={carryPizza} radius={0.26} />
+        </group>
+      )}
+    </group>
+  );
+});
+
 export function MetroGreensGame() {
-  const { pausedRef, playSoundEffect, setOrbitLocked, showSnackbar } = useGameCore();
+  const { pausedRef, playSoundEffect: playSound, setOrbitLocked, showSnackbar } = useGameCore();
   const setHud = useGameHudSetter();
   const city = useRef<City>(freshCity());
   const sim = useRef<Sim>(freshSim());
   const phaseRef = useRef<Phase>("start");
   const toolRef = useRef<ToolId>("house");
   const recap = useRef<Recap | null>(null);
+  const pendingRecapFinish = useRef<PendingRecapFinish | null>(null);
   const citizens = useRef<CitizenState[]>([]);
   const nextCitizenId = useRef(1);
   const citizenBodies = useRef(new Map<number, Group>());
@@ -969,30 +1674,60 @@ export function MetroGreensGame() {
   const pondHoldingKey = useRef(false);
   const pondBobberPos = useRef<{ x: number; z: number; visible: boolean }>({ ...EMPTY_BOBBER });
   const pondSpot = useRef<{ x: number; z: number } | null>(null);
-  const [view, setView] = useState<City>(() => freshCity());
+  // Initial view seeds with the menu backdrop town (see menuBackdropGrid);
+  // beginRun replaces it with the real run on Play/Continue.
+  const [view, setView] = useState<City>(() => ({ ...freshCity(), grid: menuBackdropGrid() }));
   const [phase, setPhase] = useState<Phase>("start");
   usePauseGate(phase === "day" || phase === "closing");
   const [tool, setTool] = useState<ToolId>("house");
   const [hover, setHover] = useState<{ x: number; z: number } | null>(null);
+  // Mouse position for the selected-tool cursor badge (emoji that follows
+  // the pointer anywhere on the town view, not just over a tile).
+  const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
   const [bests, setBests] = useState<Bests>({});
   const [pickedMode, setPickedMode] = useState<RunMode>("week");
+  // Settings (menu screen): SFX on/off, persisted in the save record so the
+  // choice survives reloads. The ref mirrors state for use inside frame
+  // loops / timers that can't read react state. Default ON; old saves
+  // without the flag also mean ON.
+  const [sfxEnabled, setSfxEnabled] = useState(true);
+  const sfxEnabledRef = useRef(true);
+  // Saved run offered by the menu's Continue button (loaded on mount, not
+  // auto-resumed — the menu is the entry point now).
+  const [savedRun, setSavedRun] = useState<Save | null>(null);
   const [ending, setEnding] = useState<Ending>("week");
-  const [recapView, setRecapView] = useState<{ lines: string[]; shown: number } | null>(null);
+  // Night recap (DOM card via the HUD portal, not 3D text): labelled rows
+  // revealed one by one by runRecap's timer; `revealed` gates the button.
+  const [recapView, setRecapView] = useState<{
+    day: number;
+    rows: { label: string; value: string; tone?: "good" | "bad" }[];
+    finalText: string;
+    bankrupt: boolean;
+    shown: number;
+    revealed: boolean;
+  } | null>(null);
   const [crowd, setCrowd] = useState<CitizenState[]>([]);
   const [simView, setSimView] = useState<Sim>(() => freshSim());
+  // Live "Sold today" readout for the day pill: mirrors the day* refs on
+  // every sale-ish event (and once a minute) so the HUD shows today's
+  // takings mid-day instead of only in the 19:00 night recap.
+  const [dayView, setDayView] = useState({ sold: 0, earned: 0, kitchen: 0, deliveries: 0, fish: 0, fishCount: 0, lost: 0 });
   const [openLines, setOpenLines] = useState<{ timeLeft: number; shoppers: number; diners: number; vans: number; pendingBag: string | null } | null>(null);
   const [vanView, setVanView] = useState<{ id: number; x: number; z: number; yaw: number; ready: boolean }[]>([]);
   const [bagCode, setBagCode] = useState("");
   const [pondView, setPondView] = useState<PondView | null>(null);
   const [showHelp, setShowHelp] = useState(false);
-  const [plantPlotIdx, setPlantPlotIdx] = useState(0);
   // Dock + sheet UI (UI_PATTERNS.md §1–2): which system's sheet is open, and
   // the collapsible stats strip. desiredPanel is what the player last asked
   // for — kept across phase changes so the Kitchen sheet reopens its pond
   // sister next morning, but it never forces a sheet open during Open
   // unless the customer/keyboard auto-open rules below say so.
-  const [panel, setPanel] = useState<"build" | "shop" | "kitchen" | "depot" | "pond" | "customers" | null>("build");
-  const [desiredPanel, setDesiredPanel] = useState<"shop" | "kitchen" | "depot" | "pond" | "customers" | null>(null);
+  const [panel, setPanel] = useState<"build" | "shop" | "depot" | "pond" | "customers" | null>("build");
+  const [desiredPanel, setDesiredPanel] = useState<"shop" | "depot" | "pond" | "customers" | null>(null);
+  // Build-sheet sub-tab: essentials (Road/House/Shop) shown first; the
+  // extras (Park/Garden/Pond/Depot/Plaza/Factory + Bulldoze) live on a
+  // second tab in the same sheet. Resets to essentials on a fresh run.
+  const [buildTab, setBuildTab] = useState<"essentials" | "more">("essentials");
   const [statsOpen, setStatsOpen] = useState(false);
   const panelRef = useRef(panel);
   const desiredPanelRef = useRef(desiredPanel);
@@ -1004,6 +1739,27 @@ export function MetroGreensGame() {
   desiredPanelRef.current = desiredPanel;
   const bestsRef = useRef(bests);
   bestsRef.current = bests;
+  // Gated SFX player: same signature as GameCore's, but silent while the
+  // settings toggle is off. Every call site uses this instead of
+  // playSound directly, so one switch mutes the whole game.
+  const playSfx = (path: string, volume = 1) => {
+    if (!sfxEnabledRef.current) return;
+    playSound(path, volume);
+  };
+  const setSfx = (next: boolean) => {
+    sfxEnabledRef.current = next;
+    setSfxEnabled(next);
+    // Persist by merging into the stored save (if any) — writing the live
+    // refs from the menu would clobber a real town's dayMinutes with the
+    // menu's -1, and must never fabricate a save where none exists (that
+    // would make Continue offer an empty town). With no stored save, the
+    // day-phase / per-minute writers include the flag from state/ref once
+    // a run actually starts.
+    const storedSave = readGameRecord<Save>(GAME_ID)?.save;
+    if (storedSave) {
+      writeGameRecord(GAME_ID, { save: { ...storedSave, sfxEnabled: next } satisfies Save });
+    }
+  };
   // First-morning HUD reveal: pieces fade/slide in one by one instead of all at
   // once. Armed in beginRun and cleared once the build phase settles.
   const [hudReveal, setHudReveal] = useState(false);
@@ -1014,11 +1770,23 @@ export function MetroGreensGame() {
 
   const syncCity = () => setView(cloneCity(city.current));
   const syncSim = () => setSimView(cloneSim(sim.current));
+  // Mirror the day* refs into HUD state (see dayView). Called on every
+  // sale/loss event below and once per in-game minute from the frame loop.
+  const syncDay = () =>
+    setDayView({
+      sold: daySold.current,
+      earned: dayEarned.current,
+      kitchen: dayKitchen.current,
+      deliveries: dayDeliveries.current,
+      fish: dayFish.current,
+      fishCount: dayFishCount.current,
+      lost: dayLost.current,
+    });
 
   // --- Dock/sheet helpers (UI_PATTERNS.md §1–2) ---
   // togglePanel is the ONLY way the player opens/closes sheets by hand.
   const togglePanel = (
-    next: "build" | "shop" | "kitchen" | "depot" | "pond" | "customers",
+    next: "build" | "shop" | "depot" | "pond" | "customers",
   ) => {
     if (panelRef.current === next) {
       morningClosedRef.current = true;
@@ -1028,7 +1796,7 @@ export function MetroGreensGame() {
     morningClosedRef.current = false;
     setPanel(next);
     if (next !== "build") setDesiredPanel(next);
-    playSoundEffect(SFX.click, 0.4);
+    playSfx(SFX.click, 0.4);
   };
 
   // Auto-open-once rules. Early returns: first matching condition wins.
@@ -1043,7 +1811,15 @@ export function MetroGreensGame() {
       setDesiredPanel("depot");
       return;
     }
-    if (customerCount > 0 && wantedAutoSheet.current !== "customers") {
+    // Customers exist only once a business does — never auto-open the
+    // serve sheet on an empty board (shopCount/garden/pond/depot all 0).
+    const hasBusiness =
+      countTiles(city.current.grid, "shop") +
+        countTiles(city.current.grid, "garden") +
+        countTiles(city.current.grid, "pond") +
+        countTiles(city.current.grid, "depot") >
+      0;
+    if (hasBusiness && customerCount > 0 && wantedAutoSheet.current !== "customers") {
       wantedAutoSheet.current = "customers";
       setPanel("customers");
       setDesiredPanel("customers");
@@ -1059,11 +1835,14 @@ export function MetroGreensGame() {
   const setToolBoth = (next: ToolId) => {
     toolRef.current = next;
     setTool(next);
+    // Keep the selected tool on the visible Build sub-tab: an extra tool
+    // (e.g. restored from a save) must not hide behind the essentials tab.
+    setBuildTab(ESSENTIAL_TOOLS.some((entry) => entry.id === next) ? "essentials" : "more");
   };
 
   const syncCrowd = () => setCrowd(citizens.current.map((c) => ({ ...c })));
 
-  // --- PC clock: one continuous day, 07:00 -> 19:00 (1s = 1 in-game minute) ---
+  // --- PC clock: one continuous day, 07:00 -> 19:00 (6 in-game min per real second) ---
   const clockMinutes = () => Math.min(DAY_MINUTES, Math.round(dayClock.current));
   const clockLabel = () => {
     const mins = clockMinutes();
@@ -1078,37 +1857,69 @@ export function MetroGreensGame() {
   // to a "morning" phase — 19:00 is night, then 07:00 of the next day.
   const townAwake = () => phaseRef.current === "day" && dayClock.current >= 0;
 
-  // --- Shop scene (Corner Shop page inside the town) ---
-  // viewMode swaps the town board for the shop interior. The day clock and
-  // every town economy keep running while you are inside; only the camera
-  // and the rendered set change.
-  const [viewMode, setViewMode] = useState<"town" | "shop">("town");
-  const viewModeRef = useRef<"town" | "shop">("town");
+  // --- Interiors (Corner Shop / Pizza Garden pages inside the town) ---
+  // viewMode swaps the town board for the shop or kitchen interior. The day
+  // clock and every town economy keep running while you are inside; only the
+  // camera and the rendered set change.
+  const [viewMode, setViewMode] = useState<"town" | "shop" | "kitchen">("town");
+  const viewModeRef = useRef<"town" | "shop" | "kitchen">("town");
   // Bounded map orbit (town view): the Reset-view chip bumps this so the
-  // camera rig glides home. The shop camera is scripted — orbit locks there.
+  // camera rig glides home. Interior cameras are scripted — orbit locks there.
   const [resetTick, setResetTick] = useState(0);
   useEffect(() => {
-    setOrbitLocked(viewMode === "shop");
+    setOrbitLocked(viewMode !== "town");
     return () => setOrbitLocked(false);
   }, [setOrbitLocked, viewMode]);
+  // Track the pointer for the selected-tool cursor badge. Pointermove (not
+  // hover) so it follows anywhere; touch devices simply never emit it.
+  useEffect(() => {
+    const onMove = (event: PointerEvent) => setCursorPos({ x: event.clientX, y: event.clientY });
+    const onLeave = () => setCursorPos(null);
+    window.addEventListener("pointermove", onMove, { passive: true });
+    document.documentElement.addEventListener("pointerleave", onLeave);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      document.documentElement.removeEventListener("pointerleave", onLeave);
+    };
+  }, []);
   const enterShop = () => {
     if (pausedRef.current || phaseRef.current !== "day") return;
     if (countTiles(city.current.grid, "shop") === 0) {
-      playSoundEffect(SFX.error, 0.5);
+      playSfx(SFX.error, 0.5);
       showSnackbar("Build a Shop tile first");
       return;
     }
     viewModeRef.current = "shop";
     setViewMode("shop");
     setPanel(null);
-    playSoundEffect(SFX.door, 0.5);
+    playSfx(SFX.door, 0.5);
   };
   const exitShop = () => {
     viewModeRef.current = "town";
     setViewMode("town");
     morningClosedRef.current = true;
     setPanel(null);
-    playSoundEffect(SFX.click, 0.4);
+    playSfx(SFX.click, 0.4);
+  };
+  const enterKitchen = () => {
+    if (pausedRef.current || phaseRef.current !== "day") return;
+    if (countTiles(city.current.grid, "garden") === 0) {
+      playSfx(SFX.error, 0.5);
+      showSnackbar("Build a Garden tile first");
+      return;
+    }
+    viewModeRef.current = "kitchen";
+    setViewMode("kitchen");
+    setPanel(null);
+    syncKitchenScene();
+    playSfx(SFX.door, 0.5);
+  };
+  const exitKitchen = () => {
+    viewModeRef.current = "town";
+    setViewMode("town");
+    morningClosedRef.current = true;
+    setPanel(null);
+    playSfx(SFX.click, 0.4);
   };
   const shopBodies = useRef(new Map<number, Group>());
   const mapBodies = useRef(new Map<number, Group>());
@@ -1119,6 +1930,63 @@ export function MetroGreensGame() {
   const [shopScene, setShopScene] = useState<ShopSceneView[]>([]);
   const [carrying, setCarrying] = useState<ProductId | null>(null);
   const [pricingMode, setPricingMode] = useState(false);
+  // Kitchen scene (Pizza Garden pattern): diner bodies, the chef who ferries
+  // toppings/pizzas, oven slot view for the actor bars, and a plot picker for
+  // the in-scene seed buttons.
+  const kitchenBodies = useRef(new Map<number, Group>());
+  const kitchenBars = useRef(new Map<number, Mesh>());
+  const chefBody = useRef<Group>(null);
+  const chef = useRef<ChefState>({ x: KITCHEN_CHEF_HOME[0], z: KITCHEN_CHEF_HOME[1], facing: FACE_FRONT });
+  const ovenBarsRef = useRef(new Map<number, Mesh>());
+  const [kitchenScene, setKitchenScene] = useState<KitchenSceneView[]>([]);
+  const [chefCarrying, setChefCarrying] = useState<ChefCarry>(null);
+  const [ovenView, setOvenView] = useState<{ slot: number; pizza: PizzaId; ready: boolean }[]>([]);
+  const [pickingPlot, setPickingPlot] = useState<number | null>(null);
+  const pickingPlotRef = useRef<number | null>(null);
+  const attachDiner = (id: number, group: Group | null) => {
+    if (!group) {
+      kitchenBodies.current.delete(id);
+      return;
+    }
+    kitchenBodies.current.set(id, group);
+    const diner = diners.current.find((c) => c.id === id);
+    if (diner) group.position.set(diner.x, 0, diner.z);
+  };
+  const attachDinerBar = (id: number, mesh: Mesh | null) => {
+    if (!mesh) {
+      kitchenBars.current.delete(id);
+      return;
+    }
+    kitchenBars.current.set(id, mesh);
+  };
+  const attachOvenBar = (slot: number, mesh: Mesh | null) => {
+    if (!mesh) {
+      ovenBarsRef.current.delete(slot);
+      return;
+    }
+    ovenBarsRef.current.set(slot, mesh);
+    const order = orders.current.find((item) => item.slot === slot && (item.stage === "bake" || item.stage === "ready"));
+    fillOvenBar(mesh, order ? order.bake : BAKE_SECONDS);
+  };
+  const syncKitchenScene = () => {
+    const line = diners.current.filter((c) => !c.leaving);
+    const labeled = line.slice(0, sim.current.ovenSlots);
+    setKitchenScene(
+      diners.current.map((c) => ({
+        id: c.id,
+        color: c.color,
+        order: c.leaving ? null : c.order,
+        label: labeled.includes(c),
+      })),
+    );
+  };
+  const syncOvenView = () => {
+    setOvenView(
+      orders.current
+        .filter((o) => o.stage === "bake" || o.stage === "ready")
+        .map((o) => ({ slot: o.slot, pizza: o.pizza, ready: o.stage === "ready" })),
+    );
+  };
   const syncShopScene = () => {
     const front = shoppers.current.find((c) => !c.leaving);
     setShopScene(
@@ -1128,6 +1996,7 @@ export function MetroGreensGame() {
         want: c.leaving ? null : c.want,
         mapWant: c.leaving ? null : c.want,
         label: c === front,
+        bargain: c.bargain,
       })),
     );
   };
@@ -1165,7 +2034,7 @@ export function MetroGreensGame() {
   };
 
   const businessSeededDay = useRef(-1);
-  const beginRun = (next: City, nextSim: Sim, message: string, startMinutes = 0) => {
+  const beginRun = (next: City, nextSim: Sim, message: string, startMinutes = 0, intro = false) => {
     city.current = next;
     sim.current = nextSim;
     // Fresh runs start at 07:00; a restored save resumes mid-day where the
@@ -1179,15 +2048,21 @@ export function MetroGreensGame() {
     bags.current = [];
     shopErrand.current = null;
     shopKeeper.current = { x: SHOP_KEEPER_HOME[0], z: SHOP_KEEPER_HOME[1], facing: Math.PI };
+    chef.current = { x: KITCHEN_CHEF_HOME[0], z: KITCHEN_CHEF_HOME[1], facing: FACE_FRONT };
     viewModeRef.current = "town";
     setViewMode("town");
     setShopScene([]);
+    setKitchenScene([]);
+    setChefCarrying(null);
+    setOvenView([]);
+    setPickingPlot(null);
     setCarrying(null);
     setPricingMode(false);
     setVanView([]);
     setPondView(null);
     setOpenLines(null);
     recap.current = null;
+    pendingRecapFinish.current = null;
     setRecapView(null);
     setOpenLines(null);
     districtIndex.current = districtForProgress(next.day).index;
@@ -1201,28 +2076,27 @@ export function MetroGreensGame() {
     hudRevealTimer.current = setTimeout(() => setHudReveal(false), 2600);
     businessSeededDay.current = -1;
     goTo("day");
-    playSoundEffect(SFX.start, 0.5);
+    playSfx(intro ? SFX.intros[Math.floor(Math.random() * SFX.intros.length)] : SFX.start, 0.5);
     showSnackbar(message, 2600);
   };
 
   const startGame = (mode: RunMode = pickedMode) => {
     setToolBoth("house");
-    beginRun(freshCity(mode), freshSim(), "Day 1. Found your town — lay a road first");
+    beginRun(freshCity(mode), freshSim(), "Day 1. Found your town — lay a road first", 0, true);
+  };
+
+  // Menu "Continue": resume the parked save exactly where it was left
+  // (same restore the mount effect used to do automatically).
+  const continueGame = () => {
+    if (!savedRun) return;
+    setToolBoth(savedRun.tool);
+    setPickedMode(savedRun.city.mode);
+    beginRun(cloneCity(savedRun.city), cloneSim(savedRun.sim), `Welcome back. Day ${savedRun.city.day}`, savedRun.dayMinutes ?? 0);
   };
 
   const abandonRun = () => {
     if (!window.confirm("Start a new town from day 1? Current sim progress will be lost.")) return;
     startGame(city.current.mode);
-  };
-
-  const handleStart = (event: { stopPropagation: () => void }) => {
-    event.stopPropagation();
-    if (phaseRef.current === "day" || phaseRef.current === "closing") {
-      playSoundEffect(BAD);
-      showSnackbar("Game is already in progress!");
-      return;
-    }
-    startGame();
   };
 
   const endGame = (result: Ending, message: string) => {
@@ -1244,9 +2118,9 @@ export function MetroGreensGame() {
     syncCity();
     goTo("over");
     if (result === "week") {
-      playSoundEffect(SFX.cheer, 0.6);
+      playSfx(SFX.cheer, 0.6);
     } else {
-      playSoundEffect(BAD);
+      playSfx(BAD);
     }
     showSnackbar(message, 3200);
   };
@@ -1262,7 +2136,7 @@ export function MetroGreensGame() {
     const cleared = state.cash >= cfg.cashGoal && state.happiness >= cfg.happinessFloor;
     if (cleared) {
       goTo("clear");
-      playSoundEffect(SFX.cheer, 0.6);
+      playSfx(SFX.cheer, 0.6);
       showSnackbar(`Level ${cfg.level} clear — ${cfg.name}`, 3400);
       return;
     }
@@ -1284,7 +2158,7 @@ export function MetroGreensGame() {
     morningClosedRef.current = false;
     setPanel(desiredPanelRef.current ?? "build");
     goTo("day");
-    playSoundEffect(SFX.start, 0.5);
+    playSfx(SFX.start, 0.5);
     const district = districtForProgress(state.day);
     if (district.index !== districtIndex.current) {
       districtIndex.current = district.index;
@@ -1308,6 +2182,11 @@ export function MetroGreensGame() {
     orders.current = [];
     vans.current = [];
     bags.current = [];
+    chef.current = { x: KITCHEN_CHEF_HOME[0], z: KITCHEN_CHEF_HOME[1], facing: FACE_FRONT };
+    setChefCarrying(null);
+    setKitchenScene([]);
+    setOvenView([]);
+    setPickingPlot(null);
     setVanView([]);
     daySold.current = 0;
     dayEarned.current = 0;
@@ -1316,6 +2195,7 @@ export function MetroGreensGame() {
     dayDeliveries.current = 0;
     dayFish.current = 0;
     dayFishCount.current = 0;
+    syncDay();
     pondPhase.current = "idle";
     pondFight.current = null;
     pondFish.current = null;
@@ -1330,9 +2210,9 @@ export function MetroGreensGame() {
     // Retained for the "Close & pay bills" button: jumping the clock to
     // 19:00 settles the day exactly like waiting for the clock to reach it.
     if (pausedRef.current || phaseRef.current !== "day") return;
-    if (viewModeRef.current === "shop") {
-      playSoundEffect(SFX.error, 0.4);
-      showSnackbar("Leave the shop first (Back to town), then close the day");
+    if (viewModeRef.current !== "town") {
+      playSfx(SFX.error, 0.4);
+      showSnackbar("Leave the shop or garden first (Back to town), then close the day");
       return;
     }
     dayClock.current = DAY_MINUTES;
@@ -1354,7 +2234,7 @@ export function MetroGreensGame() {
     // First customer walks in after a drawn-out beat, not instantly — the
     // shop should feel discovered, not flooded, on day one.
     shopTimer.current = shopSpawnGap(s.rep, city.current.day);
-    kitchenTimer.current = 1.2;
+    kitchenTimer.current = kitchenSpawnGap(s.rep, city.current.day);
     // Slice 3: vans + bag queue spawn with the day (one van per depot).
     vans.current = startVans(depotCount);
     bags.current = makeBagQueue(depotCount);
@@ -1368,7 +2248,7 @@ export function MetroGreensGame() {
     setPondView({ phase: "idle", power: 0, tension: 0, distance: 0, surging: false, fish: null, bobber: null, spot: null });
     setOpenLines({ timeLeft: DAY_MINUTES, shoppers: 0, diners: 0, vans: vans.current.length, pendingBag: null });
     // startBusinessDay only seeds vans/bags; the phase stays "day" all day.
-    playSoundEffect(SFX.door, 0.5);
+    playSfx(SFX.door, 0.5);
     showSnackbar("Town awake — build, stock and serve until 19:00", 2400);
   };
 
@@ -1394,7 +2274,7 @@ export function MetroGreensGame() {
     const lines: RecapLine[] = [
       { text: `Night ${state.day} — the town settles` },
       {
-        text: `Shops sold $${toScore(earned)} · kitchens $${toScore(kitchen)} · vans $${toScore(deliveries)} · pond $${toScore(fishCash)}`,
+        text: `Shops sold $${toScore(earned)} · gardens $${toScore(kitchen)} · vans $${toScore(deliveries)} · pond $${toScore(fishCash)}`,
         sound: simIncome > 0 ? SFX.sale : undefined,
         act: () => {
           state.cash += simIncome;
@@ -1427,10 +2307,39 @@ export function MetroGreensGame() {
     ];
 
     recap.current = { lines, shown: 0, timer: RECAP_START, finish: () => finishDay(bankrupt, report) };
-    setRecapView({ lines: lines.map((l) => l.text), shown: 0 });
+    // Same numbers as the recap lines above, as labelled rows for the card.
+    // The cash/happiness acts stay on `lines` + runRecap timers; only the
+    // display moved from 3D text to a DOM overlay (readable, no overlap).
+    setRecapView({
+      day: state.day,
+      // Zero-amount income rows (Kitchens/Vans/Pond, and Shops/Rent at $0)
+      // are hidden so the card only lists money that actually moved.
+      // Population/happiness and served/fish/walked-out always show.
+      rows: [
+        ...(earned > 0 ? [{ label: "Shops sold", value: `$${toScore(earned)}`, tone: "good" as const }] : []),
+        ...(kitchen > 0 ? [{ label: "Gardens", value: `$${toScore(kitchen)}` }] : []),
+        ...(deliveries > 0 ? [{ label: "Vans", value: `$${toScore(deliveries)}` }] : []),
+        ...(fishCash > 0 ? [{ label: "Pond", value: `$${toScore(fishCash)}` }] : []),
+        ...(report.income > 0
+          ? [{ label: "Rent & taxes in", value: `$${toScore(report.income)}`, tone: "good" as const }]
+          : []),
+        { label: "Upkeep + bills out", value: `−$${toScore(report.upkeep + rent)}`, tone: "bad" as const },
+        {
+          label: "Population · Happiness · ★",
+          value: `${report.population} · ${report.happiness}% · ${toScore(sim.current.rep)}`,
+        },
+        { label: "Served · fish · walked out", value: `${sold} · ${fishCount} · ${lost}` },
+      ],
+      finalText: bankrupt
+        ? `Bills $${toScore(report.upkeep + rent)}. You had $${toScore(state.cash + simIncome + report.income)}. Bankrupt`
+        : `Cash left $${toScore(state.cash + net)}`,
+      bankrupt,
+      shown: 0,
+      revealed: false,
+    });
     setOpenLines(null);
     goTo("closing");
-    playSoundEffect(SFX.clock, 0.6);
+    playSfx(SFX.clock, 0.6);
   };
 
   const runRecap = (dt: number) => {
@@ -1439,17 +2348,30 @@ export function MetroGreensGame() {
     task.timer -= dt;
     if (task.timer > 0) return;
     if (task.shown >= task.lines.length) {
+      // All lines revealed: stop auto-advancing and wait for the player's
+      // "Start Day N" tap (see dismissRecap) instead of flipping straight
+      // to morning. finish() + advanceMorning run on that tap.
+      pendingRecapFinish.current = { finish: task.finish };
       recap.current = null;
-      advanceMorning();
-      task.finish();
+      setRecapView((current) => (current ? { ...current, revealed: true } : current));
       return;
     }
     const line = task.lines[task.shown];
     task.shown += 1;
     task.timer = task.shown >= task.lines.length ? RECAP_HOLD : RECAP_GAP;
     line.act?.();
-    playSoundEffect(line.sound ?? SFX.line, 0.5);
+    playSfx(line.sound ?? SFX.line, 0.5);
     setRecapView((current) => current && { ...current, shown: task.shown });
+  };
+
+  // "Start Day N" tap on the recap card: runs the deferred morning
+  // (spoils, gardens, timers) then finishDay (next day / clear / over).
+  const dismissRecap = () => {
+    const pending = pendingRecapFinish.current;
+    if (!pending || phaseRef.current !== "closing") return;
+    pendingRecapFinish.current = null;
+    advanceMorning();
+    pending.finish();
   };
 
   const advanceLevel = () => {
@@ -1462,14 +2384,14 @@ export function MetroGreensGame() {
     dayShownMinute.current = -1;
     businessSeededDay.current = -1;
     goTo("day");
-    playSoundEffect(SFX.start, 0.5);
+    playSfx(SFX.start, 0.5);
     showSnackbar(`Level ${cfg.level}: ${cfg.name} — ${cfg.goal}`, 3000);
   };
 
   // ----- Build interactions -----
 
   const tapTile = (x: number, z: number) => {
-    if (pausedRef.current || phaseRef.current !== "day" || viewModeRef.current === "shop") return;
+    if (pausedRef.current || phaseRef.current !== "day" || viewModeRef.current !== "town") return;
     const state = city.current;
     const current = state.grid[z][x];
     const selected = toolRef.current;
@@ -1477,13 +2399,21 @@ export function MetroGreensGame() {
     if (selected === "bulldoze") {
       if (current === "empty") return;
       if (state.cash < BULLDOZE_COST) {
-        playSoundEffect(SFX.error, 0.5);
+        playSfx(SFX.error, 0.5);
         showSnackbar("Not enough cash to bulldoze");
         return;
       }
       state.cash -= BULLDOZE_COST;
-      state.grid[z][x] = "empty";
-      playSoundEffect(SFX.build, 0.5);
+      // Wide buildings (Garden 1×2) clear ALL their footprint cells.
+      const anchor = buildingAnchor(state.grid, x, z);
+      if (anchor) {
+        for (const cell of footprintCells(current, anchor.x, anchor.z)) {
+          if (cell.x >= 0 && cell.x < GRID && cell.z >= 0 && cell.z < GRID) state.grid[cell.z][cell.x] = "empty";
+        }
+      } else {
+        state.grid[z][x] = "empty";
+      }
+      playSfx(SFX.build, 0.5);
       syncCity();
       showSnackbar(`${buildingById(current).name} demolished`, 1400);
       return;
@@ -1494,11 +2424,11 @@ export function MetroGreensGame() {
       // shop/garden/pond/depot opens its sheet instead of erroring.
       // Houses/roads/etc. still explain themselves. Tool must be a build
       // tool here — bulldoze already returned above.
-      const sheetFor: Partial<Record<TileKind, "shop" | "kitchen" | "pond" | "depot">> = {
+      const sheetFor: Partial<Record<TileKind, "shop" | "pond" | "depot" | "garden">> = {
         shop: "shop",
-        garden: "kitchen",
         pond: "pond",
         depot: "depot",
+        garden: "garden",
       };
       const sheet = sheetFor[current];
       if (sheet) {
@@ -1506,34 +2436,60 @@ export function MetroGreensGame() {
           enterShop();
           return;
         }
-        togglePanel(sheet);
+        if (current === "garden") {
+          enterKitchen();
+          return;
+        }
+        // "garden" already returned above, so sheet is a real panel id here.
+        togglePanel(sheet as "shop" | "pond" | "depot");
         return;
       }
-      playSoundEffect(SFX.error, 0.4);
+      playSfx(SFX.error, 0.4);
       showSnackbar("Tile occupied — bulldoze it first");
       return;
     }
     if (!isBuildable(z)) {
-      playSoundEffect(SFX.error, 0.4);
+      playSfx(SFX.error, 0.4);
       showSnackbar("That row is locked all game — build on the front 3 rows (greyed tiles at the back)");
       return;
     }
     const building = BUILDINGS.find((b) => b.id === selected);
     if (!building) return;
-    if (state.cash < building.cost) {
-      playSoundEffect(SFX.error, 0.5);
-      showSnackbar("Not enough cash");
+    // Wide buildings (Garden 1×2) need every footprint cell free + in
+    // bounds — the anchor alone being empty isn't enough.
+    if (!canPlace(state.grid, building.id, x, z)) {
+      playSfx(SFX.error, 0.4);
+      showSnackbar(`${building.name} needs ${building.cells ? `${building.cells.w}×${building.cells.d} cells` : "space"} — the cell behind (and beside) it must be free`);
       return;
     }
-    state.cash -= building.cost;
-    state.grid[z][x] = building.id;
-    playSoundEffect(SFX.build, 0.5);
+    // Placing consumes a bought copy from inventory (paid in pickTool).
+    // Without one there is nothing to place — buy it in the Build sheet.
+    const owned = state.inventory[selected] ?? 0;
+    if (owned <= 0) {
+      playSfx(SFX.error, 0.5);
+      showSnackbar(`No ${building.name} bought yet — pick ${building.name} ($${building.cost}) in Build first`);
+      return;
+    }
+    state.inventory = { ...state.inventory, [selected]: owned - 1 };
+    for (const cell of footprintCells(building.id, x, z)) {
+      state.grid[cell.z][cell.x] = building.id;
+    }
+    // A new Shop opens stocked: +1 apple, +1 lemonade, +1 bread (capped).
+    if (building.id === "shop") {
+      const starter = starterStock();
+      const s = sim.current;
+      for (const product of PRODUCTS) {
+        s.stock[product.id] = Math.min(MAX_STOCK, s.stock[product.id] + starter[product.id]);
+      }
+      syncSim();
+    }
+    playSfx(SFX.build, 0.5);
     syncCity();
     if (building.id === "road") showSnackbar("Road laid. Houses and shops next to roads earn more", 2000);
     else if (building.id === "house") showSnackbar("House built. It needs a road and jobs to thrive", 2000);
-    else if (building.id === "shop") showSnackbar("Shop opened. Adjacent roads boost its income. Stock it from the Shop tab", 2000);
+    else if (building.id === "shop") showSnackbar("Shop opened with 1 apple, 1 lemonade & 1 bread. Roads boost its income — tap it to step inside", 2000);
     else if (building.id === "park") showSnackbar("Park planted. Nearby homes earn more and feel happier", 2000);
-    else if (building.id === "garden") showSnackbar("Garden planted. Plant and water plots in the Kitchen tab", 2000);
+    else if (building.id === "garden") showSnackbar("Garden planted. Tap it to step inside — plant, water and bake in the garden", 2000);
     else if (building.id === "pond") showSnackbar("Pond dug. During Open Day, cast from the Pond tab and fish for cash", 2200);
     else if (building.id === "depot") showSnackbar("Depot raised. During Open Day, type each van's bag code to dispatch it", 2200);
     else if (building.id === "plaza") showSnackbar("Plaza paved. Echo bonuses come in a later slice", 2000);
@@ -1541,9 +2497,27 @@ export function MetroGreensGame() {
   };
 
   const pickTool = (next: ToolId) => {
-    if (pausedRef.current || phaseRef.current !== "day" || viewModeRef.current === "shop") return;
+    if (pausedRef.current || phaseRef.current !== "day" || viewModeRef.current !== "town") return;
+    // Buy-first: picking a building buys copies into inventory (charged
+    // now); Bulldoze stays free to select and is charged per demolition.
+    // Roads are bought 2 at a time for the same $4 as one — every other
+    // building is still one at a time at its listed price.
+    if (next !== "bulldoze") {
+      const building = BUILDINGS.find((b) => b.id === next);
+      if (!building) return;
+      const state = city.current;
+      const copies = next === "road" ? 2 : 1;
+      if (state.cash < building.cost) {
+        playSfx(SFX.error, 0.5);
+        showSnackbar(`Not enough cash for ${building.name} ($${building.cost})`);
+        return;
+      }
+      state.cash -= building.cost;
+      state.inventory = { ...state.inventory, [next]: (state.inventory[next] ?? 0) + copies };
+      syncCity();
+    }
     setToolBoth(next);
-    playSoundEffect(SFX.click, 0.4);
+    playSfx(SFX.click, 0.4);
     // Picking a tool means "now place it" — close the Build sheet so the
     // front-row tiles underneath are exposed and tappable. Without this the
     // sheet covers exactly the rows you're meant to click and every tap
@@ -1561,18 +2535,18 @@ export function MetroGreensGame() {
     const s = sim.current;
     const product = productById(id);
     if (city.current.cash < product.packCost) {
-      playSoundEffect(SFX.error, 0.5);
+      playSfx(SFX.error, 0.5);
       showSnackbar("Not enough cash");
       return;
     }
     if (s.stock[id] + product.packSize > MAX_STOCK) {
-      playSoundEffect(SFX.error, 0.5);
+      playSfx(SFX.error, 0.5);
       showSnackbar("Stock is full");
       return;
     }
     city.current.cash -= product.packCost;
     s.stock[id] += product.packSize;
-    playSoundEffect(SFX.pickUp, 0.5);
+    playSfx(SFX.pickUp, 0.5);
     syncCity();
     syncSim();
   };
@@ -1584,18 +2558,18 @@ export function MetroGreensGame() {
     const s = sim.current;
     const product = productById(id);
     if (city.current.cash < product.unitCost) {
-      playSoundEffect(SFX.error, 0.5);
+      playSfx(SFX.error, 0.5);
       showSnackbar("Not enough cash");
       return;
     }
     if (s.stock[id] + 1 > MAX_STOCK) {
-      playSoundEffect(SFX.error, 0.5);
+      playSfx(SFX.error, 0.5);
       showSnackbar("Stock is full");
       return;
     }
     city.current.cash -= product.unitCost;
     s.stock[id] += 1;
-    playSoundEffect(SFX.pickUp, 0.5);
+    playSfx(SFX.pickUp, 0.5);
     syncCity();
     syncSim();
   };
@@ -1606,40 +2580,40 @@ export function MetroGreensGame() {
     const next = Math.max(MIN_PRICE, Math.min(MAX_PRICE, s.prices[id] + delta));
     if (next === s.prices[id]) return;
     s.prices[id] = next;
-    playSoundEffect(SFX.click, 0.4);
+    playSfx(SFX.click, 0.4);
     syncSim();
   };
 
   const plantPlot = (index: number, crop: CropId) => {
-    if (pausedRef.current || phaseRef.current !== "day" || viewModeRef.current === "shop") return;
+    if (pausedRef.current || phaseRef.current !== "day") return;
     const s = sim.current;
     const plot = s.plots[index];
     if (!plot || plot.crop) return;
     const seed = cropById(crop);
     if (city.current.cash < seed.seedCost) {
-      playSoundEffect(SFX.error, 0.5);
+      playSfx(SFX.error, 0.5);
       showSnackbar("Not enough cash for seeds");
       return;
     }
     city.current.cash -= seed.seedCost;
     s.plots[index] = { crop, age: 0, watered: false, dry: 0 };
-    playSoundEffect(SFX.plant, 0.5);
+    playSfx(SFX.plant, 0.5);
     syncCity();
     syncSim();
   };
 
   const waterPlot = (index: number) => {
-    if (pausedRef.current || phaseRef.current !== "day" || viewModeRef.current === "shop") return;
+    if (pausedRef.current || phaseRef.current !== "day") return;
     const s = sim.current;
     const plot = s.plots[index];
     if (!plot?.crop || plot.watered) return;
     s.plots[index] = { ...plot, watered: true };
-    playSoundEffect(SFX.water, 0.5);
+    playSfx(SFX.water, 0.5);
     syncSim();
   };
 
   const harvestPlot = (index: number) => {
-    if (pausedRef.current || phaseRef.current !== "day" || viewModeRef.current === "shop") return;
+    if (pausedRef.current || phaseRef.current !== "day") return;
     const s = sim.current;
     const plot = s.plots[index];
     if (!plot?.crop || !isRipe(plot)) return;
@@ -1652,28 +2626,61 @@ export function MetroGreensGame() {
     const taken = Math.min(crop.harvest, room);
     s.pantry[plot.crop] += taken;
     s.plots[index] = { crop: null, age: 0, watered: false, dry: 0 };
-    playSoundEffect(SFX.harvest[Math.floor(Math.random() * SFX.harvest.length)], 0.5);
+    playSfx(SFX.harvest[Math.floor(Math.random() * SFX.harvest.length)], 0.5);
     syncSim();
   };
 
+  // In-scene plot tap (Pizza Garden pattern): empty opens the seed picker,
+  // ripe harvests, thirsty waters. The town floating buttons stay as a
+  // shortcut; both write to the same sim plots.
+  const tapKitchenPlot = (index: number) => {
+    if (pausedRef.current || phaseRef.current !== "day") return;
+    const plot = sim.current.plots[index];
+    if (!plot) return;
+    if (!plot.crop) {
+      const next = pickingPlotRef.current === index ? null : index;
+      pickingPlotRef.current = next;
+      setPickingPlot(next);
+      if (next !== null) playSfx(SFX.click, 0.4);
+      return;
+    }
+    pickingPlotRef.current = null;
+    setPickingPlot(null);
+    if (isRipe(plot)) {
+      harvestPlot(index);
+      return;
+    }
+    if (plot.watered) {
+      playSfx(SFX.click, 0.4);
+      showSnackbar("Already watered. It grows tonight", 1200);
+      return;
+    }
+    waterPlot(index);
+  };
+  const plantKitchenSeed = (index: number, crop: CropId) => {
+    plantPlot(index, crop);
+    pickingPlotRef.current = null;
+    setPickingPlot(null);
+  };
+
   const buyBigOven = () => {
-    if (pausedRef.current || phaseRef.current !== "day" || viewModeRef.current === "shop") return;
+    if (pausedRef.current || phaseRef.current !== "day") return;
     const s = sim.current;
     if (s.ovenSlots >= BIG_OVEN_SLOTS) {
       showSnackbar("Oven already upgraded", 1600);
       return;
     }
     if (city.current.cash < BIG_OVEN_COST) {
-      playSoundEffect(SFX.error, 0.5);
+      playSfx(SFX.error, 0.5);
       showSnackbar("Not enough cash for the big oven");
       return;
     }
     city.current.cash -= BIG_OVEN_COST;
     s.ovenSlots = BIG_OVEN_SLOTS;
-    playSoundEffect(SFX.sale, 0.5);
+    playSfx(SFX.sale, 0.5);
     syncCity();
     syncSim();
-    showSnackbar("Big oven installed — kitchens bake twice as fast", 2200);
+    showSnackbar("Big oven installed — gardens bake twice as fast", 2200);
   };
 
   // ----- Open-phase stepping (serving) -----
@@ -1755,7 +2762,7 @@ export function MetroGreensGame() {
       return;
     }
     if (result === "wrong") {
-      playSoundEffect(BAD, 0.5);
+      playSfx(BAD, 0.5);
       showSnackbar(`Wrong code. This bag's code is ${prettyCode(bag.code)}`, 2200);
       return;
     }
@@ -1767,7 +2774,7 @@ export function MetroGreensGame() {
     }
     setBagCode("");
     if (codeField.current) codeField.current.value = "";
-    playSoundEffect(SFX.dispatch, 0.5);
+    playSfx(SFX.dispatch, 0.5);
     showSnackbar(`Dispatched ${BAG_KIND_LABEL[bag.kind]} bag — $${bag.points} on delivery`, 2000);
     syncVanView();
   };
@@ -1784,7 +2791,7 @@ export function MetroGreensGame() {
       pondPower.current = 0;
       pondDir.current = 1;
       pondSetPhase("charging");
-      playSoundEffect(SFX.click, 0.4);
+      playSfx(SFX.click, 0.4);
       return;
     }
     if (current === "nibble") {
@@ -1795,7 +2802,7 @@ export function MetroGreensGame() {
       }
       pondFight.current = startFight(fish);
       pondSetPhase("fight");
-      playSoundEffect(SFX.sale, 0.6);
+      playSfx(SFX.sale, 0.6);
       showSnackbar(`${fish.name} on the line! Hold to reel, ease off in surges`, 2400);
       return;
     }
@@ -1804,7 +2811,7 @@ export function MetroGreensGame() {
       pondFish.current = null;
       pondBobberPos.current = { ...EMPTY_BOBBER };
       pondSetPhase("idle");
-      playSoundEffect(SFX.error, 0.5);
+      playSfx(SFX.error, 0.5);
       showSnackbar("Too soon! Fish scared off", 2000);
     }
   };
@@ -1828,7 +2835,7 @@ export function MetroGreensGame() {
     pondBiteTimer.current = randomBiteDelay();
     pondCastTimer.current = 0;
     pondSetPhase("waiting");
-    playSoundEffect(SFX.castSnap, 0.5);
+    playSfx(SFX.castSnap, 0.5);
     showSnackbar(`Landed in the ${ZONE_LABELS[zone]}. Wait for a bite…`, 2200);
   };
 
@@ -1840,18 +2847,19 @@ export function MetroGreensGame() {
     pondBobberPos.current = { ...EMPTY_BOBBER };
     if (result === "snapped" || !fish) {
       pondSetPhase("idle");
-      playSoundEffect(SFX.error, 0.6);
+      playSfx(SFX.error, 0.6);
       showSnackbar(fish ? `Line snapped! The ${fish.name} got away` : "Line snapped!", 2200);
       return;
     }
     const worth = fishWorth(fish, fight?.tension ?? 0);
     dayFish.current += worth;
     dayFishCount.current += 1;
+    syncDay();
     sim.current.rep = clampKitchenRep(sim.current.rep + 1);
     pondCatchTimer.current = CATCH_HOLD;
     pondSetPhase("caught");
-    playSoundEffect(SFX.coins, 0.7);
-    if (fish.id === ("golden" as FishId)) playSoundEffect(SFX.cheer, 0.7);
+    playSfx(SFX.coins, 0.7);
+    if (fish.id === ("golden" as FishId)) playSfx(SFX.cheer, 0.7);
     showSnackbar(`Caught ${fish.name} +$${worth}`, 2400);
     syncSim();
   };
@@ -1876,7 +2884,7 @@ export function MetroGreensGame() {
       if (pondBiteTimer.current <= 0) {
         pondNibbleTimer.current = NIBBLE_WINDOW;
         pondSetPhase("nibble");
-        playSoundEffect(SFX.pass, 0.5);
+        playSfx(SFX.pass, 0.5);
       }
       return;
     }
@@ -1934,6 +2942,7 @@ export function MetroGreensGame() {
             pay: willingToPay(productById(want), s.rep),
             patience: shopperPatience(state.day),
             maxPatience: shopperPatience(state.day),
+            bargain: 0,
             served: false,
             taken: false,
             x: SHOP_ENTER[0],
@@ -1955,17 +2964,34 @@ export function MetroGreensGame() {
       }
     }
 
-    // Diners (Pizza Garden pattern).
+    // Diners (Pizza Garden pattern) — gradual pacing like shoppers: early
+    // days space diners far apart (dayPace) and active diners are capped by
+    // town size (houses = residents who dine), so a brand-new kitchen draws
+    // a trickle, not a flood. Spawn-delayed at the cap, not dropped.
     if (gardenCount > 0) {
       kitchenTimer.current -= dt;
       if (kitchenTimer.current <= 0) {
-        kitchenTimer.current = kitchenSpawnGap(s.rep) / Math.max(1, gardenCount);
-        diners.current.push({
-          id: nextShopperId.current++,
-          color: "#7dce82",
-          order: randomOrder(),
-          patience: KITCHEN_PAT,
-        });
+        const cap = maxActiveDiners(state.population, gardenCount, state.day);
+        if (diners.current.length < cap) {
+          kitchenTimer.current = kitchenSpawnGap(s.rep, state.day) / Math.max(1, gardenCount);
+          diners.current.push({
+            id: nextShopperId.current++,
+            color: pickShopperColor(nextShopperId.current),
+            order: randomOrder(),
+            patience: dinerPatience(state.day),
+            x: SHOP_ENTER[0],
+            z: SHOP_ENTER[1],
+            facing: 0,
+            checked: false,
+            served: false,
+            leaving: false,
+            path: [SHOP_DOORWAY],
+          });
+          syncKitchenScene();
+        } else {
+          // At cap: wait a short beat, then re-check (start-of-day pacing).
+          kitchenTimer.current = kitchenSpawnGap(s.rep, state.day) * 0.8;
+        }
       }
     }
 
@@ -1977,7 +3003,8 @@ export function MetroGreensGame() {
       if (shopper.patience <= 0) {
         s.rep = clampKitchenRep(s.rep - 1);
         dayLost.current += 1;
-        playSoundEffect(BAD, 0.4);
+        syncDay();
+        playSfx(BAD, 0.4);
         shopper.leaving = true;
         shopper.path = [[SHOP_EXIT_X, shopper.z], ...SHOP_EXIT_PATH];
         shopper.mpath = [shopperMapStart(state.grid, shopper.id)];
@@ -1995,29 +3022,37 @@ export function MetroGreensGame() {
       if (walkMapShopper(shopper, x, z, dt)) shopper.mpath.shift();
     }
 
-    const stillDiners: Diner[] = [];
+    // Diners queue like shoppers (Pizza Garden pattern): patience ticks
+    // unless served, walk-outs leave through the exit path. The town sheet
+    // serves the same diners, so this runs in both views.
     for (const diner of diners.current) {
+      if (diner.leaving || diner.served) continue;
       diner.patience -= dt;
       if (diner.patience <= 0) {
         s.rep = clampKitchenRep(s.rep - 1);
         dayLost.current += 1;
-        playSoundEffect(BAD, 0.4);
-        continue;
+        syncDay();
+        playSfx(BAD, 0.4);
+        diner.leaving = true;
+        diner.path = [[SHOP_EXIT_X, diner.z], ...SHOP_EXIT_PATH];
+        syncKitchenScene();
       }
-      stillDiners.push(diner);
     }
-    diners.current = stillDiners;
+    diners.current = diners.current.filter((c) => !c.leaving || c.path.length > 0);
+    syncKitchenScene();
 
-    // Bake orders in flight.
-    const stillOrders: Order[] = [];
+    // Bake orders in flight (the chef errand in the kitchen scene and the
+    // town-sheet shortcut share this queue — see runChef/runOven below).
     for (const order of orders.current) {
       if (order.stage === "bake") {
         order.bake -= dt;
-        if (order.bake <= 0) order.stage = "ready";
+        if (order.bake <= 0) {
+          order.stage = "ready";
+          playSfx(SFX.dispatch, 0.5);
+          syncOvenView();
+        }
       }
-      stillOrders.push(order);
     }
-    orders.current = stillOrders;
 
     // Slice 3: vans run depot → door while a bag code is waited out.
     const depot = firstDepotSpot();
@@ -2036,14 +3071,16 @@ export function MetroGreensGame() {
           van.state = "done";
           dayDeliveries.current += van.pay;
           daySold.current += 1;
+          syncDay();
           continue;
         }
         if (stepVan(van, door.x, door.z, dt)) {
           van.state = "done";
           dayDeliveries.current += van.pay;
           daySold.current += 1;
+          syncDay();
           s.rep = clampKitchenRep(s.rep + 1);
-          playSoundEffect(SFX.coins, 0.4);
+          playSfx(SFX.coins, 0.4);
         }
       }
       if (van.state === "waiting" && firstWaitingCode === null) {
@@ -2098,7 +3135,7 @@ export function MetroGreensGame() {
     task.picked = true;
     sim.current.stock[task.id] -= 1;
     setCarrying(task.id);
-    playSoundEffect(SFX.pickUp, 0.5);
+    playSfx(SFX.pickUp, 0.5);
     syncSim();
   };
   const handOverShopItem = (task: { id: ProductId; shopperId: number; picked: boolean }) => {
@@ -2113,15 +3150,16 @@ export function MetroGreensGame() {
       showSnackbar(`They left. ${product.name} goes back on the shelf`, 1200);
       return;
     }
-    const price = s.prices[task.id];
+    const price = Math.min(s.prices[task.id], shopper.pay);
     daySold.current += 1;
     dayEarned.current += price;
+    syncDay();
     s.rep = clampKitchenRep(s.rep + 1);
     shopper.served = true;
     shopper.leaving = true;
     shopper.path = [[SHOP_EXIT_X, shopper.z], ...SHOP_EXIT_PATH];
     shopper.mpath = [shopperMapStart(city.current.grid, shopper.id)];
-    playSoundEffect(SFX.sale, 0.5);
+    playSfx(SFX.sale, 0.5);
     showSnackbar(`Sold ${product.name} +${price}`, 1200);
     syncSim();
     syncShopScene();
@@ -2149,13 +3187,13 @@ export function MetroGreensGame() {
     const shopper = shoppers.current.find((c) => c.id === shopperId);
     if (!shopper || shopper.served || shopper.leaving) return;
     if (shopErrand.current) {
-      playSoundEffect(SFX.error, 0.3);
+      playSfx(SFX.error, 0.3);
       showSnackbar("Hands full. One customer at a time", 1200);
       return;
     }
     const front = shopFront();
     if (!front || front !== shopper || !front.checked) {
-      playSoundEffect(SFX.error, 0.3);
+      playSfx(SFX.error, 0.3);
       showSnackbar("No one at the counter yet", 1200);
       return;
     }
@@ -2163,13 +3201,17 @@ export function MetroGreensGame() {
     // handOver still checks the till below before the keeper moves.
     const product = productById(shopper.want);
     if (s.stock[shopper.want] <= 0) {
-      playSoundEffect(SFX.error, 0.5);
+      playSfx(SFX.error, 0.5);
       showSnackbar(`Out of ${product.name}`, 1600);
       return;
     }
     if (s.prices[shopper.want] > shopper.pay) {
-      playSoundEffect(SFX.pass, 0.5);
-      showSnackbar(`Too pricey — ${product.name} is ${s.prices[shopper.want]}`, 1800);
+      // Tap-to-serve on a pricey item: open (or keep) the bargain window
+      // instead of just blocking — stepShopScene ticks it down and makes
+      // them leave only if the price is still too high when it closes.
+      if (shopper.bargain <= 0) shopper.bargain = BARGAIN_SECONDS;
+      playSfx(SFX.pass, 0.5);
+      showSnackbar(`Too pricey — ${product.name} is ${s.prices[shopper.want]}. Lower it within ${Math.max(1, Math.ceil(shopper.bargain))}s or they leave`, 1800);
       return;
     }
     shopErrand.current = { id: shopper.want, shopperId: shopper.id, picked: false };
@@ -2181,18 +3223,18 @@ export function MetroGreensGame() {
     const product = productById(id);
     if (!shopUnlocked(product, city.current.day)) return;
     if (shopErrand.current) {
-      playSoundEffect(SFX.error, 0.3);
+      playSfx(SFX.error, 0.3);
       showSnackbar("Hands full. One customer at a time", 1200);
       return;
     }
     const front = shopFront();
     if (!front || !front.checked) {
-      playSoundEffect(SFX.error, 0.3);
+      playSfx(SFX.error, 0.3);
       showSnackbar("No one at the counter yet", 1200);
       return;
     }
     if (front.want !== id) {
-      playSoundEffect(SFX.error, 0.5);
+      playSfx(SFX.error, 0.5);
       front.patience -= 2;
       s.rep = clampKitchenRep(s.rep - 1);
       syncSim();
@@ -2200,26 +3242,100 @@ export function MetroGreensGame() {
       return;
     }
     if (s.stock[id] <= 0) {
-      playSoundEffect(SFX.error, 0.5);
+      playSfx(SFX.error, 0.5);
       showSnackbar(`Out of ${product.name}`, 1200);
       return;
     }
     shopErrand.current = { id, shopperId: front.id, picked: false };
   };
 
+  // ----- Kitchen serving (Pizza Garden pattern) -----
+  // Toppings promised to orders the chef has not picked up yet ("wait" stage).
+  const freePantry = () => {
+    const pantry = { ...sim.current.pantry };
+    orders.current.forEach((order) => {
+      if (order.stage !== "wait") return;
+      pizzaById(order.pizza).needs.forEach((id) => {
+        pantry[id] -= 1;
+      });
+    });
+    return pantry;
+  };
+  const kitchenInOven = (order: Order) => order.stage === "bake" || order.stage === "ready";
+  const kitchenFreeSlot = () => {
+    const used = orders.current.filter(kitchenInOven).map((o) => o.slot);
+    for (let slot = 0; slot < sim.current.ovenSlots; slot += 1) {
+      if (!used.includes(slot)) return slot;
+    }
+    return 0;
+  };
+  const kitchenLeave = (diner: Diner, repChange: number) => {
+    diner.leaving = true;
+    diner.path = [[SHOP_EXIT_X, diner.z], ...SHOP_EXIT_PATH];
+    sim.current.rep = clampKitchenRep(sim.current.rep + repChange);
+  };
+  // Menu tap (kitchen scene): the next diner without an order gets a "wait"
+  // ticket — toppings are reserved now, the chef fetches them when free.
+  const servePizza = (id: PizzaId) => {
+    if (pausedRef.current || phaseRef.current !== "day") return;
+    const s = sim.current;
+    const pizza = pizzaById(id);
+    if (orders.current.length >= s.ovenSlots) {
+      playSfx(SFX.error, 0.4);
+      showSnackbar("The chef is busy. One pizza at a time", 1200);
+      return;
+    }
+    const line = diners.current.filter((c) => !c.leaving);
+    const index = line.findIndex((c) => !c.served);
+    if (index < 0) {
+      playSfx(SFX.error, 0.4);
+      showSnackbar("No one at the counter yet", 1200);
+      return;
+    }
+    const next = line[index];
+    if (index === 0 && !next.checked) {
+      playSfx(SFX.error, 0.4);
+      showSnackbar("No one at the counter yet", 1200);
+      return;
+    }
+    if (index > 0 && next.path.length > 0) {
+      playSfx(SFX.error, 0.4);
+      showSnackbar("No one at the counter yet", 1200);
+      return;
+    }
+    if (next.order !== id) {
+      playSfx(SFX.error, 0.5);
+      next.patience -= 2;
+      s.rep = clampKitchenRep(s.rep - 1);
+      syncSim();
+      showSnackbar(`They want ${pizzaById(next.order).name}`, 1200);
+      return;
+    }
+    const missing = missingTopping(pizza, freePantry());
+    if (missing) {
+      playSfx(SFX.error, 0.5);
+      showSnackbar(`Out of ${cropById(missing).name}`, 1200);
+      return;
+    }
+    next.served = true;
+    playSfx(SFX.pickUp, 0.5);
+    orders.current.push({ pizza: id, dinerId: next.id, stage: "wait", bake: 0, slot: 0 });
+    syncKitchenScene();
+  };
+  // Town-board shortcut (Customers sheet): tap a diner to start baking now.
   const serveDiner = (dinerId: number) => {
     if (pausedRef.current || phaseRef.current !== "day") return;
     const s = sim.current;
     const diner = diners.current.find((c) => c.id === dinerId);
-    if (!diner) return;
+    if (!diner || diner.served || diner.leaving) return;
     const pizza = pizzaById(diner.order);
-    const missing = missingTopping(pizza, s.pantry);
+    const missing = missingTopping(pizza, freePantry());
     if (missing) {
-      playSoundEffect(SFX.error, 0.5);
+      playSfx(SFX.error, 0.5);
       showSnackbar(`No ${missing} in the pantry`, 1800);
       return;
     }
-    const busySlots = new Set(orders.current.map((o) => o.slot));
+    const busySlots = new Set(orders.current.filter(kitchenInOven).map((o) => o.slot));
     let slot = -1;
     for (let i = 0; i < s.ovenSlots; i += 1) {
       if (!busySlots.has(i)) {
@@ -2228,31 +3344,210 @@ export function MetroGreensGame() {
       }
     }
     if (slot < 0) {
-      playSoundEffect(SFX.error, 0.5);
+      playSfx(SFX.error, 0.5);
       showSnackbar("Oven is busy", 1600);
       return;
     }
     for (const need of pizza.needs) s.pantry[need] -= 1;
+    diner.served = true;
+    diner.leaving = true;
+    diner.path = [[SHOP_EXIT_X, diner.z], ...SHOP_EXIT_PATH];
     orders.current.push({ pizza: diner.order, dinerId, stage: "bake", bake: BAKE_SECONDS, slot });
-    diners.current = diners.current.filter((c) => c.id !== dinerId);
-    playSoundEffect(SFX.oven, 0.5);
+    playSfx(SFX.oven, 0.5);
     syncSim();
+    syncOvenView();
+    syncKitchenScene();
     showSnackbar(`Baking ${pizza.name}…`, 1400);
   };
-
+  // Hand-over lands the sale (chef errand in-scene; claimOrder calls this
+  // for ready pizzas from the town sheet).
+  const kitchenHandOver = (order: Order) => {
+    orders.current = orders.current.filter((o) => o !== order);
+    setChefCarrying(null);
+    const pizza = pizzaById(order.pizza);
+    const diner = diners.current.find((c) => c.id === order.dinerId && !c.leaving);
+    if (!diner) {
+      return;
+    }
+    const tip = tipFor(diner.patience);
+    dayKitchen.current += pizza.price + tip;
+    syncDay();
+    kitchenLeave(diner, 2);
+    playSfx(SFX.pizzaSale, 0.5);
+    showSnackbar(`Served ${pizza.name} +$${pizza.price}${tip ? ` · $${tip} tip` : ""}`, 1400);
+    syncSim();
+    syncKitchenScene();
+    syncOvenView();
+  };
   const claimOrder = (dinerId: number) => {
     if (pausedRef.current || phaseRef.current !== "day") return;
     const s = sim.current;
     const order = orders.current.find((o) => o.dinerId === dinerId);
     if (!order || order.stage !== "ready") return;
+    const diner = diners.current.find((c) => c.id === dinerId);
+    if (!diner) {
+      orders.current = orders.current.filter((o) => o !== order);
+      syncOvenView();
+      return;
+    }
     const pizza = pizzaById(order.pizza);
-    const tip = tipFor(KITCHEN_PAT);
+    const tip = tipFor(diner.patience);
     dayKitchen.current += pizza.price + tip;
+    syncDay();
     s.rep = clampKitchenRep(s.rep + 1);
-    playSoundEffect(SFX.pizzaSale, 0.5);
+    diner.leaving = true;
+    diner.path = [[SHOP_EXIT_X, diner.z], ...SHOP_EXIT_PATH];
+    playSfx(SFX.pizzaSale, 0.5);
     syncSim();
-    orders.current = orders.current.filter((o) => o.dinerId !== dinerId);
-    showSnackbar(`Served ${pizza.name} +$${pizza.price + tip}`, 1600);
+    orders.current = orders.current.filter((o) => o !== order);
+    syncOvenView();
+    syncKitchenScene();
+    showSnackbar(`Served ${pizza.name} +$${pizza.price}${tip ? ` · $${tip} tip` : ""}`, 1600);
+  };
+  const fillOvenBar = (bar: Mesh, bakeLeft: number) => {
+    const done = Math.min(1, Math.max(0.02, 1 - bakeLeft / BAKE_SECONDS));
+    bar.scale.x = done;
+    bar.position.x = -(1 - done) * KITCHEN_OVEN_BAR * 0.5;
+  };
+  // Pizzas bake on their own — the chef preps the next one meanwhile.
+  const runKitchenOven = (dt: number) => {
+    orders.current.forEach((order) => {
+      if (order.stage !== "bake") return;
+      order.bake -= dt;
+      const bar = ovenBarsRef.current.get(order.slot);
+      if (bar) fillOvenBar(bar, order.bake);
+      if (order.bake > 0) return;
+      order.stage = "ready";
+      playSfx(SFX.dispatch, 0.7);
+      syncOvenView();
+    });
+  };
+  const stepChefTo = (x: number, z: number, face: number, dt: number) => {
+    const walker = chef.current;
+    const dx = x - walker.x;
+    const dz = z - walker.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.01) {
+      walker.facing = face;
+      return true;
+    }
+    const step = Math.min(dist, SHOP_KEEPER_SPEED * dt);
+    walker.x += (dx / dist) * step;
+    walker.z += (dz / dist) * step;
+    walker.facing = Math.atan2(dx, dz);
+    return dist - step < 0.01;
+  };
+  // The chef goes through the back gate when switching between kitchen and garden.
+  const kitchenRouteStep = (target: [number, number]): [number, number] => {
+    const walker = chef.current;
+    const inGarden = walker.z > KITCHEN_BACK_WALL_Z;
+    if (inGarden === (target[1] > KITCHEN_BACK_WALL_Z)) return target;
+    const [near, far] = inGarden ? [KITCHEN_GATE_OUT, KITCHEN_GATE_IN] : [KITCHEN_GATE_IN, KITCHEN_GATE_OUT];
+    return Math.abs(walker.x - near[0]) > 0.02 ? near : far;
+  };
+  const moveChefTo = (target: [number, number], face: number, dt: number) => {
+    const step = kitchenRouteStep(target);
+    if (step !== target) {
+      stepChefTo(step[0], step[1], chef.current.facing, dt);
+      return false;
+    }
+    return stepChefTo(target[0], target[1], face, dt);
+  };
+  // Priority: finish what the chef holds, take out ready pizzas, prep
+  // waiting orders, then watch the oven / garden spot.
+  const runChef = (dt: number) => {
+    const list = orders.current;
+    const held = list.find((o) => o.stage === "carry" || o.stage === "deliver");
+
+    if (held?.stage === "carry") {
+      if (!moveChefTo(KITCHEN_OVEN_SPOT, FACE_BACK, dt)) return;
+      held.stage = "bake";
+      held.bake = BAKE_SECONDS;
+      held.slot = kitchenFreeSlot();
+      playSfx(SFX.oven, 0.7);
+      setChefCarrying(null);
+      syncOvenView();
+      return;
+    }
+    if (held) {
+      if (!moveChefTo([SHOP_QUEUE[0][0], KITCHEN_LANE], FACE_FRONT, dt)) return;
+      kitchenHandOver(held);
+      return;
+    }
+    const ready = list.find((o) => o.stage === "ready");
+    if (ready) {
+      if (!moveChefTo(KITCHEN_OVEN_SPOT, FACE_BACK, dt)) return;
+      ready.stage = "deliver";
+      setChefCarrying({ kind: "pizza", pizza: ready.pizza });
+      syncOvenView();
+      return;
+    }
+    const waiting = list.find((o) => o.stage === "wait");
+    if (waiting) {
+      if (!moveChefTo(KITCHEN_PANTRY_SPOT, FACE_BACK, dt)) return;
+      const pizza = pizzaById(waiting.pizza);
+      pizza.needs.forEach((id) => {
+        sim.current.pantry[id] -= 1;
+      });
+      waiting.stage = "carry";
+      playSfx(SFX.pickUp, 0.6);
+      setChefCarrying({ kind: "toppings", colors: pizza.needs.map((id) => cropById(id).color) });
+      syncSim();
+      return;
+    }
+    if (list.length) {
+      moveChefTo(KITCHEN_OVEN_SPOT, FACE_BACK, dt);
+      return;
+    }
+    const spot = pickingPlotRef.current !== null ? KITCHEN_PLOT_SPOTS[pickingPlotRef.current] : null;
+    if (spot) moveChefTo([spot[0], spot[1] - 0.85], FACE_BACK, dt);
+    else moveChefTo(KITCHEN_CHEF_HOME, FACE_FRONT, dt);
+  };
+  const walkDiner = (diner: Diner, x: number, z: number, dt: number) => {
+    const dx = x - diner.x;
+    const dz = z - diner.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.01) {
+      if (!diner.leaving) diner.facing = 0;
+      return true;
+    }
+    const step = Math.min(dist, SHOP_WALK_SPEED * dt);
+    diner.x += (dx / dist) * step;
+    diner.z += (dz / dist) * step;
+    diner.facing = Math.atan2(dx, dz);
+    return dist - step < 0.01;
+  };
+  // Diners through the kitchen queue (Pizza Garden pattern): walk in, wait
+  // at the counter, check the pantry at the front, leave when served/gone.
+  const stepKitchenScene = (dt: number) => {
+    const line = diners.current.filter((c) => !c.leaving);
+    line.forEach((diner, index) => {
+      const entering = diner.path.length > 0;
+      const queueSpot = SHOP_QUEUE[Math.min(index, SHOP_QUEUE.length - 1)];
+      const [spotX, spotZ] = entering ? diner.path[0] : queueSpot;
+      const reached = walkDiner(diner, spotX, spotZ, dt);
+      if (reached && entering) diner.path.shift();
+      const arrived = reached && !entering;
+      if (index !== 0 || !arrived || diner.checked) return;
+      diner.checked = true;
+      if (diner.served) return;
+      const missing = missingTopping(pizzaById(diner.order), freePantry());
+      if (!missing) return;
+      kitchenLeave(diner, -3);
+      dayLost.current += 1;
+      syncDay();
+      playSfx(BAD, 0.5);
+      showSnackbar(`No ${cropById(missing).name} for a ${pizzaById(diner.order).name}. They left`, 1600);
+      syncKitchenScene();
+    });
+    diners.current.forEach((diner) => {
+      if (!diner.leaving || !diner.path.length) return;
+      const [x, z] = diner.path[0];
+      if (walkDiner(diner, x, z, dt)) diner.path.shift();
+    });
+    const before = diners.current.length;
+    diners.current = diners.current.filter((c) => !c.leaving || c.path.length > 0);
+    if (viewModeRef.current === "kitchen" && diners.current.length !== before) syncKitchenScene();
   };
 
   const pickShopperColor = (id: number) => ["#ff8a65", "#7dce82", "#7ad7ff", "#ffd166", "#b39ddb", "#ff9900"][id % 6];
@@ -2311,7 +3606,38 @@ export function MetroGreensGame() {
       const reached = walkShopper(shopper, spotX, spotZ, dt);
       if (reached && entering) shopper.path.shift();
       const arrived = reached && !entering;
-      if (index !== 0 || !arrived || shopper.checked) return;
+      if (index !== 0 || !arrived) return;
+      // A bargaining shopper stays at the counter and is re-checked every
+      // frame: tick the window down, and once it closes check the price
+      // again — still too high and they walk out (same penalties as the
+      // out-of-stock walk-out below); haggled down in time and the bargain
+      // clears so they can be served.
+      if (shopper.bargain > 0) {
+        shopper.bargain -= dt;
+        if (shopper.bargain > 0) {
+          // Window still open: haggled down in time clears the bargain,
+          // otherwise keep waiting at the counter.
+          if (s.prices[shopper.want] <= shopper.pay) shopper.bargain = 0;
+          else return;
+        } else {
+          // Window closed — final price check on this same frame.
+          shopper.bargain = 0;
+          if (s.prices[shopper.want] > shopper.pay) {
+            const product = productById(shopper.want);
+            shopper.leaving = true;
+            shopper.path = [[SHOP_EXIT_X, shopper.z], ...SHOP_EXIT_PATH];
+            shopper.mpath = [shopperMapStart(city.current.grid, shopper.id)];
+            s.rep = clampKitchenRep(s.rep - 3);
+            dayLost.current += 1;
+            syncDay();
+            playSfx(BAD, 0.5);
+            showSnackbar(`Too pricey — ${product.name} is ${s.prices[shopper.want]}. They left`, 1400);
+            return;
+          }
+          shopper.checked = false;
+        }
+      }
+      if (shopper.checked) return;
       shopper.checked = true;
       const product = productById(shopper.want);
       if (s.stock[shopper.want] <= 0) {
@@ -2320,18 +3646,16 @@ export function MetroGreensGame() {
         shopper.mpath = [shopperMapStart(city.current.grid, shopper.id)];
         s.rep = clampKitchenRep(s.rep - 3);
         dayLost.current += 1;
-        playSoundEffect(BAD, 0.5);
+        syncDay();
+        playSfx(BAD, 0.5);
         showSnackbar(`Out of ${product.name}. They left`, 1400);
         return;
       }
       if (s.prices[shopper.want] > shopper.pay) {
-        shopper.leaving = true;
-        shopper.path = [[SHOP_EXIT_X, shopper.z], ...SHOP_EXIT_PATH];
-        shopper.mpath = [shopperMapStart(city.current.grid, shopper.id)];
-        s.rep = clampKitchenRep(s.rep - 3);
-        dayLost.current += 1;
-        playSoundEffect(BAD, 0.5);
-        showSnackbar(`Too pricey — ${product.name} is ${s.prices[shopper.want]}`, 1400);
+        // Too pricey: open the bargain window instead of leaving at once.
+        shopper.bargain = BARGAIN_SECONDS;
+        playSfx(SFX.pass, 0.5);
+        showSnackbar(`Too pricey — ${product.name} is ${s.prices[shopper.want]}. Lower it within ${BARGAIN_SECONDS}s or they leave`, 2000);
       }
     });
     shoppers.current.forEach((shopper) => {
@@ -2340,9 +3664,14 @@ export function MetroGreensGame() {
       if (walkShopper(shopper, x, z, dt)) shopper.path.shift();
     });
     const before = shoppers.current.length;
+    const bargainBefore = shoppers.current.find((c) => c.bargain > 0)?.bargain ?? 0;
     // A shopper is gone only when BOTH bodies finished (scene exit + map walk home).
     shoppers.current = shoppers.current.filter((c) => !c.leaving || c.path.length > 0 || c.mpath.length > 0);
-    if (viewModeRef.current === "shop" && shoppers.current.length !== before) syncShopScene();
+    // Keep the in-scene bubble + sheet countdown in step with the bargain
+    // timer while the window is open (cheap: only while someone bargains).
+    const bargaining = shoppers.current.some((c) => c.bargain > 0);
+    if (bargaining && shoppers.current.length === before) syncShopScene();
+    else if (viewModeRef.current === "shop" && (shoppers.current.length !== before || bargainBefore > 0)) syncShopScene();
   };
 
   const attachCitizen = (id: number, group: Group | null) => {
@@ -2359,11 +3688,13 @@ export function MetroGreensGame() {
     const dt = Math.min(delta, 1 / 30);
     if (!pausedRef.current && phaseRef.current === "closing") runRecap(dt);
     if (!pausedRef.current && phaseRef.current === "day") {
-      // The PC clock is the day: 1 real second = 1 in-game minute.
-      dayClock.current += dt;
+      // The PC clock is the day: 6 in-game minutes per real second.
+      dayClock.current += dt * DAY_MINUTES_PER_SECOND;
       const minute = Math.floor(dayClock.current);
       if (minute !== dayShownMinute.current) {
         dayShownMinute.current = minute;
+        // Keep the "Sold today" readout fresh even on quiet minutes.
+        syncDay();
         setOpenLines((prev) => (prev ? { ...prev, timeLeft: clockLeft() } : prev));
         // Persist the clock once per in-game minute so a refresh resumes
         // mid-day instead of restarting at 07:00. best/progress are left
@@ -2375,12 +3706,14 @@ export function MetroGreensGame() {
             tool: toolRef.current,
             bests: bestsRef.current,
             dayMinutes: minute,
+            sfxEnabled: sfxEnabledRef.current,
           } satisfies Save,
         });
       }
       if (dayClock.current >= DAY_MINUTES) {
         dayClock.current = DAY_MINUTES;
         stepShopScene(dt);
+        stepKitchenScene(dt);
         closeDay();
       } else {
         if (businessSeededDay.current !== city.current.day) {
@@ -2389,10 +3722,13 @@ export function MetroGreensGame() {
         }
         stepDay(dt);
         stepShopScene(dt);
-        // The keeper errand runs in BOTH views: the town Customers sheet
-        // starts errands via serveShopper, and gating this to shop view left
-        // shopErrand stuck forever ("Hands full") until you entered the shop.
+        stepKitchenScene(dt);
+        // The keeper + chef errands run in BOTH views: town sheets start
+        // errands (serveShopper/serveDiner), and gating them to their scenes
+        // left orders stuck ("Hands full" / oven busy) until you entered.
         runShopKeeper(dt);
+        runKitchenOven(dt);
+        runChef(dt);
       }
     }
     if (!pausedRef.current && (phaseRef.current === "day" || phaseRef.current === "closing")) {
@@ -2429,6 +3765,21 @@ export function MetroGreensGame() {
     if (keeperGroup) {
       keeperGroup.position.set(shopKeeper.current.x, 0, shopKeeper.current.z);
       keeperGroup.rotation.y = shopKeeper.current.facing;
+    }
+    // Kitchen bodies follow their diners + chef (only mounted in kitchen view).
+    diners.current.forEach((diner) => {
+      const body = kitchenBodies.current.get(diner.id);
+      if (body) {
+        body.position.set(diner.x, 0, diner.z);
+        body.rotation.y = diner.facing;
+      }
+      const bar = kitchenBars.current.get(diner.id);
+      if (bar) bar.scale.x = Math.max(0.02, diner.patience / KITCHEN_PAT);
+    });
+    const chefGroup = chefBody.current;
+    if (chefGroup) {
+      chefGroup.position.set(chef.current.x, 0, chef.current.z);
+      chefGroup.rotation.y = chef.current.facing;
     }
   });
 
@@ -2467,11 +3818,19 @@ export function MetroGreensGame() {
   useEffect(() => {
     const stored = loadBests();
     setBests(stored);
-    const save = loadCity();
-    if (!save) return;
-    setToolBoth(save.tool);
-    setPickedMode(save.city.mode);
-    beginRun(cloneCity(save.city), cloneSim(save.sim), `Welcome back. Day ${save.city.day}`, save.dayMinutes ?? 0);
+    const saveRaw = loadCity();
+    // Settings: restore the SFX choice even before a town exists (old saves
+    // without the flag default to ON). Applied to both state and ref so the
+    // frame loop's gated player is correct from the first sound.
+    const rawRecord = readGameRecord<Save>(GAME_ID);
+    const sfxPref = rawRecord?.save?.sfxEnabled ?? true;
+    sfxEnabledRef.current = sfxPref;
+    setSfxEnabled(sfxPref);
+    // Menu screen: park any saved town behind Continue instead of
+    // auto-resuming — the player lands on the menu first.
+    if (!saveRaw) return;
+    setSavedRun(saveRaw);
+    setPickedMode(saveRaw.city.mode);
   }, []);
   /* eslint-enable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps */
 
@@ -2482,7 +3841,7 @@ export function MetroGreensGame() {
     }
     if (phase !== "day") return;
     writeGameRecord(GAME_ID, {
-      save: { city: view, sim: simView, tool, bests, dayMinutes: dayShownMinute.current } satisfies Save,
+      save: { city: view, sim: simView, tool, bests, dayMinutes: dayShownMinute.current, sfxEnabled } satisfies Save,
       progress: view.level,
       best: bests.week ?? 0,
     });
@@ -2540,6 +3899,51 @@ export function MetroGreensGame() {
       return () => setHud(null);
     }
 
+    if (phase === "closing" && recapView) {
+      // Night recap card (DOM, replaces the old 3D Text billboard that
+      // overlapped the top bar): backdrop + centred card, rows reveal one
+      // by one (recapView.shown, driven by runRecap's timer + acts), then
+      // the final cash line and a "Start Day N" button once revealed.
+      // finishDay/advanceMorning run on that tap (dismissRecap).
+      const nextDayLabel = recapView.bankrupt ? "See result" : `Start Day ${recapView.day + 1} ▶`;
+      setHud(
+        <div className={styles.recapBackdrop}>
+          <div className={styles.recapCard} role="dialog" aria-label={`Night ${recapView.day} recap`}>
+            <div className={styles.recapTitle}>🌙 Night {recapView.day} — the town settles</div>
+            <div className={styles.recapRows}>
+              {recapView.rows.slice(0, recapView.shown).map((row, index) => (
+                <div key={index} className={styles.recapRow}>
+                  <span className={styles.recapLabel}>{row.label}</span>
+                  <span
+                    className={[
+                      styles.recapValue,
+                      row.tone === "good" ? styles.recapGood : "",
+                      row.tone === "bad" ? styles.recapBad : "",
+                    ].join(" ")}
+                  >
+                    {row.value}
+                  </span>
+                </div>
+              ))}
+            </div>
+            {recapView.revealed ? (
+              <>
+                <div className={[styles.recapFinal, recapView.bankrupt ? styles.recapBad : styles.recapGood].join(" ")}>
+                  {recapView.finalText}
+                </div>
+                <button className={styles.recapButton} type="button" onClick={dismissRecap}>
+                  {nextDayLabel}
+                </button>
+              </>
+            ) : (
+              <div className={styles.recapWaiting}>Counting up…</div>
+            )}
+          </div>
+        </div>,
+      );
+      return () => setHud(null);
+    }
+
     if (phase === "start") {
       // Start card goes through the HUD portal as a real component element —
       // HTML directly inside <Canvas> crashes R3F, and pushing raw JSX would
@@ -2549,11 +3953,15 @@ export function MetroGreensGame() {
         <StartCard
           pickedMode={pickedMode}
           bests={bests}
+          savedRun={savedRun}
+          sfxEnabled={sfxEnabled}
           onPick={(mode) => {
             setPickedMode(mode);
-            playSoundEffect(SFX.click, 0.5);
+            playSfx(SFX.click, 0.5);
           }}
           onPlay={() => startGame(pickedMode)}
+          onContinue={() => continueGame()}
+          onSetSfx={(next) => setSfx(next)}
         />,
       );
       return () => setHud(null);
@@ -2584,17 +3992,21 @@ export function MetroGreensGame() {
       phase === "day"
         ? viewMode === "shop"
           ? "In the shop — serve the queue"
-          : "Daytime — build & serve (07:00–19:00)"
+          : viewMode === "kitchen"
+            ? "In the garden — bake & tend the plots"
+            : "Daytime — build & serve (07:00–19:00)"
         : "Night";
 
     // Essentials (Road/House/Shop) get a labelled chip — name + price — so
     // the first build reads at a glance. Extras (and Bulldoze) stay compact
-    // icon+price chips on the second row; their names live in aria-label/
-    // title and the ? help modal's table.
+    // icon+price chips on the More buildings tab; their names live in
+    // aria-label/title and the ? help modal's table.
     const renderTool = (entry: (typeof TOOLS)[number], labelled = false) => {
       const selected = tool === entry.id;
       const isDanger = entry.id === "bulldoze";
       const afford = view.cash >= entry.cost;
+      // Bought-but-unplaced count (bulldoze is never bought, stays unbadged).
+      const owned = view.inventory[entry.id] ?? 0;
       return (
         <button
           key={entry.id}
@@ -2607,14 +4019,15 @@ export function MetroGreensGame() {
           ].join(" ")}
           type="button"
           disabled={phase !== "day"}
-          aria-label={entry.name}
-          title={entry.name}
+          aria-label={`${entry.name}${"cells" in entry && entry.cells ? `, ${entry.cells.w}×${entry.cells.d} cells` : ""}${owned > 0 ? `, ${owned} owned` : ""}`}
+          title={"cells" in entry && entry.cells ? `${entry.name} — takes ${entry.cells.w}×${entry.cells.d} cells` : entry.name}
           onClick={() => pickTool(entry.id)}
         >
           <span className={styles.toolIcon} aria-hidden="true">
             {entry.icon}
           </span>{" "}
           {labelled ? <span className={styles.toolName}>{entry.name}</span> : null} ${entry.cost}
+          {owned > 0 ? <span className={styles.toolOwned}>×{owned}</span> : null}
         </button>
       );
     };
@@ -2627,13 +4040,19 @@ export function MetroGreensGame() {
           text: "Tap the crate the front customer wants (the one with their name) and the keeper fetches it. Buy packs and set prices right on the counter. Back to town when you're done.",
         };
       }
+      if (phase === "day" && viewMode === "kitchen") {
+        return {
+          title: "In the garden",
+          text: "Tap the menu pizza the front diner wants — the chef grabs toppings, bakes, and serves. Tap a garden plot (🥕 GARDEN) to plant, water and harvest. Back to town when you're done.",
+        };
+      }
       if (phase !== "day") {
         return { title: "Night", text: "The town settles — rent and bills are added up in the recap." };
       }
       if (roadCount === 0) {
         return {
           title: "Start here",
-          text: "Pick Road ($4) below, then click a front-row tile. Houses and Shops touching a road earn at night.",
+          text: "Tap Road ($4) in Build to buy one, then tap a front-row tile to place it — the emoji on your cursor means you have one ready. Houses and Shops touching a road earn at night.",
         };
       }
       if (houseCount === 0) {
@@ -2651,7 +4070,7 @@ export function MetroGreensGame() {
       if (shopCount === 0) {
         return {
           title: "Next",
-          text: "Build a Shop ($20) touching a road. Once it exists, tap the Shop tile to step inside and stock the counter.",
+          text: "Build a Shop ($20) touching a road. It opens with 1 apple, 1 lemonade & 1 bread — tap the Shop tile to step inside and serve.",
         };
       }
       if (stockTotal === 0) {
@@ -2663,7 +4082,7 @@ export function MetroGreensGame() {
       if (gardenCount > 0 && ripeCount > 0) {
         return {
           title: "Harvest time",
-          text: `${ripeCount} crop${ripeCount === 1 ? "" : "s"} ready — Harvest into the pantry (floating buttons over the board, or the Kitchen tab).`,
+          text: `${ripeCount} crop${ripeCount === 1 ? "" : "s"} ready — Harvest into the pantry (floating buttons over the board, or step into the Garden and tap the plot).`,
         };
       }
       if (gardenCount > 0 && thirstyCount > 0) {
@@ -2675,7 +4094,7 @@ export function MetroGreensGame() {
       if (gardenCount > 0 && hasEmptyPlot) {
         return {
           title: "Empty plot",
-          text: "Select an empty plot in the Kitchen tab below, then Plant. Remember to water after planting.",
+          text: "Step into the Garden (🍕 Enter garden below), tap an empty plot, then pick a seed. Remember to water after planting.",
         };
       }
       if (tool === "bulldoze") {
@@ -2699,17 +4118,23 @@ export function MetroGreensGame() {
           (morningClosedRef.current
             ? null
             : (desiredPanelRef.current ??
-              (shopCount > 0 ? "shop" : gardenCount > 0 ? "kitchen" : pondCount > 0 ? "pond" : depotCount > 0 ? "depot" : "build")))
+              (shopCount > 0 ? "shop" : pondCount > 0 ? "pond" : depotCount > 0 ? "depot" : "build")))
         : panel;
+    // Customers only exists once a business does: before the first
+    // Shop/Garden/Pond/Depot is placed there is nobody to serve, so the
+    // "tap to serve" sheet (and its fallback below) must stay hidden.
+    // A remembered "customers" desiredPanel reopens it next morning only
+    // when a business exists (hasBusiness gate on the fallback).
     const activeSheet: typeof panel =
       phase === "day"
-        ? morningPanel ?? "customers"
+        ? morningPanel ?? (hasBusiness ? "customers" : null)
         : null;
     const customerBadge =
       phase === "day"
         ? shoppers.current.length + diners.current.length + orders.current.length
         : 0;
-    const shopBadge = shopCount > 0 && stockTotal === 0 && phase === "day" && viewMode !== "shop" ? "!" : null;
+    const shopBadge =
+      shopCount > 0 && stockTotal === 0 && phase === "day" && viewMode === "town" ? "!" : null;
     const kitchenBadge =
       gardenCount > 0 && (ripeCount + thirstyCount) > 0 ? `${ripeCount + thirstyCount}` : null;
     const depotBadge = waitingBag ? "!" : null;
@@ -2717,7 +4142,7 @@ export function MetroGreensGame() {
       pondCount > 0 && pondView?.phase === "nibble" ? "!" : null;
 
     const renderDockTab = (
-      id: "build" | "shop" | "kitchen" | "depot" | "pond" | "customers",
+      id: "build" | "shop" | "depot" | "pond" | "customers",
       label: string,
       badge: string | number | null,
       badgeWarn = false,
@@ -2763,7 +4188,26 @@ export function MetroGreensGame() {
 
     setHud(
       <div className={[styles.hud, hudReveal ? styles.hudReveal : ""].join(" ")}>
+        {/* Cursor badge: the selected tool's emoji follows the mouse
+            (offset so it doesn't cover the tile under the pointer) — but
+            only while you actually hold a bought copy to place. No copy
+            owned (or Bulldoze selected) = no badge. Town view only. */}
+        {phase === "day" && viewMode === "town" && cursorPos && (view.inventory[tool] ?? 0) > 0 ? (
+          <div
+            className={styles.cursorBadge}
+            style={{ left: cursorPos.x + 14, top: cursorPos.y + 14 }}
+            aria-hidden="true"
+          >
+            {TOOLS.find((entry) => entry.id === tool)?.icon}
+            <span className={styles.cursorBadgeCount}>×{view.inventory[tool]}</span>
+          </div>
+        ) : null}
         <div className={styles.topBar}>
+          {/* Left column: day pill with the stats strip nested directly
+              under it, so the strip always sits below the pill at its real
+              height and width (no flex-basis row that can drift beside the
+              goal card at other widths). */}
+          <div className={styles.leftColumn}>
           <div className={styles.dayPill}>
             <div className={styles.dayLabel}>
               {dayLabel} · {modeLabel}
@@ -2773,25 +4217,35 @@ export function MetroGreensGame() {
             {phase === "day" && viewMode === "shop" ? (
               <div className={styles.shopBanner}>🛒 You're in the shop — town keeps running</div>
             ) : null}
+            {phase === "day" && viewMode === "kitchen" ? (
+              <div className={styles.shopBanner}>🍕 You're in the garden — town keeps running</div>
+            ) : null}
             <div className={styles.cashLabel}>${toScore(view.cash)} cash</div>
+            {phase === "day" ? (
+              <div className={styles.soldToday}>
+                Sold today ${toScore(dayView.earned)} · {dayView.sold} items
+                {dayView.kitchen > 0 ? ` · garden $${toScore(dayView.kitchen)}` : null}
+                {dayView.deliveries > 0 ? ` · vans $${toScore(dayView.deliveries)}` : null}
+                {dayView.fish > 0 ? ` · pond $${toScore(dayView.fish)} (${dayView.fishCount})` : null}
+                {dayView.lost > 0 ? ` · ${dayView.lost} walked out` : null}
+              </div>
+            ) : null}
+            {/* Shop stock visible in town view (crates inside the shop show
+                it too): a new Shop opens with 1 apple / 1 lemonade / 1 bread. */}
+            {phase === "day" && shopCount > 0 ? (
+              <div className={styles.stockLine}>
+                🍎×{simView.stock.apples} 🍋×{simView.stock.lemonade} 🍞×{simView.stock.bread}
+                {simView.stock.candy > 0 ? ` 🍬×${simView.stock.candy}` : null}
+                {simView.stock.milk > 0 ? ` 🥛×${simView.stock.milk}` : null}
+                {simView.stock.soap > 0 ? ` 🧼×${simView.stock.soap}` : null}
+              </div>
+            ) : null}
             <div className={styles.scoreLabel}>
               Score {toScore(view.score)}
               {bestForMode > 0 ? <span className={styles.scoreBest}> · Best {toScore(bestForMode)}</span> : null}
             </div>
           </div>
-          <div className={styles.goalCard}>
-            <div className={styles.goalTitle}>
-              Level {cfg.level}: {cfg.name}
-            </div>
-            <div className={styles.goalText}>
-              {cfg.goal} — you have ${toScore(view.cash)} · {district.name}
-            </div>
-            <div className={styles.goalDanger}>Below $0 after tonight’s bills = bankrupt</div>
-          </div>
-          {/* Stats strip + next-step bar flow INSIDE topBar (flex-basis: 100%
-              rows) so they always sit below the pill at its real height —
-              they previously used fixed magic offsets (52+64px) that the
-              taller pill (clock/cash lines) outgrew, causing overlap. */}
+          {/* Stats strip nested under the day pill (inside .leftColumn). */}
           <div
             className={[styles.statsStrip, statsOpen ? styles.statsExpanded : styles.statsCollapsed].join(" ")}
             role="button"
@@ -2823,9 +4277,23 @@ export function MetroGreensGame() {
               </div>
             ) : null}
           </div>
+          </div>
+          {/* Right column: goal card on top, next-step bar nested directly
+              under it so it always sits below the level card at the right. */}
+          <div className={styles.rightColumn}>
+          <div className={styles.goalCard}>
+            <div className={styles.goalTitle}>
+              Level {cfg.level}: {cfg.name}
+            </div>
+            <div className={styles.goalText}>
+              {cfg.goal} — you have ${toScore(view.cash)} · {district.name}
+            </div>
+            <div className={styles.goalDanger}>Below $0 after tonight’s bills = bankrupt</div>
+          </div>
           <div className={styles.nextStep}>
             <span className={styles.nextStepTitle}>{nextStep.title} — </span>
             {nextStep.text}
+          </div>
           </div>
         </div>
 
@@ -2850,15 +4318,40 @@ export function MetroGreensGame() {
                   ✕ Close
                 </button>
               </div>
+              {/* Build sub-tabs in the same sheet: Essentials (Road/House/
+                  Shop) first; the circled extras + Bulldoze only show on
+                  the second tab. Clicking a tool still closes the sheet
+                  via pickTool, whichever tab it came from. */}
+              <div className={styles.buildTabs} role="tablist" aria-label="Building tools">
+                <button
+                  className={[styles.buildTab, buildTab === "essentials" ? styles.buildTabActive : ""].join(" ")}
+                  type="button"
+                  role="tab"
+                  aria-selected={buildTab === "essentials"}
+                  onClick={() => setBuildTab("essentials")}
+                >
+                  Essentials
+                </button>
+                <button
+                  className={[styles.buildTab, buildTab === "more" ? styles.buildTabActive : ""].join(" ")}
+                  type="button"
+                  role="tab"
+                  aria-selected={buildTab === "more"}
+                  onClick={() => setBuildTab("more")}
+                >
+                  More buildings
+                </button>
+              </div>
               <div className={styles.toolbar} onMouseDown={(event) => event.preventDefault()}>
-                {/* Essentials first, labelled: Road → House → Shop (the
-                    morning checklist order). Extras + Bulldoze follow compact. */}
-                <div className={styles.toolbarRow} role="group" aria-label="Essentials">
-                  {ESSENTIAL_TOOLS.map((entry) => renderTool(entry, true))}
-                </div>
-                <div className={styles.toolbarRow} role="group" aria-label="More buildings">
-                  {EXTRA_TOOLS.map((entry) => renderTool(entry))}
-                </div>
+                {buildTab === "essentials" ? (
+                  <div className={styles.toolbarRow} role="group" aria-label="Essentials">
+                    {ESSENTIAL_TOOLS.map((entry) => renderTool(entry, true))}
+                  </div>
+                ) : (
+                  <div className={styles.toolbarRow} role="group" aria-label="More buildings">
+                    {EXTRA_TOOLS.map((entry) => renderTool(entry))}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -2884,10 +4377,19 @@ export function MetroGreensGame() {
                   {customerBadge > 0 ? <span className={styles.dockBadge}>{customerBadge}</span> : null}
                 </button>
               ) : null}
-              {renderDockTab("customers", "👥 Customers", customerBadge > 0 ? customerBadge : null)}
-              {gardenCount > 0
-                ? renderDockTab("kitchen", `🍕 Kitchen ×${gardenCount}`, kitchenBadge, true)
-                : null}
+              {hasBusiness ? renderDockTab("customers", "👥 Customers", customerBadge > 0 ? customerBadge : null) : null}
+              {gardenCount > 0 ? (
+                <button
+                  className={[styles.dockTab, styles.dockTabKitchen].join(" ")}
+                  type="button"
+                  onClick={enterKitchen}
+                >
+                  🍕 Enter garden ×{gardenCount}
+                  {kitchenBadge !== null ? (
+                    <span className={[styles.dockBadge, styles.dockBadgeWarn].join(" ")}>{kitchenBadge}</span>
+                  ) : null}
+                </button>
+              ) : null}
               {depotCount > 0 ? renderDockTab("depot", `🚐 Depot ×${depotCount}`, depotBadge, true) : null}
               {pondCount > 0 ? renderDockTab("pond", `🎣 Pond ×${pondCount}`, pondBadge, true) : null}
               <button className={styles.endDay} type="button" onClick={openDay}>
@@ -2901,6 +4403,16 @@ export function MetroGreensGame() {
                 ◀ Back to town
               </button>
               <span className={styles.dockHint}>Tap the front shopper's crate to serve · clock runs to 19:00</span>
+            </>
+          ) : null}
+          {phase === "day" && viewMode === "kitchen" ? (
+            <>
+              <button className={styles.endDay} type="button" onClick={exitKitchen}>
+                ◀ Back to town
+              </button>
+              <span className={styles.dockHint}>
+                Tap a menu pizza to bake · 🥕 GARDEN tends plots behind the wall · clock runs to 19:00
+              </span>
             </>
           ) : null}
         </div>
@@ -2973,73 +4485,6 @@ export function MetroGreensGame() {
               })}
               <div className={styles.simHint}>
                 Price above what a shopper will pay and they walk away. Bread &amp; milk spoil overnight.
-              </div>
-              </>
-            )
-          : null}
-
-        {activeSheet === "kitchen" && gardenCount > 0
-          ? renderSheet(
-              `Kitchen ×${gardenCount} — pantry: tomato ${simView.pantry.tomato} · basil ${simView.pantry.basil} · pepper ${simView.pantry.pepper}`,
-              <>
-              <div className={styles.simRowWrap}>
-                {simView.plots.map((plot, index) => (
-                  <span
-                    key={index}
-                    className={[styles.plotChip, plot.crop ? "" : styles.plotChipEmpty].join(" ")}
-                    style={plantPlotIdx === index && !plot.crop ? { outline: "2px solid #0099ff" } : undefined}
-                  >
-                    {plot.crop ? `${cropById(plot.crop).name} ${plot.age}d${plot.watered ? " 💧" : ""}` : `📍 Plot ${index + 1} · empty`}
-                    {plot.crop && !plot.watered ? (
-                      <button className={styles.miniBtn} type="button" disabled={phase !== "day" || viewMode === "shop"} onClick={() => waterPlot(index)}>
-                        Water
-                      </button>
-                    ) : null}
-                    {plot.crop && isRipe(plot) ? (
-                      <button className={styles.miniBtn} type="button" disabled={phase !== "day" || viewMode === "shop"} onClick={() => harvestPlot(index)}>
-                        Harvest
-                      </button>
-                    ) : null}
-                    {!plot.crop ? (
-                      <button
-                        className={styles.miniBtn}
-                        type="button"
-                        disabled={phase !== "day"}
-                        onClick={() => setPlantPlotIdx(index)}
-                      >
-                        {plantPlotIdx === index ? "Selected" : "Select"}
-                      </button>
-                    ) : null}
-                  </span>
-                ))}
-              </div>
-              <div className={styles.simRowWrap} style={{ marginTop: 6 }}>
-                <span className={styles.simHint} style={{ marginTop: 0 }}>
-                  Plant into {simView.plots[plantPlotIdx]?.crop ? "— pick an empty plot first" : `plot ${plantPlotIdx + 1}`}:{" "}
-                </span>
-                {CROPS.map((crop) => (
-                  <button
-                    key={crop.id}
-                    className={styles.miniBtn}
-                    type="button"
-                    disabled={phase !== "day" || !!simView.plots[plantPlotIdx]?.crop}
-                    onClick={() => plantPlot(plantPlotIdx, crop.id)}
-                  >
-                    Plant {crop.name} ${crop.seedCost}
-                  </button>
-                ))}
-                <button
-                  className={styles.miniBtn}
-                  type="button"
-                  disabled={phase !== "day" || simView.ovenSlots >= BIG_OVEN_SLOTS}
-                  onClick={buyBigOven}
-                >
-                  {simView.ovenSlots >= BIG_OVEN_SLOTS ? "Big oven installed" : `Big oven $${BIG_OVEN_COST}`}
-                </button>
-              </div>
-              <div className={styles.simHint}>
-                {PIZZAS.map((p) => `${p.name} $${p.price}`).join(" · ")} — during Open, tap a diner to start baking, tap again when
-                ready to serve.
               </div>
               </>
             )
@@ -3194,7 +4639,7 @@ export function MetroGreensGame() {
             )
           : null}
 
-        {phase === "day" && viewMode === "town" && activeSheet === "customers" ? (
+        {phase === "day" && viewMode === "town" && hasBusiness && activeSheet === "customers" ? (
           <div className={styles.sheetScrim} onClick={closeSheet}>
             <div className={styles.sheet} onClick={(event) => event.stopPropagation()}>
               <div className={styles.sheetHandle} aria-hidden="true" />
@@ -3212,8 +4657,9 @@ export function MetroGreensGame() {
                     type="button"
                     onClick={() => serveShopper(shopper.id)}
                   >
-                    {productById(shopper.want).name} — sell ${simView.prices[shopper.want]} (pays up to ${shopper.pay}) ·{" "}
-                    {Math.ceil(shopper.patience)}s
+                    {shopper.bargain > 0
+                      ? `${productById(shopper.want).name} — TOO PRICEY $${simView.prices[shopper.want]} (pays $${shopper.pay}) — lower within ${Math.ceil(shopper.bargain)}s or they leave`
+                      : `${productById(shopper.want).name} — sell $${simView.prices[shopper.want]} (pays up to $${shopper.pay}) · ${Math.ceil(shopper.patience)}s`}
                   </button>
                 ))}
                 {diners.current.map((diner) => (
@@ -3221,9 +4667,14 @@ export function MetroGreensGame() {
                     key={diner.id}
                     className={styles.miniBtn}
                     type="button"
+                    disabled={diner.served || diner.leaving}
                     onClick={() => serveDiner(diner.id)}
                   >
-                    {pizzaById(diner.order).name} — tap to bake · {Math.ceil(diner.patience)}s left
+                    {diner.leaving
+                      ? `${pizzaById(diner.order).name} — leaving`
+                      : diner.served
+                        ? `${pizzaById(diner.order).name} — baking…`
+                        : `${pizzaById(diner.order).name} — tap to bake · ${Math.ceil(diner.patience)}s left`}
                   </button>
                 ))}
                 {orders.current.map((order) => (
@@ -3236,7 +4687,13 @@ export function MetroGreensGame() {
                   >
                     {order.stage === "ready"
                       ? `✅ Serve ${pizzaById(order.pizza).name} +$${pizzaById(order.pizza).price + tipFor(KITCHEN_PAT)}`
-                      : `Baking ${pizzaById(order.pizza).name}…`}
+                      : order.stage === "bake"
+                        ? `Baking ${pizzaById(order.pizza).name}…`
+                        : order.stage === "wait"
+                          ? `Queued ${pizzaById(order.pizza).name} — chef fetching toppings…`
+                          : order.stage === "carry"
+                            ? `Chef carrying toppings for ${pizzaById(order.pizza).name}…`
+                            : `Chef serving ${pizzaById(order.pizza).name}…`}
                   </button>
                 ))}
                 {shoppers.current.length === 0 && diners.current.length === 0 && orders.current.length === 0 ? (
@@ -3273,7 +4730,7 @@ export function MetroGreensGame() {
             title="Reset view"
             onClick={() => {
               setResetTick((tick) => tick + 1);
-              playSoundEffect(SFX.click, 0.4);
+              playSfx(SFX.click, 0.4);
             }}
           >
             ⌂
@@ -3293,16 +4750,18 @@ export function MetroGreensGame() {
               <ol className={styles.helpSteps}>
                 <li>
                   <strong>Morning — build.</strong> The town is awake from 07:00. Open the <strong>🔨 Build tab</strong> below, pick a tool, tap a{" "}
-                  <strong>front-row</strong> tile. Buy stock from the <strong>Shop tab</strong>, plant &amp; water in the{" "}
-                  <strong>Kitchen tab</strong>. Tapping a built Shop/Garden/Pond/Depot tile opens its tab. The{" "}
+                  <strong>front-row</strong> tile. Tap a built <strong>Shop</strong> or <strong>Garden</strong> tile to step inside it; Pond/Depot
+                  tiles open their tab. The{" "}
                   <strong>back 3 rows are locked</strong> all game (greyed) — build up front. Drag to orbit/pan the town,
                   scroll or pinch to zoom — a tap still builds; <strong>⌂</strong> resets the view.
                 </li>
                 <li>
                   <strong>One day on the town clock (07:00 → 19:00).</strong> There's no separate build/open switch — build,
-                  stock, cook, fish and deliver all day while the clock runs (1 real second = 1 in-game minute). Tap a{" "}
+                  stock, cook, fish and deliver all day while the clock runs (6 in-game minutes per real second). Tap a{" "}
                   <strong>Shop tile</strong> to step into the shop: tap the crate the front shopper wants and the keeper
-                  fetches it. Everyone else keeps working while you're inside. At 19:00 the day settles.
+                  fetches it. Tap a <strong>Garden tile</strong> to step into the garden: tap the menu pizza the front diner
+                  wants and the chef bakes it; tap a plot behind the wall to plant, water and harvest. Everyone else
+                  keeps working while you&apos;re inside. At 19:00 the day settles.
                 </li>
                 <li>
                   <strong>Night.</strong> Earnings land, then rent/tax + upkeep + city bills are paid. Below $0 = bankrupt, run
@@ -3398,7 +4857,7 @@ export function MetroGreensGame() {
     );
     return () => setHud(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bestForMode, bests, ending, openLines, panel, phase, pickedMode, setHud, simView, statsOpen, tool, view, viewMode]);
+  }, [bestForMode, bests, cursorPos, dayView, ending, openLines, panel, phase, pickedMode, recapView, savedRun, setHud, sfxEnabled, simView, statsOpen, tool, view, viewMode]);
 
   const district = districtForProgress(view.day);
 
@@ -3426,12 +4885,39 @@ export function MetroGreensGame() {
             onBumpPrice={bumpPrice}
             onTogglePricing={() => {
               setPricingMode((p) => !p);
-              playSoundEffect(SFX.pass, 0.5);
+              playSfx(SFX.pass, 0.5);
             }}
             onExit={exitShop}
             attachShopper={attachShopper}
             attachShopBar={attachShopBar}
             keeperRef={shopKeeperBody}
+          />
+        </>
+      ) : viewMode === "kitchen" ? (
+        <>
+          {/* Kitchen interior (Pizza Garden pattern): counter with menu
+              pizzas, pantry + oven, garden plots behind the back wall, and
+              the walking diner queue. Town keeps running behind it. */}
+          <KitchenScene
+            sim={simView}
+            scene={kitchenScene}
+            oven={ovenView}
+            carrying={chefCarrying}
+            pickingPlot={pickingPlot}
+            onServePizza={servePizza}
+            onTapPlot={tapKitchenPlot}
+            onPlant={plantKitchenSeed}
+            onBuyOven={buyBigOven}
+            onToggleGarden={() => {
+              setPricingMode((p) => !p);
+              playSfx(SFX.pass, 0.5);
+            }}
+            gardenMode={pricingMode}
+            onExit={exitKitchen}
+            attachDiner={attachDiner}
+            attachDinerBar={attachDinerBar}
+            attachOvenBar={attachOvenBar}
+            chefRef={chefBody}
           />
         </>
       ) : (
@@ -3440,6 +4926,11 @@ export function MetroGreensGame() {
 
           {view.grid.map((row, z) =>
             row.map((kind, x) => {
+              // Wide buildings (Garden 1×2) render ONCE at their anchor;
+              // the other footprint cells hold the same kind but must not
+              // draw a second model.
+              const anchor = buildingAnchor(view.grid, x, z);
+              if (!anchor || anchor.x !== x || anchor.z !== z) return null;
               const [wx, wz] = toWorld(x, z);
               return (
                 <group key={tileKey(x, z)} position={[wx, 0, wz]}>
@@ -3449,20 +4940,36 @@ export function MetroGreensGame() {
             }),
           )}
 
-          {phase === "day" &&
-            view.grid.map((_, z) =>
-              view.grid[z].map((_, x) => (
-                <TileHit
-                  key={`hit-${tileKey(x, z)}`}
-                  x={x}
-                  z={z}
-                  onTap={tapTile}
-                  onHover={(hx, hz) => setHover(hx >= 0 && hz >= 0 ? { x: hx, z: hz } : null)}
-                />
-              )),
-            )}
+          {/* Ground-plane picker: cell under the cursor is read from the
+              ray's ground hit point (worldToCell) — no tall per-tile hit
+              boxes to steal hovers for the tile behind. */}
+          {phase === "day" && (
+            <TileHitPlane
+              onTap={tapTile}
+              onHover={(hx, hz) => setHover(hx >= 0 && hz >= 0 ? { x: hx, z: hz } : null)}
+            />
+          )}
 
-          {hover && phase === "day" && isBuildable(hover.z) && <HoverTile x={hover.x} z={hover.z} />}
+          {hover &&
+            phase === "day" &&
+            isBuildable(hover.z) &&
+            tool !== "bulldoze" &&
+            (() => {
+              // Ghost emoji only while you hold a bought copy to place
+              // (matches the cursor badge); blue tiles show the hover —
+              // every footprint cell for wide buildings (Garden 1×2).
+              const owned = (view.inventory[tool] ?? 0) > 0;
+              const icon = owned ? TOOLS.find((entry) => entry.id === tool)?.icon : undefined;
+              const cells = footprintCells(tool, hover.x, hover.z);
+              return (
+                <>
+                  {cells.map((cell) => (
+                    <HoverTile key={tileKey(cell.x, cell.z)} x={cell.x} z={cell.z} />
+                  ))}
+                  {icon ? <HoverToolIcon x={hover.x} z={hover.z} icon={icon} /> : null}
+                </>
+              );
+            })()}
           {phase === "day" ? <LockedRows lock={BACK_ROW_LOCK} /> : null}
 
           {crowd.map((citizen) => (
@@ -3558,111 +5065,58 @@ export function MetroGreensGame() {
           return null;
         })}
 
-      {phase === "closing" && recapView && (
-        <group position={[0, 2.4, 1.5]} rotation={[-0.35, 0, 0]}>
-          <SolidBox args={[3.6, 0.4 + recapView.lines.length * 0.3, 0.04]} color="#ffffff" opacity={0.94} castShadow={false} receiveShadow={false} />
-          {recapView.lines.slice(0, recapView.shown).map((line, index) => (
-            <Text
-              key={index}
-              color={index === 0 ? "#0077cc" : "#123"}
-              fontSize={index === 0 ? 0.24 : 0.18}
-              position={[0, 0.2 + (recapView.lines.length - 1 - index) * 0.3, 0.03]}
-              anchorX="center"
-              anchorY="middle"
-            >
-              {line}
-            </Text>
-          ))}
-        </group>
-      )}
-
-      {phase === "start" && (
+      {/* Night recap is a DOM card in the HUD (see the `closing` branch in
+          the HUD effect) — the old 3D Text billboard overlapped the top bar.
+          Start phase 3D controls (like the other v1 games): run-mode
+          buttons + Play/Continue laid across the front of the board,
+          facing the standing camera, with the backdrop town behind them.
+          The DOM menu card mirrors the same actions. */}
+      {phase === "start" ? (
         <>
-          <SolidBox
-            args={[1.4, 0.28, 0.7]}
-            color="#0099ff"
-            position={[1.9, 0.3, 3.4]}
-            onClick={handleStart}
-          />
-          <Text
-            color="#fff"
-            fontSize={0.15}
-            position={[1.9, 0.28, 3.4]}
-            rotation={[-Math.PI / 2, 0, 0]}
-            anchorX="center"
-            onClick={handleStart}
-          >
-            Play
-          </Text>
-          <Text
-            color="#0077cc"
-            fontSize={0.17}
-            position={[1.9, 0.78, 3.4]}
-            anchorX="center"
-            anchorY="middle"
-            onClick={handleStart}
-          >
-            {`Chosen: ${RUN_MODES.find((entry) => entry.id === pickedMode)?.label ?? "7-Day Week"}`}
-          </Text>
-          <Text
-            color="#123"
-            fontSize={0.2}
-            maxWidth={4.2}
-            textAlign="center"
-            position={[-2.8, 1.75, -2]}
-            rotation={[-0.3, 0, 0]}
-            anchorX="center"
-            anchorY="middle"
-          >
-            {pickedMode === "endless"
-              ? "Endless town. No finish line.\nBuild, earn, and survive as many nights as you can.\nUpkeep rises every night."
-              : `Found a town for ${modeDays(pickedMode)} days.\nRoads first, then houses and shops.\nEarn rent every night to pay the bills.`}
-          </Text>
           {RUN_MODES.map((entry, index) => {
             const selected = pickedMode === entry.id;
-            const bestForModeEntry = bests[entry.id] ?? 0;
+            const best = bests[entry.id] ?? 0;
             return (
-              <group key={entry.id}>
-                <SolidBox
-                  args={[2.3, 0.3, 0.72]}
-                  color={selected ? "#ff9900" : "#d9dde3"}
-                  position={[-2.8, 0.25, -1 + index * 0.82]}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setPickedMode(entry.id);
-                    playSoundEffect(SFX.click, 0.5);
-                  }}
-                />
-                <Text
-                  color={selected ? "#fff" : "#123"}
-                  fontSize={0.16}
-                  position={[-2.8, 0.22, -1 + index * 0.82]}
-                  rotation={[-Math.PI / 2, 0, 0]}
-                  anchorX="center"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setPickedMode(entry.id);
-                    playSoundEffect(SFX.click, 0.5);
-                  }}
-                >
-                  {`${selected ? "✓ " : ""}${entry.label}${bestForModeEntry > 0 ? ` · Best ${toScore(bestForModeEntry)}` : ""}`}
-                </Text>
-                {selected ? (
-                  <Text
-                    color="#d97b00"
-                    fontSize={0.15}
-                    position={[-2.8, 0.62, -1 + index * 0.82]}
-                    anchorX="center"
-                    anchorY="middle"
-                  >
-                    Selected
-                  </Text>
-                ) : null}
-              </group>
+              <Button3D
+                key={entry.id}
+                args={[1.7, 0.34, 0.55]}
+                position={[-1.85 + index * 1.85, 0.55, 4.35]}
+                rotation={[-0.55, 0, 0]}
+                color={selected ? "#ff9900" : "#dfe6ee"}
+                ink={selected ? "#ffffff" : "#123"}
+                label={`${selected ? "✓ " : ""}${entry.label}${best > 0 ? ` · Best ${toScore(best)}` : ""}`}
+                fontSize={0.185}
+                onPress={() => {
+                  setPickedMode(entry.id);
+                  playSfx(SFX.click, 0.5);
+                }}
+              />
             );
           })}
+          {savedRun ? (
+            <Button3D
+              args={[2.5, 0.4, 0.65]}
+              position={[-1.3, 0.5, 5.55]}
+              rotation={[-0.55, 0, 0]}
+              color="#0099ff"
+              ink="#ffffff"
+              label={`Continue — Day ${savedRun.city.day}`}
+              fontSize={0.22}
+              onPress={() => continueGame()}
+            />
+          ) : null}
+          <Button3D
+            args={[2.5, 0.4, 0.65]}
+            position={[savedRun ? 1.3 : 0, 0.5, 5.55]}
+            rotation={[-0.55, 0, 0]}
+            color="#2a9d4b"
+            ink="#ffffff"
+            label={`Play — ${RUN_MODES.find((entry) => entry.id === pickedMode)?.label ?? "7-Day Week"}`}
+            fontSize={0.22}
+            onPress={() => startGame(pickedMode)}
+          />
         </>
-      )}
+      ) : null}
     </>
   );
 }
