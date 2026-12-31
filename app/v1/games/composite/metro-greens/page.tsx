@@ -30,7 +30,7 @@ export default function Page() {
         maxAzimuth: 1.1,
         target: [0, 0, 0.5],
       }}
-      hemisphere={0.85}
+      hemisphere={0.55}
       // Lift the shared snackbar above this game's bottom dock/toolbar.
       snackbarClassName={styles.snackbarLift}
     >

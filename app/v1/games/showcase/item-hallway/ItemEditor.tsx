@@ -5,13 +5,16 @@ import type { ItemPart, ItemSpec, PartKind } from "./ItemHallwayActors";
 import { normalizeSpec } from "./ItemHallwayActors";
 import styles from "./item-hallway.module.css";
 
-const KINDS: PartKind[] = ["box", "cylinder", "sphere", "capsule"];
+const KINDS: PartKind[] = ["box", "cylinder", "sphere", "capsule", "prism", "wedge", "taper"];
 
 const SIZE_LABELS: Record<PartKind, string[]> = {
   box: ["W", "H", "D"],
   cylinder: ["R top", "R bot", "H"],
   sphere: ["R"],
   capsule: ["R", "Len"],
+  prism: ["W", "H", "D"],
+  wedge: ["W", "H", "D"],
+  taper: ["W", "H", "D", "Top×"],
 };
 
 function clonePart(part: ItemPart): ItemPart {
@@ -20,13 +23,15 @@ function clonePart(part: ItemPart): ItemPart {
 
 function newPart(kind: PartKind): ItemPart {
   const size =
-    kind === "box"
+    kind === "box" || kind === "prism" || kind === "wedge"
       ? [0.5, 0.5, 0.5]
-      : kind === "cylinder"
-        ? [0.25, 0.25, 0.5]
-        : kind === "sphere"
-          ? [0.3]
-          : [0.3, 0.4];
+      : kind === "taper"
+        ? [0.5, 0.5, 0.5, 0.5]
+        : kind === "cylinder"
+          ? [0.25, 0.25, 0.5]
+          : kind === "sphere"
+            ? [0.3]
+            : [0.3, 0.4];
   return { kind, color: "#0099ff", size, pos: [0, 0.3, 0], rot: [0, 0, 0], segments: 16 };
 }
 
@@ -36,9 +41,19 @@ type Props = {
   onSaveAsNew: () => void;
   onDelete: () => void;
   onClose: () => void;
+  selectedIndex?: number | null;
+  onSelectPart?: (index: number) => void;
 };
 
-export function ItemEditor({ spec, onChange, onSaveAsNew, onDelete, onClose }: Props) {
+export function ItemEditor({
+  spec,
+  onChange,
+  onSaveAsNew,
+  onDelete,
+  onClose,
+  selectedIndex,
+  onSelectPart,
+}: Props) {
   const [jsonText, setJsonText] = useState("");
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -61,15 +76,22 @@ export function ItemEditor({ spec, onChange, onSaveAsNew, onDelete, onClose }: P
     setPart(index, { [axis]: vec } as Partial<ItemPart>);
   };
 
-  const addPart = (kind: PartKind) => onChange({ ...spec, parts: [...spec.parts, newPart(kind)] });
+  const addPart = (kind: PartKind) => {
+    onChange({ ...spec, parts: [...spec.parts, newPart(kind)] });
+    onSelectPart?.(spec.parts.length);
+  };
 
   const duplicatePart = (index: number) => {
     const copy = clonePart(spec.parts[index]);
     copy.pos = [copy.pos[0] + 0.3, copy.pos[1], copy.pos[2] + 0.3];
     onChange({ ...spec, parts: [...spec.parts.slice(0, index + 1), copy, ...spec.parts.slice(index + 1)] });
+    onSelectPart?.(index + 1);
   };
 
-  const removePart = (index: number) => onChange({ ...spec, parts: spec.parts.filter((_, i) => i !== index) });
+  const removePart = (index: number) => {
+    onChange({ ...spec, parts: spec.parts.filter((_, i) => i !== index) });
+    onSelectPart?.(Math.max(0, Math.min(index, spec.parts.length - 2)));
+  };
 
   const movePart = (index: number, dir: -1 | 1) => {
     const other = index + dir;
@@ -77,6 +99,7 @@ export function ItemEditor({ spec, onChange, onSaveAsNew, onDelete, onClose }: P
     const parts = [...spec.parts];
     [parts[index], parts[other]] = [parts[other], parts[index]];
     onChange({ ...spec, parts });
+    onSelectPart?.(other);
   };
 
   const exportJson = async () => {
@@ -122,7 +145,11 @@ export function ItemEditor({ spec, onChange, onSaveAsNew, onDelete, onClose }: P
 
       <div className={styles.partList}>
         {spec.parts.map((part, index) => (
-          <div key={index} className={styles.partCard}>
+          <div
+            key={index}
+            className={`${styles.partCard} ${index === selectedIndex ? styles.partCardSelected : ""}`}
+            onClick={() => onSelectPart?.(index)}
+          >
             <div className={styles.partRow}>
               <select
                 value={part.kind}

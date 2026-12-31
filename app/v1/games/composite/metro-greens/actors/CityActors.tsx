@@ -13,6 +13,7 @@ import { CanvasTexture, DoubleSide, type Group } from "three";
 import { LowPolyPerson } from "@/components/v1/LowPolyPerson";
 import { SolidBox } from "@/components/v1/SolidBox";
 import { SolidCylinder } from "@/components/v1/SolidCylinder";
+import { slopeGeometry } from "../../../showcase/item-hallway/ItemHallwayActors";
 import { GRID, buildingById, type TileKind } from "../logic/cityGrid";
 
 export const TILE = 1.15;
@@ -56,13 +57,20 @@ function Roof({ color, size = 0.86 }: { color: string; size?: number }) {
 
 function House() {
   const building = buildingById("house");
+  // Gabled roof (hallway-editor prism spec): geometry shared with the item
+  // hallway so the grid house and its editor blueprint stay identical.
+  const roofGeo = useMemo(() => slopeGeometry("prism", [0.85, 0.35, 0.8]), []);
   return (
     <group>
       <SolidBox args={[0.72, 0.55, 0.72]} color={building.color} position={[0, 0.28, 0]} />
       <Roof color={building.accent} />
       <SolidBox args={[0.2, 0.32, 0.04]} color="#5c4632" position={[0, 0.16, 0.38]} castShadow={false} />
-      <SolidBox args={[0.16, 0.16, 0.04]} color="#123" position={[-0.2, 0.36, 0.38]} castShadow={false} />
-      <SolidBox args={[0.16, 0.16, 0.04]} color="#123" position={[0.2, 0.36, 0.38]} castShadow={false} />
+      <SolidBox args={[0.16, 0.16, 0.04]} color="#62c8dd" position={[-0.21, 0.36, 0.36]} castShadow={false} />
+      <SolidBox args={[0.16, 0.16, 0.04]} color="#64c8dc" position={[0.2, 0.36, 0.36]} castShadow={false} />
+      <mesh geometry={roofGeo} castShadow receiveShadow position={[0, 0.87, 0]}>
+        <meshStandardMaterial color="#ff3946" flatShading />
+      </mesh>
+      <SolidBox args={[0.15, 0.7, 0.15]} color="#93a48a" position={[-0.25, 0.81, -0.14]} />
     </group>
   );
 }

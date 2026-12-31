@@ -632,8 +632,10 @@ export function FishingGame() {
       <Dock />
       <Angler ref={anglerRef} facing={Math.PI} />
       {bobberVisible && (
+        // The ref group is positioned every frame in useFrame, so the Bobber
+        // itself stays at the origin — passing x/z here would double the offset.
         <group ref={bobberRef}>
-          <Bobber x={bobber.current.x} z={bobber.current.z} />
+          <Bobber x={0} z={0} y={0} />
         </group>
       )}
       {linePoints.length === 2 && <Line points={linePoints} color="#123" lineWidth={1} />}
@@ -648,13 +650,13 @@ export function FishingGame() {
           <SolidBox
             args={[1.4, 0.28, 0.7]}
             color="#0099ff"
-            position={[0, 0.6, 3.2]}
+            position={[0, 1.6, 3.2]}
             onClick={handleStart}
           />
           <Text
             color="#123"
             fontSize={0.24}
-            position={[0, 1.15, 3.2]}
+            position={[0, 2.15, 3.2]}
             rotation={[0, 0, 0]}
             anchorX="center"
             onClick={handleStart}
@@ -666,7 +668,7 @@ export function FishingGame() {
             fontSize={0.2}
             maxWidth={4.6}
             textAlign="center"
-            position={[0, 1.9, -3]}
+            position={[0, 2.9, -3]}
             rotation={[-0.25, 0, 0]}
             anchorX="center"
             anchorY="middle"

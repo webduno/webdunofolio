@@ -8,6 +8,14 @@
   font-family: "Segoe UI", sans-serif;
 }
 
+/* Lift the shared GameCore snackbar (bottom: 24px in game.css) clear of
+   this game's bottom Cast/Reel buttons (bottom: 24px, ~46px tall) and the
+   meter above them. Passed via V1PlayShell's snackbarClassName so the toast
+   carries `.snackbar.snackbarLift`. */
+.snackbarLift:global(.snackbar) {
+  bottom: calc(168px + env(safe-area-inset-bottom));
+}
+
 .info {
   position: fixed;
   top: 52px;

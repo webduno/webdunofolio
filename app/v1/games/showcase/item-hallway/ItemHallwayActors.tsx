@@ -1,7 +1,8 @@
 "use client";
 
-import { useRef, type ReactNode, type RefObject } from "react";
-import { Text } from "@react-three/drei";
+import { useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { Text, TransformControls } from "@react-three/drei";
+import { BufferGeometry, Float32BufferAttribute, type Group } from "three";
 import { Button3D } from "@/components/v1/Button3D";
 import { Cabinet } from "@/components/v1/Cabinet";
 import { CapsuleBody } from "@/components/v1/CapsuleBody";
@@ -124,13 +125,19 @@ export type Exhibit = {
 //   cylinder: [radiusTop, radiusBottom, height]
 //   sphere:   [radius]
 //   capsule:  [radius, length]
+//   prism:    [width, height, depth] — triangular cross-section (gable roof);
+//             ridge runs along z, peak centered on x.
+//   wedge:    [width, height, depth] — right-triangle ramp; tall edge at -z,
+//             sloping down toward +z.
+//   taper:    [width, height, depth, topScale] — box whose top face is scaled
+//             about its center (1 = plain box, 0 = pyramid point).
 // `segments` is the radial segment count (polygon count) for round parts.
 // `pos`/`rot` are local offsets in degrees for rotation. This is the
 // format the editor exports, so a spec can be pasted into chat, handed
 // back, and baked into EXHIBITS as `spec:` permanently.
 // ---------------------------------------------------------------------------
 
-export type PartKind = "box" | "cylinder" | "sphere" | "capsule";
+export type PartKind = "box" | "cylinder" | "sphere" | "capsule" | "prism" | "wedge" | "taper";
 
 export type ItemPart = {
   kind: PartKind;
@@ -614,6 +621,14 @@ const BAKED_SPECS: Record<string, ItemSpec> = {
   "solid-cylinder-coin": {
     name: "Solid Cylinder Coin",
     parts: [CY("#ffcc33", [0.3, 0.3, 0.08], [0, 0.3, 0], [90, 0, 0], 24)],
+  },
+  "slope-shapes": {
+    name: "Slope Shapes",
+    parts: [
+      { kind: "prism", color: "#e63946", size: [0.9, 0.5, 0.9], pos: [-0.95, 0.25, 0], rot: [0, 0, 0], segments: 16 },
+      { kind: "wedge", color: "#0099ff", size: [0.9, 0.5, 0.9], pos: [0, 0.25, 0], rot: [0, 0, 0], segments: 16 },
+      { kind: "taper", color: "#ff9900", size: [0.9, 0.6, 0.9, 0.5], pos: [0.95, 0.3, 0], rot: [0, 0, 0], segments: 16 },
+    ],
   },
   cabinet: {
     name: "Cabinet",
@@ -1119,6 +1134,44 @@ const BAKED_SPECS: Record<string, ItemSpec> = {
       B("#ffcc33", [0.7, 0.02, 0.08], [0.6, 0.045, 0]),
     ],
   },
+  "metro-house": {
+    name: "Metro House",
+    parts: [
+      B("#f3efe6", [0.72, 0.55, 0.72], [0, 0.28, 0]),
+      B("#e63946", [0.86, 0.14, 0.86], [0, 0.63, 0]),
+      B("#5c4632", [0.2, 0.32, 0.04], [0, 0.16, 0.38]),
+      B("#62c8dd", [0.16, 0.16, 0.04], [-0.21, 0.36, 0.36]),
+      B("#64c8dc", [0.16, 0.16, 0.04], [0.2, 0.36, 0.36]),
+      { kind: "prism", color: "#ff3946", size: [0.85, 0.35, 0.8], pos: [0, 0.86, 0], rot: [0, 0, 0], segments: 16 },
+      B("#93a48a", [0.15, 0.7, 0.15], [-0.25, 0.81, -0.14]),
+    ],
+  },
+  "metro-shop": {
+    name: "Metro Shop",
+    parts: [
+      B("#ffd166", [0.8, 0.62, 0.8], [0, 0.31, 0]),
+      B("#0099ff", [0.92, 0.14, 0.92], [0, 0.63, 0]),
+      B("#7ec8e3", [0.5, 0.34, 0.04], [0, 0.2, 0.42]),
+      B("#ffffff", [0.3, 0.12, 0.04], [0, 0.5, 0.42]),
+    ],
+  },
+  "metro-park": {
+    name: "Metro Park",
+    parts: [
+      B("#7dce82", [0.9, 0.06, 0.9], [0, 0.03, 0]),
+      CY("#8a5a2b", [0.05, 0.06, 0.34], [-0.2, 0.17, -0.1], [0, 0, 0], 10),
+      CY("#3f9e4d", [0.24, 0.24, 0.1], [-0.2, 0.42, -0.1], [0, 0, 0], 12),
+      CY("#8a5a2b", [0.04, 0.05, 0.26], [0.25, 0.13, 0.18], [0, 0, 0], 10),
+      CY("#5cb866", [0.18, 0.18, 0.1], [0.25, 0.33, 0.18], [0, 0, 0], 12),
+    ],
+  },
+  "metro-road": {
+    name: "Metro Road",
+    parts: [
+      B("#5c6770", [1.0, 0.04, 1.0], [0, 0.02, 0]),
+      B("#ffcc33", [0.7, 0.02, 0.08], [0, 0.045, 0]),
+    ],
+  },
   "metro-garden-pond": {
     name: "Metro Garden + Pond",
     parts: [
@@ -1318,7 +1371,7 @@ export function defaultSpecFor(exhibit: Exhibit): ItemSpec {
   };
 }
 
-const PART_KINDS: PartKind[] = ["box", "cylinder", "sphere", "capsule"];
+const PART_KINDS: PartKind[] = ["box", "cylinder", "sphere", "capsule", "prism", "wedge", "taper"];
 const COLOR_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
 function num(value: unknown, fallback: number): number {
@@ -1331,60 +1384,302 @@ function vec3(value: unknown, fallback: [number, number, number]): [number, numb
   return [num(value[0], fallback[0]), num(value[1], fallback[1]), num(value[2], fallback[2])];
 }
 
+// Flat-shaded prism/wedge/taper geometry from [w, h, d, ...] sizes.
+// Shared by SpecPart and the hall's hand-built slope exhibits so both render
+// identical shapes. Memoize the result per-part (sizes/colors are cheap to
+// rebuild, but geometry churn on every gizmo tick is wasteful).
+export function slopeGeometry(kind: "prism" | "wedge" | "taper", size: number[]): BufferGeometry {
+  const w = Math.max(0.01, size[0] ?? 0.5);
+  const h = Math.max(0.01, size[1] ?? 0.5);
+  const d = Math.max(0.01, size[2] ?? 0.5);
+  const hw = w / 2;
+  const hh = h / 2;
+  const hd = d / 2;
+  // Each quad is two triangles from explicit corners; winding is outward.
+  const quad = (
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+    e: [number, number, number]
+  ) => [...a, ...b, ...c, ...a, ...c, ...e];
+  const tris: number[] = [];
+  const add = (points: number[]) => tris.push(...points);
+
+  if (kind === "prism") {
+    // Ridge along z at x=0, y=+h/2; eaves at x=±w/2, y=-h/2.
+    const l0: [number, number, number] = [-hw, -hh, -hd];
+    const l1: [number, number, number] = [-hw, -hh, hd];
+    const r0: [number, number, number] = [hw, -hh, -hd];
+    const r1: [number, number, number] = [hw, -hh, hd];
+    const t0: [number, number, number] = [0, hh, -hd];
+    const t1: [number, number, number] = [0, hh, hd];
+    add(quad(r0, r1, l1, l0)); // bottom
+    add(quad(l0, l1, t1, t0)); // left slope
+    add(quad(r1, r0, t0, t1)); // right slope
+    add([...r0, ...l0, ...t0]); // back cap (-z)
+    add([...l1, ...r1, ...t1]); // front cap (+z)
+  } else if (kind === "wedge") {
+    // Tall edge at -z (y=+h/2), ramp down to y=-h/2 at +z.
+    const a: [number, number, number] = [-hw, -hh, -hd];
+    const b: [number, number, number] = [hw, -hh, -hd];
+    const c: [number, number, number] = [hw, hh, -hd];
+    const e: [number, number, number] = [-hw, hh, -hd];
+    const f: [number, number, number] = [-hw, -hh, hd];
+    const g: [number, number, number] = [hw, -hh, hd];
+    add(quad(a, b, g, f)); // bottom
+    add(quad(b, a, e, c)); // back
+    add(quad(c, e, f, g)); // ramp
+    add([...a, ...f, ...e]); // left triangle
+    add([...b, ...c, ...g]); // right triangle
+  } else {
+    // taper: top face scaled about its center by size[3] (default 1).
+    const top = Math.max(0, size[3] ?? 1);
+    const tw = hw * top;
+    const td = hd * top;
+    const bl0: [number, number, number] = [-hw, -hh, -hd];
+    const bl1: [number, number, number] = [-hw, -hh, hd];
+    const br0: [number, number, number] = [hw, -hh, -hd];
+    const br1: [number, number, number] = [hw, -hh, hd];
+    const tl0: [number, number, number] = [-tw, hh, -td];
+    const tl1: [number, number, number] = [-tw, hh, td];
+    const tr0: [number, number, number] = [tw, hh, -td];
+    const tr1: [number, number, number] = [tw, hh, td];
+    add(quad(br0, br1, bl1, bl0)); // bottom
+    add(quad(tl0, tl1, tr1, tr0)); // top
+    add(quad(bl0, bl1, tl1, tl0)); // -x side
+    add(quad(br1, br0, tr0, tr1)); // +x side
+    add(quad(br0, bl0, tl0, tr0)); // -z side
+    add(quad(bl1, br1, tr1, tl1)); // +z side
+  }
+
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new Float32BufferAttribute(tris, 3));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 // Renders one spec part. Boxes reuse SolidBox (the shared part); round
 // parts use plain meshes so `segments` (polygon count) is editable.
-function SpecPart({ part }: { part: ItemPart }) {
+export type GizmoMode = "translate" | "rotate" | "scale";
+
+type SpecPartHandlers = {
+  onSelect?: (index: number) => void;
+  onTransform?: (index: number, patch: Partial<Pick<ItemPart, "pos" | "rot" | "size">>) => void;
+  onGizmoDragChange?: (dragging: boolean) => void;
+  gizmoMode?: GizmoMode;
+};
+
+function SpecPart({ part, index, selected, onSelect, onTransform, onGizmoDragChange, gizmoMode = "translate" }: { part: ItemPart; index: number } & SpecPartHandlers & { selected?: boolean }) {
   const rotation: [number, number, number] = [
     (part.rot[0] * Math.PI) / 180,
     (part.rot[1] * Math.PI) / 180,
     (part.rot[2] * Math.PI) / 180,
   ];
   const opacity = part.opacity ?? 1;
+  const groupRef = useRef<Group>(null);
+  const slopeGeo = useMemo(
+    () =>
+      part.kind === "prism" || part.kind === "wedge" || part.kind === "taper"
+        ? slopeGeometry(part.kind, part.size)
+        : null,
+    [part.kind, part.size]
+  );
+  // Click-select this part (the edit page's gizmo highlight). Hover is left
+  // alone — the preview already uses pointer drag for orbiting.
+  const pick = onSelect
+    ? (event: { stopPropagation: () => void }) => {
+        event.stopPropagation();
+        onSelect(index);
+      }
+    : undefined;
+
+  const handleObjectChange = () => {
+    const group = groupRef.current;
+    if (!group || !onTransform) return;
+    if (gizmoMode === "translate") {
+      const pos: [number, number, number] = [group.position.x, group.position.y, group.position.z];
+      if (pos[0] === part.pos[0] && pos[1] === part.pos[1] && pos[2] === part.pos[2]) return;
+      onTransform(index, { pos });
+      return;
+    }
+    if (gizmoMode === "rotate") {
+      const rot: [number, number, number] = [
+        (group.rotation.x * 180) / Math.PI,
+        (group.rotation.y * 180) / Math.PI,
+        (group.rotation.z * 180) / Math.PI,
+      ];
+      onTransform(index, { rot });
+      return;
+    }
+    // Scale: bake the gizmo's scale factor into `size`, then reset the group
+    // scale so the next drag starts from 1 (size is the source of truth).
+    const size: [number, number, number] = [
+      (part.size[0] ?? 0.5) * group.scale.x,
+      (part.size[1] ?? 0.5) * group.scale.y,
+      (part.size[2] ?? 0.5) * group.scale.z,
+    ];
+    onTransform(index, { size });
+    group.scale.set(1, 1, 1);
+  };
 
   if (part.kind === "box") {
     // SolidBox has no rotation prop; orient it with a wrapper group.
     return (
-      <group position={part.pos} rotation={rotation}>
-        <SolidBox
-          args={[part.size[0] ?? 0.5, part.size[1] ?? 0.5, part.size[2] ?? 0.5]}
-          color={part.color}
-          opacity={opacity}
-        />
-      </group>
+      <>
+        <group ref={groupRef} position={part.pos} rotation={rotation} onClick={pick}>
+          <SolidBox
+            args={[part.size[0] ?? 0.5, part.size[1] ?? 0.5, part.size[2] ?? 0.5]}
+            color={part.color}
+            opacity={opacity}
+          />
+        </group>
+        {selected && onTransform ? (
+          <TransformControls
+            object={groupRef as RefObject<Group>}
+            mode={gizmoMode}
+            space="world"
+            translationSnap={0.05}
+            rotationSnap={Math.PI / 36}
+            scaleSnap={0.05}
+            onObjectChange={handleObjectChange}
+            onMouseDown={() => onGizmoDragChange?.(true)}
+            onMouseUp={() => onGizmoDragChange?.(false)}
+          />
+        ) : null}
+      </>
     );
   }
   if (part.kind === "cylinder") {
     const height = part.size[2] ?? 0.5;
     return (
-      <mesh position={part.pos} rotation={rotation} castShadow receiveShadow>
-        <cylinderGeometry args={[part.size[0] ?? 0.25, part.size[1] ?? 0.25, height, part.segments]} />
-        <meshStandardMaterial color={part.color} transparent={opacity < 1} opacity={opacity} />
-      </mesh>
+      <>
+        <group ref={groupRef} position={part.pos} rotation={rotation} onClick={pick}>
+          <mesh castShadow receiveShadow>
+            <cylinderGeometry args={[part.size[0] ?? 0.25, part.size[1] ?? 0.25, height, part.segments]} />
+            <meshStandardMaterial color={part.color} transparent={opacity < 1} opacity={opacity} />
+          </mesh>
+        </group>
+        {selected && onTransform ? (
+          <TransformControls
+            object={groupRef as RefObject<Group>}
+            mode={gizmoMode}
+            space="world"
+            translationSnap={0.05}
+            rotationSnap={Math.PI / 36}
+            scaleSnap={0.05}
+            onObjectChange={handleObjectChange}
+            onMouseDown={() => onGizmoDragChange?.(true)}
+            onMouseUp={() => onGizmoDragChange?.(false)}
+          />
+        ) : null}
+      </>
     );
   }
   if (part.kind === "sphere") {
     return (
-      <mesh position={part.pos} rotation={rotation} castShadow receiveShadow>
-        <sphereGeometry args={[part.size[0] ?? 0.3, part.segments, Math.max(4, Math.round(part.segments * 0.75))]} />
-        <meshStandardMaterial color={part.color} transparent={opacity < 1} opacity={opacity} />
-      </mesh>
+      <>
+        <group ref={groupRef} position={part.pos} rotation={rotation} onClick={pick}>
+          <mesh castShadow receiveShadow>
+            <sphereGeometry args={[part.size[0] ?? 0.3, part.segments, Math.max(4, Math.round(part.segments * 0.75))]} />
+            <meshStandardMaterial color={part.color} transparent={opacity < 1} opacity={opacity} />
+          </mesh>
+        </group>
+        {selected && onTransform ? (
+          <TransformControls
+            object={groupRef as RefObject<Group>}
+            mode={gizmoMode}
+            space="world"
+            translationSnap={0.05}
+            rotationSnap={Math.PI / 36}
+            scaleSnap={0.05}
+            onObjectChange={handleObjectChange}
+            onMouseDown={() => onGizmoDragChange?.(true)}
+            onMouseUp={() => onGizmoDragChange?.(false)}
+          />
+        ) : null}
+      </>
     );
   }
+  if (slopeGeo) {
+    return (
+      <>
+        <group ref={groupRef} position={part.pos} rotation={rotation} onClick={pick}>
+          <mesh geometry={slopeGeo} castShadow receiveShadow>
+            <meshStandardMaterial color={part.color} transparent={opacity < 1} opacity={opacity} flatShading />
+          </mesh>
+        </group>
+        {selected && onTransform ? (
+          <TransformControls
+            object={groupRef as RefObject<Group>}
+            mode={gizmoMode}
+            space="world"
+            translationSnap={0.05}
+            rotationSnap={Math.PI / 36}
+            scaleSnap={0.05}
+            onObjectChange={handleObjectChange}
+            onMouseDown={() => onGizmoDragChange?.(true)}
+            onMouseUp={() => onGizmoDragChange?.(false)}
+          />
+        ) : null}
+      </>
+    );
+  }
+
   return (
-    <mesh position={part.pos} rotation={rotation} castShadow receiveShadow>
-      <capsuleGeometry args={[part.size[0] ?? 0.3, part.size[1] ?? 0.4, 4, part.segments]} />
-      <meshStandardMaterial color={part.color} transparent={opacity < 1} opacity={opacity} />
-    </mesh>
+    <>
+      <group ref={groupRef} position={part.pos} rotation={rotation} onClick={pick}>
+        <mesh castShadow receiveShadow>
+          <capsuleGeometry args={[part.size[0] ?? 0.3, part.size[1] ?? 0.4, 4, part.segments]} />
+          <meshStandardMaterial color={part.color} transparent={opacity < 1} opacity={opacity} />
+        </mesh>
+      </group>
+      {selected && onTransform ? (
+        <TransformControls
+          object={groupRef as RefObject<Group>}
+          mode={gizmoMode}
+          space="world"
+          translationSnap={0.05}
+          rotationSnap={Math.PI / 36}
+          scaleSnap={0.05}
+          onObjectChange={handleObjectChange}
+          onMouseDown={() => onGizmoDragChange?.(true)}
+          onMouseUp={() => onGizmoDragChange?.(false)}
+        />
+      ) : null}
+    </>
   );
 }
 
 // Builds a whole item from a spec, centered on its pedestal like the
 // hand-built renders (parts are authored around y ≈ 0.3–1.0).
-export function SpecModel({ spec }: { spec: ItemSpec }) {
+export function SpecModel({
+  spec,
+  selectedIndex,
+  onSelect,
+  onTransform,
+  onGizmoDragChange,
+  gizmoMode,
+}: {
+  spec: ItemSpec;
+  selectedIndex?: number | null;
+  onSelect?: (index: number) => void;
+  onTransform?: (index: number, patch: Partial<Pick<ItemPart, "pos" | "rot" | "size">>) => void;
+  onGizmoDragChange?: (dragging: boolean) => void;
+  gizmoMode?: GizmoMode;
+}) {
   return (
     <group position={[0, -0.1, 0]}>
       {spec.parts.map((part, index) => (
-        <SpecPart key={index} part={part} />
+        <SpecPart
+          key={index}
+          part={part}
+          index={index}
+          selected={index === selectedIndex}
+          onSelect={onSelect}
+          onTransform={onTransform}
+          onGizmoDragChange={onGizmoDragChange}
+          gizmoMode={gizmoMode}
+        />
       ))}
     </group>
   );
@@ -1402,7 +1697,7 @@ export function normalizeSpec(raw: unknown): ItemSpec | null {
     if (!entry || typeof entry !== "object") continue;
     const p = entry as Partial<ItemPart>;
     const kind = (PART_KINDS as string[]).includes(p.kind as string) ? (p.kind as PartKind) : "box";
-    const size = Array.isArray(p.size) ? p.size.map((v) => Math.abs(num(v, 0.3)) || 0.05) : [0.5, 0.5, 0.5];
+    const size = Array.isArray(p.size) ? p.size.map((v, slot) => (slot === 3 && kind === "taper" ? Math.max(0, num(v, 1)) : Math.abs(num(v, 0.3)) || 0.05)) : [0.5, 0.5, 0.5];
     const segments = Math.min(64, Math.max(3, Math.round(num(p.segments, 16))));
     const part: ItemPart = {
       kind,
@@ -1646,6 +1941,34 @@ export const EXHIBITS: Exhibit[] = [
     render: () => (
       <OnPlinth lift={0}>
         <SolidBox args={[0.8, 0.8, 0.8]} color="#ff9900" position={[0, 0.95, 0]} />
+      </OnPlinth>
+    ),
+  },
+  {
+    id: "slope-shapes",
+    name: "Slope shapes",
+    origin: "shared part · components/v1",
+    source: "components/v1/SolidBox.tsx",
+    note: "Prism (gable roof), wedge (one-sided ramp) and taper (top-scaled box) — the editor's slope parts, also used to roof the Metro houses in the editor.",
+    render: () => (
+      <OnPlinth lift={0}>
+        <group position={[0, 0.25, 0]} rotation={[0, Math.PI * 0.8, 0]}>
+          <group position={[-0.95, 0, 0]}>
+            <mesh geometry={slopeGeometry("prism", [0.9, 0.5, 0.9])} castShadow receiveShadow>
+              <meshStandardMaterial color="#e63946" flatShading />
+            </mesh>
+          </group>
+          <group position={[0, 0, 0]}>
+            <mesh geometry={slopeGeometry("wedge", [0.9, 0.5, 0.9])} castShadow receiveShadow>
+              <meshStandardMaterial color="#0099ff" flatShading />
+            </mesh>
+          </group>
+          <group position={[0.95, 0.05, 0]}>
+            <mesh geometry={slopeGeometry("taper", [0.9, 0.6, 0.9, 0.5])} castShadow receiveShadow>
+              <meshStandardMaterial color="#ff9900" flatShading />
+            </mesh>
+          </group>
+        </group>
       </OnPlinth>
     ),
   },
@@ -2418,6 +2741,54 @@ export const EXHIBITS: Exhibit[] = [
         <group position={[0.6, 0, 0]}>
           <CityTile kind="road" />
         </group>
+      </group>
+    ),
+  },
+  {
+    id: "metro-house",
+    name: "Metro house tile",
+    origin: "Metro Greens",
+    source: "composite/metro-greens/actors/CityActors.tsx",
+    note: "The house placed on the Metro Greens grid: walls, flat roof slab under a red prism gable, chimney, door and pale-blue windows.",
+    render: () => (
+      <group position={[0, 0.55, 0]} rotation={[0, Math.PI * 0.8, 0]}>
+        <MetroTile kind="house" />
+      </group>
+    ),
+  },
+  {
+    id: "metro-shop",
+    name: "Metro shop tile",
+    origin: "Metro Greens",
+    source: "composite/metro-greens/actors/CityActors.tsx",
+    note: "Grid shop: yellow body, blue roof slab, storefront window and sign strip.",
+    render: () => (
+      <group position={[0, 0.55, 0]} rotation={[0, Math.PI * 0.8, 0]}>
+        <MetroTile kind="shop" />
+      </group>
+    ),
+  },
+  {
+    id: "metro-park",
+    name: "Metro park tile",
+    origin: "Metro Greens",
+    source: "composite/metro-greens/actors/CityActors.tsx",
+    note: "Grid park: green slab with two SolidCylinder trees.",
+    render: () => (
+      <group position={[0, 0.55, 0]} rotation={[0, Math.PI * 0.8, 0]}>
+        <MetroTile kind="park" />
+      </group>
+    ),
+  },
+  {
+    id: "metro-road",
+    name: "Metro road tile",
+    origin: "Metro Greens",
+    source: "composite/metro-greens/actors/CityActors.tsx",
+    note: "Grid road: dark slab with a yellow dash.",
+    render: () => (
+      <group position={[0, 0.55, 0]} rotation={[0, Math.PI * 0.8, 0]}>
+        <MetroTile kind="road" />
       </group>
     ),
   },

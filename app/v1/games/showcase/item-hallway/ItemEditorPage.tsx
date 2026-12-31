@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { Group } from "three";
@@ -12,6 +12,8 @@ import {
   exhibitsForGroup,
   SpecModel,
   type Exhibit,
+  type GizmoMode,
+  type ItemPart,
   type ItemSpec,
 } from "./ItemHallwayActors";
 import { ItemEditor } from "./ItemEditor";
@@ -53,8 +55,36 @@ function Turntable({
 // The item preview: drag horizontally/vertically to orbit around it,
 // optional slow auto-rotate. No fisheye here — proportions must read true
 // while editing. The stage owns the canvas; the panel is plain DOM beside it.
-function PreviewStage({ spec, spinning }: { spec: ItemSpec; spinning: boolean }) {
+function PreviewStage({
+  spec,
+  spinning,
+  selectedIndex,
+  gizmoMode,
+  onSelectPart,
+  onTransformPart,
+  onGizmoDragChange,
+}: {
+  spec: ItemSpec;
+  spinning: boolean;
+  selectedIndex: number | null;
+  gizmoMode: GizmoMode;
+  onSelectPart: (index: number) => void;
+  onTransformPart: (index: number, patch: Partial<Pick<ItemPart, "pos" | "rot" | "size">>) => void;
+  onGizmoDragChange: (dragging: boolean) => void;
+}) {
   const orbit = useRef<OrbitState>({ yaw: 0.6, pitch: 0.35, dragging: false, lastX: 0, lastY: 0 });
+  const gizmoDragging = useRef(false);
+
+  // Gizmo drags must not orbit the view. The gizmo's pointer handlers run on
+  // the canvas DOM element before React's onPointerDown fires, so by the
+  // time we see the press this flag is already set and we skip starting an
+  // orbit drag. It is cleared on pointer-up/cancel (and when the gizmo
+  // itself reports mouseUp). Auto-rotate also pauses while gizmo-dragging.
+  const handleGizmoDragChange = (dragging: boolean) => {
+    gizmoDragging.current = dragging;
+    if (dragging) orbit.current.dragging = false;
+    onGizmoDragChange(dragging);
+  };
 
   return (
     <Canvas
@@ -62,6 +92,8 @@ function PreviewStage({ spec, spinning }: { spec: ItemSpec; spinning: boolean })
       camera={{ fov: 45, position: [0, 1.6, 4.2] }}
       gl={{ preserveDrawingBuffer: true }}
       onPointerDown={(event) => {
+        // A gizmo grab already claimed this press — don't start orbiting.
+        if (gizmoDragging.current) return;
         orbit.current.dragging = true;
         orbit.current.lastX = event.clientX;
         orbit.current.lastY = event.clientY;
@@ -69,7 +101,7 @@ function PreviewStage({ spec, spinning }: { spec: ItemSpec; spinning: boolean })
       }}
       onPointerMove={(event) => {
         const state = orbit.current;
-        if (!state.dragging) return;
+        if (!state.dragging || gizmoDragging.current) return;
         state.yaw -= (event.clientX - state.lastX) * 0.008;
         state.pitch = Math.min(1.2, Math.max(-0.2, state.pitch + (event.clientY - state.lastY) * 0.006));
         state.lastX = event.clientX;
@@ -77,16 +109,25 @@ function PreviewStage({ spec, spinning }: { spec: ItemSpec; spinning: boolean })
       }}
       onPointerUp={() => {
         orbit.current.dragging = false;
+        gizmoDragging.current = false;
       }}
       onPointerCancel={() => {
         orbit.current.dragging = false;
+        gizmoDragging.current = false;
       }}
       style={{ touchAction: "none", cursor: "grab" }}
     >
       <hemisphereLight args={["#ffffff", "#666666", 1.2]} />
       <directionalLight position={[4, 6, 3]} intensity={2} castShadow />
-      <Turntable orbitRef={orbit} spinning={spinning}>
-        <SpecModel spec={spec} />
+      <Turntable orbitRef={orbit} spinning={spinning && !gizmoDragging.current}>
+        <SpecModel
+          spec={spec}
+          selectedIndex={selectedIndex}
+          onSelect={onSelectPart}
+          onTransform={onTransformPart}
+          onGizmoDragChange={handleGizmoDragChange}
+          gizmoMode={gizmoMode}
+        />
       </Turntable>
       {/* pedestal the preview item stands on */}
       <mesh position={[0, -0.28, 0]} receiveShadow>
@@ -116,6 +157,9 @@ export function ItemEditorPage() {
   const [selectedId, setSelectedId] = useState<string | null>(requestedExhibit);
   const [hallFilter, setHallFilter] = useState<string>(requestedHall ?? "all");
   const [spinning, setSpinning] = useState(true);
+  const [selectedPart, setSelectedPart] = useState<number | null>(0);
+  const [gizmoMode, setGizmoMode] = useState<GizmoMode>("translate");
+  const [gizmoDragging, setGizmoDragging] = useState(false);
 
   const allExhibits: Exhibit[] = [
     ...EXHIBITS.filter((e) => !deletedIds.includes(e.id)),
@@ -136,6 +180,18 @@ export function ItemEditorPage() {
   const currentSpec: ItemSpec | null = selected
     ? (drafts[selected.id] ?? defaultSpecFor(selected))
     : null;
+
+  const activePart =
+    currentSpec && selectedPart !== null && selectedPart < currentSpec.parts.length ? selectedPart : null;
+
+  const transformPart = (
+    index: number,
+    patch: Partial<Pick<ItemPart, "pos" | "rot" | "size">>
+  ) => {
+    if (!currentSpec) return;
+    const parts = currentSpec.parts.map((p, i) => (i === index ? { ...p, ...patch } : p));
+    applySpec({ ...currentSpec, parts });
+  };
 
   const applySpec = (spec: ItemSpec) => {
     if (!selected) return;
@@ -205,11 +261,45 @@ export function ItemEditorPage() {
             <input type="checkbox" checked={spinning} onChange={(e) => setSpinning(e.target.checked)} />
             Auto-rotate
           </label>
-          <span className={styles.stageHint}>Drag to orbit the item</span>
+          <span className={styles.gizmoModes} role="group" aria-label="Gizmo mode">
+            <button
+              type="button"
+              className={`${styles.miniButton} ${gizmoMode === "translate" ? styles.gizmoModeActive : ""}`}
+              onClick={() => setGizmoMode("translate")}
+              aria-pressed={gizmoMode === "translate"}
+            >
+              Move
+            </button>
+            <button
+              type="button"
+              className={`${styles.miniButton} ${gizmoMode === "rotate" ? styles.gizmoModeActive : ""}`}
+              onClick={() => setGizmoMode("rotate")}
+              aria-pressed={gizmoMode === "rotate"}
+            >
+              Rotate
+            </button>
+            <button
+              type="button"
+              className={`${styles.miniButton} ${gizmoMode === "scale" ? styles.gizmoModeActive : ""}`}
+              onClick={() => setGizmoMode("scale")}
+              aria-pressed={gizmoMode === "scale"}
+            >
+              Scale
+            </button>
+          </span>
+          <span className={styles.stageHint}>Drag arrows to {gizmoMode} the selected part · drag elsewhere to orbit</span>
         </div>
         {currentSpec ? (
           <div className={styles.stageCanvas}>
-            <PreviewStage spec={currentSpec} spinning={spinning} />
+            <PreviewStage
+              spec={currentSpec}
+              spinning={spinning && !gizmoDragging}
+              selectedIndex={activePart}
+              gizmoMode={gizmoMode}
+              onSelectPart={setSelectedPart}
+              onTransformPart={transformPart}
+              onGizmoDragChange={setGizmoDragging}
+            />
           </div>
         ) : (
           <div className={styles.stageEmpty}>Pick an item on the right to preview it.</div>
@@ -269,6 +359,8 @@ export function ItemEditorPage() {
               onSaveAsNew={saveAsNew}
               onDelete={deleteSelected}
               onClose={backToHall}
+              selectedIndex={activePart}
+              onSelectPart={setSelectedPart}
             />
             <div className={styles.sessionNote}>
               Nothing here is saved — edits live on this page only. Press <strong>Export JSON</strong>{" "}
