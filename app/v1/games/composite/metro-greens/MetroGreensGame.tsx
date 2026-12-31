@@ -30,6 +30,8 @@ import {
   BACK_ROW_LOCK,
   BUILDINGS,
   BULLDOZE_COST,
+  ESSENTIAL_TOOLS,
+  EXTRA_TOOLS,
   GRID,
   TOOLS,
   buildingById,
@@ -2585,9 +2587,11 @@ export function MetroGreensGame() {
           : "Daytime — build & serve (07:00–19:00)"
         : "Night";
 
-    // Compact build chip: emoji + price only. The name/effect live in the
-    // aria-label/title (hover/long-press) and the ? help modal's table.
-    const renderTool = (entry: (typeof TOOLS)[number]) => {
+    // Essentials (Road/House/Shop) get a labelled chip — name + price — so
+    // the first build reads at a glance. Extras (and Bulldoze) stay compact
+    // icon+price chips on the second row; their names live in aria-label/
+    // title and the ? help modal's table.
+    const renderTool = (entry: (typeof TOOLS)[number], labelled = false) => {
       const selected = tool === entry.id;
       const isDanger = entry.id === "bulldoze";
       const afford = view.cash >= entry.cost;
@@ -2596,6 +2600,7 @@ export function MetroGreensGame() {
           key={entry.id}
           className={[
             styles.tool,
+            labelled ? styles.toolEssential : "",
             selected ? styles.toolSelected : "",
             isDanger ? styles.toolDanger : "",
             afford ? "" : styles.toolLocked,
@@ -2609,7 +2614,7 @@ export function MetroGreensGame() {
           <span className={styles.toolIcon} aria-hidden="true">
             {entry.icon}
           </span>{" "}
-          ${entry.cost}
+          {labelled ? <span className={styles.toolName}>{entry.name}</span> : null} ${entry.cost}
         </button>
       );
     };
@@ -2846,7 +2851,14 @@ export function MetroGreensGame() {
                 </button>
               </div>
               <div className={styles.toolbar} onMouseDown={(event) => event.preventDefault()}>
-                {TOOLS.map(renderTool)}
+                {/* Essentials first, labelled: Road → House → Shop (the
+                    morning checklist order). Extras + Bulldoze follow compact. */}
+                <div className={styles.toolbarRow} role="group" aria-label="Essentials">
+                  {ESSENTIAL_TOOLS.map((entry) => renderTool(entry, true))}
+                </div>
+                <div className={styles.toolbarRow} role="group" aria-label="More buildings">
+                  {EXTRA_TOOLS.map((entry) => renderTool(entry))}
+                </div>
               </div>
             </div>
           </div>

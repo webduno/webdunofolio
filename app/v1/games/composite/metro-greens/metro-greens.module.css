@@ -297,7 +297,18 @@
   pointer-events: auto;
 }
 
-/* Compact build chips: emoji + price on one line (name is in aria-label /
+/* Build-sheet rows: essentials (Road/House/Shop) on the first row with
+   visible name labels, extras + Bulldoze compact on the second. */
+.toolbarRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 10px;
+  width: 100%;
+}
+
+/* Compact chips: emoji + price on one line (name is in aria-label /
    title + the ? help modal). Flat flow — no group labels. */
 .tool {
   border: 0;
@@ -326,6 +337,19 @@
 .toolIcon {
   font-size: 18px;
   line-height: 1;
+}
+
+/* Essential chips (Road/House/Shop): name label between icon and price,
+   slightly wider so the three first-build tools read at a glance. */
+.toolEssential {
+  min-width: 96px;
+  padding: 10px 12px;
+  background: #e6f5ff;
+  outline: 2px solid #0099ff;
+}
+
+.toolName {
+  font-weight: 800;
 }
 
 .toolSelected {
@@ -1116,6 +1140,10 @@
     min-height: 48px;
     padding: 10px 12px;
     font-size: 14px;
+  }
+
+  .toolEssential {
+    min-width: 104px;
   }
 
   .endDay {
