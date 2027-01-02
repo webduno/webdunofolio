@@ -215,12 +215,16 @@ A game with a goal needs levels, not just one endless score run. Define named le
 
 ## Mobile
 
-A game is not ready if it is not playable on mobile.
+A game is not ready if it is not playable on mobile. Use the mobile HUD/control layout from `marina-heorine` as a visual reference when useful, but implement controls with the v1 game's own inputs and components; do not copy code or add a dependency from the reference game.
 
 - Every game must be playable on a phone.
-- Touch and on-screen controls belong in the game when a phone has no mouse or physical keyboard.
-- On-screen controls and HUD text must not select or open the long-press menu when tapped or held. Give them `user-select: none`, `-webkit-user-select: none`, and `-webkit-touch-callout: none`, and keep `touch-action: none` on hold buttons.
-- HUD text that is only for reading, such as score or a prompt, should not take taps. Use `pointer-events: none` so taps reach the canvas or the real control under it.
+- Start by identifying the actual touch actions needed (move, look/aim, jump, shoot, select, confirm); don't add desktop-only affordances to the phone layout.
+- Place frequent actions in a stable, dedicated thumb-reachable bottom control zone. For movement/look games, use the Marina pattern as reference: movement on the lower left, an optional primary action in the lower center, and look/rotate on the lower right. Keep distinct touch targets and enough spacing so simultaneous gestures work.
+- Group secondary actions in a compact row above or beside the primary controls; don't let floating buttons overlap the main controls, text, or playfield. Keep contextual sheets above the fixed control baseline and constrain their height with internal scrolling.
+- Account for mobile browser/system safe areas (`env(safe-area-inset-*)`) and dynamic viewport height (`100dvh` with a `100vh` fallback). Verify portrait and a short viewport; keep the playfield visible.
+- Make the primary action visually obvious and controls large enough to hit, with readable labels/icons and adequate spacing.
+- Touch and on-screen controls must not select text or open the long-press menu when tapped or held. Give them `user-select: none`, `-webkit-user-select: none`, and `-webkit-touch-callout: none`, and use `touch-action: none` for continuous/drag controls (`touch-action: manipulation` for simple taps).
+- HUD text that is only for reading, such as score or a prompt, should not take taps. Use `pointer-events: none` so taps reach the canvas or the real control under it; opt interactive HUD cards/buttons back into pointer events explicitly.
 - Any text input in a game must open the mobile keyboard and accept typed text.
 - Complex games will ask for text, such as a password for a scene. That input must work on mobile.
 

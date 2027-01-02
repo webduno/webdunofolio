@@ -4427,6 +4427,7 @@ export function MetroGreensGame() {
           {phase === "day" && viewMode === "town" ? (
             <>
               {renderDockTab("build", "🔨 Build", null)}
+              <div className={styles.dockSystems}>
               {shopCount > 0 ? (
                 <button
                   className={[styles.dockTab, styles.dockTabShop].join(" ")}
@@ -4455,9 +4456,9 @@ export function MetroGreensGame() {
               ) : null}
               {depotCount > 0 ? renderDockTab("depot", `🚐 Depot ×${depotCount}`, depotBadge, true) : null}
               {pondCount > 0 ? renderDockTab("pond", `🎣 Pond ×${pondCount}`, pondBadge, true) : null}
-              {/* End day sits at the far end of the dock (thumb-reach edge),
-                  never centre-stage — Build is the main action. */}
-              <span className={styles.dockSpacer} aria-hidden="true" />
+              </div>
+              {/* End day stays at the far edge of the thumb baseline; Build is
+                  the primary action, with other systems in the row above. */}
               <button className={[styles.endDay, styles.endDayDock].join(" ")} type="button" onClick={openDay}>
                 End day ▶
               </button>

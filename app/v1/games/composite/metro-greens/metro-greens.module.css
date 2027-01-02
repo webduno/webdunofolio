@@ -642,6 +642,12 @@
   pointer-events: auto;
 }
 
+/* Systems row is a separate mobile grouping; display:contents preserves the
+   existing desktop dock flow. */
+.dockSystems {
+  display: contents;
+}
+
 .dockTab {
   border: 2px solid #d9e1e8;
   border-radius: 999px;
@@ -1578,26 +1584,25 @@
     top: calc(env(safe-area-inset-top, 0px) + 52px);
     left: calc(env(safe-area-inset-left, 0px) + 12px);
     right: calc(env(safe-area-inset-right, 0px) + 12px);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
     gap: 6px;
   }
 
-  /* Mobile top bar (SimCity BuildIt pattern): a slim readout pill top-left
-     (day · cash · clock · pop/happy/rep) and a small level pill top-right;
-     the stats strip + next-step bar only appear when expanded. The board
-     stays visible; details live one tap away. */
-  .leftColumn {
-    max-width: none;
-    width: 100%;
-    margin-left: 0;
-    gap: 6px;
-  }
-
+  /* Mobile hierarchy: day/cash and level share the first row, stats the
+     second, and the one-line next action follows. This keeps the key readouts
+     together so the board doesn't start beneath four separate full-width
+     cards. */
+  .leftColumn,
   .rightColumn {
-    margin-left: 0;
     display: contents;
   }
 
   .dayPill {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
     padding: 5px 10px;
   }
 
@@ -1606,7 +1611,12 @@
   }
 
   .goalCard {
+    grid-column: 2;
+    grid-row: 1;
+    max-width: min(46vw, 190px);
+    padding: 5px 8px;
     text-align: left;
+    white-space: normal;
   }
 
   /* Compact readout (top-left mini bar): day + cash/clock/pop/happy/rep on
@@ -1640,6 +1650,14 @@
     text-overflow: ellipsis;
   }
 
+  .dayStatsLine {
+    display: block;
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .dayPillCompact .phaseLabel,
   .dayPillCompact .dayExtra,
   .dayPillCompact .shopBanner {
@@ -1660,11 +1678,14 @@
 
   /* Level pill floats top-right beside the readout (BuildIt top bar). */
   .goalCard {
-    align-self: flex-start;
+    grid-column: 2;
+    grid-row: 1;
+    align-self: start;
     justify-self: end;
-    margin-left: auto;
-    padding: 5px 10px;
-    white-space: nowrap;
+    margin-left: 0;
+    max-width: min(46vw, 190px);
+    padding: 5px 8px;
+    white-space: normal;
   }
 
   .goalCardOpen {
@@ -1689,7 +1710,9 @@
      the day pill shows pop/happy/rep inline; the strip's expanded state
      adds tonight's bills + live lines). Tap the strip to expand. */
   .statsStrip {
-    margin-top: 2px;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin-top: 0;
   }
 
   .statsCollapsed {
@@ -1722,13 +1745,10 @@
     display: block;
   }
 
-  /* Next-step bar on mobile: one line, tap to expand the full guidance
-     (BuildIt shows guidance as floating alerts, not permanent bars).
-     .nextStep is a flex item of .topBar via display:contents on the right
-     column, so order -1 puts the whole bar first when open. */
+  /* The next-step alert spans below the compact readouts. */
   .nextStep {
-    order: -1;
-    flex-basis: 100%;
+    grid-column: 1 / -1;
+    grid-row: 3;
     width: 100%;
     font-size: 12px;
     pointer-events: auto;
@@ -1744,11 +1764,9 @@
     display: block;
   }
 
-  /* The bottom stack was a shrink-to-fit flex column centred with
-     translateX(-50%), so the sheet collapsed to its widest row (~240px)
-     and the tool chips stacked 1-up, clipped by the 42vh cap. Stretch it
-     edge-to-edge (minus safe areas) so the sheet takes the full width and
-     the tools lay out in rows. min(…, 100%) keeps it on-screen. */
+  /* Use Marina's dedicated three-control baseline as the placement model:
+     all thumb actions share one stable bottom strip, clear of the browser
+     gesture area; contextual panels stack above instead of colliding with it. */
   .bottomStack {
     left: calc(env(safe-area-inset-left, 0px) + 12px);
     right: calc(env(safe-area-inset-right, 0px) + 12px);
@@ -1757,15 +1775,15 @@
     align-items: stretch;
     gap: 8px;
     bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+    z-index: 8;
   }
 
   .sheetScrim {
     max-height: 46vh;
     max-height: 46dvh;
-    /* Reserve a row between the dock and the sheet for the corner buttons
-       (lifted to bottom:72px below): without this margin they land exactly
-       on the sheet's bottom corners and cover the outer tool chips. */
-    margin-bottom: 56px;
+    /* Keep a small visual gap above the dock. Mobile corner actions share
+       the center slot of the bottom control row instead of floating here. */
+    margin-bottom: 8px;
   }
 
   .sheet {
@@ -1814,28 +1832,65 @@
   }
 
   .dockTabs {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    justify-content: flex-start;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 96px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
     max-width: 100%;
-    padding-bottom: 2px;
+    overflow: visible;
+  }
+
+  .dockSystems {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    display: flex;
+    gap: 8px;
+    max-width: 100%;
+    overflow-x: auto;
     scrollbar-width: none;
   }
 
-  .dockTabs::-webkit-scrollbar {
+  .dockSystems::-webkit-scrollbar {
     display: none;
   }
 
   .dockTab,
   .endDay {
-    flex: none;
+    min-width: 0;
     white-space: nowrap;
   }
 
   .dockTab {
     min-height: 48px;
     font-size: 14px;
-    padding: 9px 15px;
+    padding: 9px 10px;
+  }
+
+  .dockTabMain {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: stretch;
+  }
+
+  .dockSpacer {
+    display: none;
+  }
+
+  .endDayDock {
+    grid-column: 3;
+    grid-row: 2;
+    justify-self: stretch;
+    width: 100%;
+    margin-left: 0;
+    padding: 9px 8px;
+    font-size: 14px;
+  }
+
+  /* Secondary system tabs scroll horizontally in their own row. */
+  .dockSystems .dockTab {
+    flex: none;
   }
 
   .miniBtn {
@@ -1862,21 +1917,21 @@
   }
 
   .endDayDock {
-    margin-left: auto;
+    margin-left: 0;
   }
 
   .helpBtn {
-    right: calc(env(safe-area-inset-right, 0px) + 12px);
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 72px);
-    width: 48px;
-    height: 48px;
+    right: calc(50% - 48px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+    width: 40px;
+    height: 40px;
   }
 
   .resetViewBtn {
-    right: calc(env(safe-area-inset-right, 0px) + 68px);
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 72px);
-    width: 48px;
-    height: 48px;
+    right: calc(50% + 8px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+    width: 40px;
+    height: 40px;
   }
 
   .snackbarLift:global(.snackbar) {
