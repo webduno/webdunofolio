@@ -2160,10 +2160,10 @@ export function MetroGreensGame() {
     nextCitizenId.current += 1;
     syncCrowd();
     syncCity();
-    // Next morning on the same continuous clock: reopen the system the
-    // player used last (kept across nights).
-    morningClosedRef.current = false;
-    setPanel(desiredPanelRef.current ?? "build");
+    // Next morning on the same continuous clock: no sheet opens by default
+    // (player taps Build / a system tab). desiredPanel keeps the memory.
+    morningClosedRef.current = true;
+    setPanel(null);
     goTo("day");
     playSfx(SFX.start, 0.5);
     const district = districtForProgress(state.day);
@@ -4154,11 +4154,12 @@ export function MetroGreensGame() {
       badge: string | number | null,
       badgeWarn = false,
     ) => {
-      const active = activeSheet === id || (id === "build" && activeSheet === null && phase === "day");
+      const active = activeSheet === id;
+      const main = id === "build";
       return (
         <button
           key={id}
-          className={[styles.dockTab, active ? styles.dockTabActive : ""].join(" ")}
+          className={[styles.dockTab, active ? styles.dockTabActive : "", main ? styles.dockTabMain : ""].join(" ")}
           type="button"
           aria-pressed={active}
           onClick={() => togglePanel(id)}
@@ -4454,7 +4455,10 @@ export function MetroGreensGame() {
               ) : null}
               {depotCount > 0 ? renderDockTab("depot", `🚐 Depot ×${depotCount}`, depotBadge, true) : null}
               {pondCount > 0 ? renderDockTab("pond", `🎣 Pond ×${pondCount}`, pondBadge, true) : null}
-              <button className={styles.endDay} type="button" onClick={openDay}>
+              {/* End day sits at the far end of the dock (thumb-reach edge),
+                  never centre-stage — Build is the main action. */}
+              <span className={styles.dockSpacer} aria-hidden="true" />
+              <button className={[styles.endDay, styles.endDayDock].join(" ")} type="button" onClick={openDay}>
                 End day ▶
               </button>
             </>
@@ -4769,9 +4773,8 @@ export function MetroGreensGame() {
         ) : null}
         </div>
 
-        <button className={styles.newGame} type="button" onClick={abandonRun}>
-          New town
-        </button>
+        {/* "New town" (restart run) lives in the ? help modal only — it
+            used to float bottom-left and collide with the dock. */}
 
         <button
           className={styles.helpBtn}
@@ -4909,9 +4912,21 @@ export function MetroGreensGame() {
                 Day 2, Milk Day 3, Soap Day 4. Score = cash on hand + everything you’ve earned all run.
               </div>
 
-              <button className={styles.helpClose} type="button" onClick={() => setShowHelp(false)}>
-                Got it — back to town
-              </button>
+              <div className={styles.helpActions}>
+                <button className={styles.helpClose} type="button" onClick={() => setShowHelp(false)}>
+                  Got it — back to town
+                </button>
+                <button
+                  className={styles.helpNewTown}
+                  type="button"
+                  onClick={() => {
+                    setShowHelp(false);
+                    abandonRun();
+                  }}
+                >
+                  New town (restart run)
+                </button>
+              </div>
             </div>
           </div>
         ) : null}

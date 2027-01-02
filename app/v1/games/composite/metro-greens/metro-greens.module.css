@@ -543,26 +543,46 @@
   cursor: default;
 }
 
+/* Build is the main dock action: larger, dominant, thumb-friendly.
+   End day in the dock sits at the far edge (see .endDayDock) so it never
+   competes with Build for centre stage. */
+.dockTabMain {
+  background: #0099ff;
+  border-color: #0077cc;
+  color: #fff;
+  font-size: 17px;
+  font-weight: 800;
+  padding: 13px 24px;
+  min-height: 56px;
+  box-shadow: 4px 4px 0 #0077cc;
+}
+
+.dockTabMain.dockTabActive {
+  background: #0077cc;
+  border-color: #005f9e;
+  outline: 2px solid #fff;
+  outline-offset: -4px;
+}
+
+.dockSpacer {
+  flex: 1 1 auto;
+  min-width: 8px;
+}
+
+.endDayDock {
+  margin-left: auto;
+  background: #fff;
+  color: #0077cc;
+  border: 2px solid #0099ff;
+  box-shadow: 3px 3px 0 #b4c0ce;
+}
+
 /* ---------- Corners ---------- */
 
+/* "New town" no longer floats in the corner — it lives in the ? help
+   modal (.helpNewTown). Class kept (mobile rules below now hide it). */
 .newGame {
-  position: fixed;
-  left: calc(env(safe-area-inset-left) + 16px);
-  bottom: calc(14px + env(safe-area-inset-bottom));
-  z-index: 6;
-  pointer-events: auto;
-  border: 0;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.92);
-  border: 2px solid #d9e1e8;
-  color: #456;
-  padding: 6px 12px;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-  box-shadow: 3px 3px 0 #b4c0ce;
-  -webkit-touch-callout: none;
-  min-height: 40px;
+  display: none;
 }
 
 .helpBtn {
@@ -1030,8 +1050,31 @@
   vertical-align: top;
 }
 
-.helpClose {
+.helpActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
   margin-top: 16px;
+}
+
+.helpNewTown {
+  border: 2px solid #d9e1e8;
+  border-radius: 10px;
+  background: #fff;
+  color: #456;
+  font-family: inherit;
+  padding: 9px 14px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 3px 3px 0 #b4c0ce;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  min-height: 44px;
+}
+
+.helpClose {
   border: 0;
   border-radius: 10px;
   background: #0099ff;
@@ -1805,14 +1848,21 @@
     font-size: 12px;
   }
 
-  /* New town / reset-view / ? were fixed to the same bottom row as the
-     centred dock, so on phones they sat ON TOP of Build / End day. Lift
-     them clear of the dock: the ? + home pair above the dock's right end,
-     New town above its left end. */
+  /* New town lives in the ? modal only (see .helpNewTown) — the corner
+     button is gone, so the dock's left end stays clear for Build. */
   .newGame {
-    left: calc(env(safe-area-inset-left, 0px) + 12px);
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 72px);
-    min-height: 44px;
+    display: none;
+  }
+
+  /* Build stays the main action on phones too; End day hugs the right edge. */
+  .dockTabMain {
+    font-size: 17px;
+    padding: 13px 24px;
+    min-height: 56px;
+  }
+
+  .endDayDock {
+    margin-left: auto;
   }
 
   .helpBtn {
@@ -1830,7 +1880,8 @@
   }
 
   .snackbarLift:global(.snackbar) {
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 132px);
+    /* Dock is now ~56px + sheet margin clears it; lift just above. */
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 84px);
     max-width: calc(100vw - 24px);
     box-sizing: border-box;
     text-align: center;
