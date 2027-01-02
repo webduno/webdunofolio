@@ -284,6 +284,165 @@ Lessons from the Metro Greens HUD/build/recap fixes — apply to any game UI:
   so it faces the camera and stays readable over any tile. DOM emoji (chips,
   HUD pills, cursor badge) renders natively — use that for HUD waits.
 
+## Building models with primitives
+
+Every character and prop in v1 is built only from primitives — no external
+models, no CSG subtraction. `FishingActors.tsx` (Angler/Rod) and
+`components/v1/LowPolyPerson.tsx` are the references; the Item Hallway editor
+(`ItemHallwayActors.tsx`) rebuilds the same models from flat specs, and the
+two must mirror each other (see "Two representations" below).
+
+### The primitive kit
+
+| Primitive | Game R3F (`args`) | Editor spec | Best for |
+|---|---|---|---|
+| Box | `boxGeometry [w, h, d]` / `SolidBox` | `B` | crates, buildings, thin details (brows, mouth, apron, signs) |
+| Cylinder | `cylinderGeometry [rTop, rBottom, h, seg]` / `SolidCylinder` | `CY` | torsos, necks, posts, tapered clothing |
+| Sphere / ellipsoid | unit sphere `args [1, w, h]` scaled `[sx, sy, sz]` | `SP` (radius only) | heads, joints, hands, feet, ears, nose — the universal organic blob |
+| Capsule | `capsuleGeometry [r, length, capSeg, radialSeg]` | `CP` | limbs, sleeves, hair locks — a cylinder with round ends |
+| Partial sphere | sphere with `thetaLength` cut | — (use a full sphere) | hair caps, helmets, domes |
+| Torus | `torusGeometry [ringR, tube, …]` | — (use a short cylinder band) | belts, collars, rings |
+| Prism / wedge / taper | plain meshes where needed | `prism` / `wedge` / `taper` | gable roofs, ramps, pots whose top face is scaled about its center (`size[3]`, 1 = box, 0 = point) |
+
+Shared building blocks first: `SolidBox` (box + material + shadows, `opacity`
+goes see-through), `SolidCylinder`, `CapsuleBody`, `LowPolyPerson` (whole
+~1.55-tall person at scale 1; children ride on it, e.g. a hat). Face `+Z`.
+
+### Coordinates and grounding
+
+- Y is up, the model faces `+Z`, and `pos`/`position` is a part's **center**,
+  never its base. A part resting on the floor sits at `y = half its height`.
+- Origin is the base center (feet at `y=0`) for standing models, or the grip
+  for held props (Rod), so a game can place the model without world offsets.
+- Grounding math per kind: box/cylinder half-height is `size/2`; a scaled
+  unit sphere's is its Y scale (Angler foot: center 0.06, Y scale 0.06 →
+  bottom exactly 0); a capsule's total height is `length + 2r` (half of
+  that from center).
+- Rotate the mesh, not your thinking: cylinders and capsules run along Y by
+  default, so rotate X ~90° to lie along Z, Z to lie sideways. A torus belt
+  lies flat after rotating X by `PI/2`.
+- Whole-scene exhibits are scaled down to fit the editor frame by one factor
+  `s` multiplied into every size and position (pond 0.3, Echo Room 0.35,
+  Night Town 0.12) — never shrink some parts and not others.
+
+### The overlap rule (most important)
+
+Parts must **intersect**, never just touch. There is no boolean union, so:
+
+- Overlap joints by ~0.02–0.05+ and hide the seam inside a bigger part:
+  shoulder balls cover the arm/torso seam, a hip box covers the leg tops in
+  `LowPolyPerson`, stacking the two tunic cylinders overlaps at the waist
+  and the belt torus sits on the junction.
+- Always bridge two parts that merely meet with a connector piece: the
+  neck cylinder spans collar (~1.26) to head bottom (~1.28) — without it
+  the head floats. Same for a limb entering a sleeve.
+- To lower a part (legs down to the feet), **lengthen** it, don't just move
+  it — shortening the leg capsule left it disconnected from the tunic hem.
+  Keep both ends buried: leg capsule `0.38` long at `y=0.24` reaches into
+  the tunic above and the foot sphere below.
+- Nothing rests exactly flush on a face — coplanar faces z-fight and flicker.
+  Sink posts/crates a hair into the deck (bottoms at `WATER_Y+0.29` against a
+  deck top of `+0.30`), and make caps slightly larger than what they wrap
+  (hair cap 0.277 over a 0.27 head).
+- Cover buried pokes from the other side: the solid back-hair sphere offset
+  `[0, 1.6, -0.06]` fills the nape, and the head sphere in front of it hides
+  where it pokes through the face. Check the model from behind — a bare nape
+  is the classic miss after removing a scarf/collar.
+
+### Proportions and segment counts
+
+- Humanoid stack (Angler numbers, origin at feet): feet ~0.06, legs to the
+  tunic hem ~0.5, belt 0.76, shoulders 1.18, neck 1.3, head center 1.56
+  (r ≈ 0.27–0.29, so the head is about a third of the height), top ~1.85.
+  `LowPolyPerson` is the chunkier version: head r 0.17 at 1.36, torso a
+  flattened sphere at 0.9. Scale the whole group to resize; don't re-place parts.
+- Taper by radii, not by scaling: cylinder `[rTop, rBottom, h]` — tunic
+  0.26→0.23 up top, flared skirt 0.23→0.27 below, neck 0.11→0.13, sleeve
+  0.10→0.115. Stacking two tapered cylinders with different tapers reads as
+  one shaped garment.
+- Flatten front-to-back with a mesh scale (tunic `[1, 1, 0.74]`) instead of
+  extra parts — and apply the same flattening to anything hugging it (the
+  belt torus is scaled `[1, 0.74, 1]` after its X rotation to match).
+- Segments are the style dial: 5–8 with `flatShading` = low-poly
+  (`LowPolyPerson` limbs/head), 12–16 = small parts (hands, ears, locks),
+  24–32 = smooth heroes up close (head, tunic). Editor specs clamp segments
+  to 3–64 and default to 16; sphere height segments derive as ~0.75× radial.
+
+### Symmetry, pivots, and layering
+
+- Mirror with `[-1, 1].map(side => …)` and `x = side * offset` for arms,
+  legs, ears, eyes — one definition, guaranteed symmetric. Eyebrows/mouth
+  get `rotation.z = ∓angle` per side (see the smile trap below).
+- Put limbs on a pivot group at the joint (`Arm` at the shoulder,
+  `[side*0.27, 1.12, 0]`) and hang the parts below it at negative Y; rotating
+  the group raises the arm (`CARRY_REACH = -1.25` rad about X) without
+  re-placing every part. The baked spec pre-rotates those parts into place.
+- Layer face features proud of the surface, biggest first: white eye
+  ellipsoid (flattened in Z), iris smaller and further out, highlights as
+  tiny unlit (`meshBasicMaterial`) spheres in front of the iris. Surface Z
+  at an offset `(x, y)` on a sphere is `sqrt(r² − x² − y²)` — sink features
+  just to that surface so they hug instead of float (mouth boxes at z 0.228
+  under the nose, locks pulled back by `|x| * 0.25` to follow the head curve).
+- A garment/arm is a stack with shade steps: shoulder ball → wide sleeve
+  cylinder → bare forearm ellipsoid/capsule → round hand sphere. Alternate
+  two close shades (`hair`/`hairLight`/`hairMid`) across repeated parts
+  (front locks) so a row of identical blobs reads as strands.
+
+### Materials and colour
+
+- Palette constants at the top of the component (`skin`, `skinDark`,
+  `shirt`, `hair`…); darken a shade (`#efa473`) for ears/nose/feet underside
+  instead of new geometry.
+- Matte characters: `meshStandardMaterial` roughness 0.75–0.85; hair 0.9;
+  glossy eyes 0.3–0.35. `flatShading` only for the low-poly style.
+- Shadows: character parts `castShadow` (head/torso also `receiveShadow`);
+  ground/water/flat scenery `castShadow={false}` — `SolidBox` defaults both
+  on, so slabs must opt out.
+
+### Rotation units trap
+
+Game code rotates in **radians** (`0.34`, `Math.PI/2`); editor specs rotate
+in **degrees**. The same part differs by ×57.3 (sleeve tilt `0.06` rad =
+`3.4°`, mouth `0.34` rad = `19.5°`, rod tilt `-0.5` rad = `-28.6°`). Convert
+when mirroring between the two, and mind the sign: the smile is two thin
+boxes whose centers sit low with ends lifted — left `-0.34`, right `+0.34`
+about Z. Swapping the signs flips it into a frown.
+
+### Two representations: game actor ↔ editor spec
+
+`ItemHallwayActors.tsx` holds the hallway exhibit's hand-built `render()`,
+`EXHIBITS`, and `BAKED_SPECS` blueprints. Rules:
+
+- Spec constructors: `B(color, size, pos, rot?)`, `CY(color, [rTop, rBottom,
+  h], pos, rot?, segments?)`, `SP(color, r, pos, segments?)`,
+  `CP(color, r, len, pos, rot?, segments?)`. `pos` is the center, `rot` is
+  degrees, defaults segment 16, opacity 1.
+- Keep spec and game model 1:1 — same parts, colors, positions (the Angler
+  spec lists legs/tunic/belt/neck/head/hair/face in the same order). Baking
+  a spec never changes the hallway; the hall always shows `render()`. To make
+  an edit permanent, paste the editor-exported JSON back as that exhibit's
+  spec.
+- The spec has **no per-mesh scale slot** and no partial sphere/torus, so
+  ellipsoids become capsules or round spheres, a flattened cylinder torso
+  stays a plain cylinder, hair caps become offset full spheres, and a torus
+  belt becomes a short cylinder band. Accept the rounder editor read — the
+  game model stays the precise one.
+- A held prop is its **own exhibit/component**, not buried in the character
+  (Rod separate from Angler, origin at the grip); the game composes them.
+
+### Pitfalls checklist (all learned the hard way)
+
+- Smile/frown sign swap; face features floating off the head surface.
+- Lowering a limb by moving instead of lengthening → gap at the garment hem.
+- Bare nape from behind when the hair cap is only partial.
+- Flush coplanar faces z-fighting (sink a hair, oversize caps slightly).
+- Radians pasted into a degrees spec (or vice versa).
+- High segment counts on small/flat parts; smooth sphere for a low-poly part.
+- Model not facing `+Z`, or origin not at the base/grip, so the editor and
+  games place it wrong.
+- Forgetting a joint cover (neck, shoulder ball, hip block) and leaving a
+  visible seam or floating part.
+
 ## Catalog
 
 When a game is added or changed:
@@ -316,3 +475,4 @@ A new game follows the same rules when:
 - A goal game has named levels with a clear condition, a Next level flow, and progress saved in storage
 - It is listed in `lib/v1/catalog.ts`
 - The hub can open it
+- Any model built from primitives follows "Building models with primitives" above, and its game actor and Item Hallway spec mirror each other 1:1

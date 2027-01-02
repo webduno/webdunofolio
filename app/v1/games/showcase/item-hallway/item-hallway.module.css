@@ -330,6 +330,28 @@
   position: relative;
 }
 
+.stagePreview {
+  position: absolute;
+  inset: 0;
+}
+
+.cameraControls {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid #dce3ea;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 4px 16px rgba(18, 34, 51, 0.12);
+  font-size: 12px;
+  color: #456;
+}
+
 .stageEmpty {
   flex: 1;
   display: flex;

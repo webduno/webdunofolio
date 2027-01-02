@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Line, Text } from "@react-three/drei";
-import { Vector3, type Group, type Mesh, type MeshStandardMaterial, type PerspectiveCamera } from "three";
+import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Vector3, type Group, type Mesh, type MeshStandardMaterial, type PerspectiveCamera } from "three";
 import { clamp, damp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { unlockAchievements } from "@/lib/v1/achievements";
@@ -32,7 +32,7 @@ import {
   type Fish,
   type UpgradeId,
 } from "./fishingEconomy";
-import { Angler, Bobber, CaughtCard, DOCK_Z, Dock, FishShape, Pond, WATER_Y } from "./FishingActors";
+import { Angler, Bobber, CaughtCard, DOCK_Z, Dock, FishShape, LoftedFigure, Pond, Rod, WATER_Y } from "./FishingActors";
 import styles from "./fishing.module.css";
 
 const GAME_ID = "fishing";
@@ -62,6 +62,9 @@ const RIPPLE_MAX_R = 1.5;
 // Early returns keep the wait screen from firing actions in the wrong phase.
 type Phase = "start" | "idle" | "charging" | "casting" | "waiting" | "nibble" | "fight" | "caught" | "over" | "shop";
 
+// Who the player fishes as, chosen on the start scene (Hat Fisher default).
+type PlayerChar = "angler" | "lofted";
+
 // Persisted tackle-shop state, stored in the save slot next to best/progress.
 type TackleSave = {
   coins: number;
@@ -90,6 +93,51 @@ type BobberState = { x: number; z: number; visible: boolean };
 type FightView = { tension: number; distance: number; surging: boolean; fish: Fish };
 
 const EMPTY_BOBBER: BobberState = { x: 0, z: -CAST_MIN, visible: false };
+
+// A small, static vertex-displaced strip for each distant ridge. Per-vertex
+// colors make the gradient without a texture, shader, lights, or shadows.
+function mountainRidgeGeometry(base: string, peak: string, height: number, phase: number) {
+  const geometry = new BufferGeometry();
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  const bottom = new Color(base);
+  const top = new Color(peak);
+  const segments = 80;
+  for (let i = 0; i <= segments; i += 1) {
+    const x = -70 + (140 * i) / segments;
+    const ridge = height * (0.46 + 0.22 * Math.sin(x * 0.12 + phase) + 0.14 * Math.sin(x * 0.29 + phase * 1.7) + 0.08 * Math.cos(x * 0.46 - phase));
+    positions.push(x, -2, 0, x, ridge, 0);
+    colors.push(bottom.r, bottom.g, bottom.b, top.r, top.g, top.b);
+    if (i < segments) {
+      const a = i * 2;
+      indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    }
+  }
+  geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  return geometry;
+}
+
+function PondMountains() {
+  const ridges = useMemo(() => [
+    mountainRidgeGeometry("#b8d6dc", "#89aebd", 13, 1.2),
+    mountainRidgeGeometry("#b5d3c1", "#729f94", 9, 3.7),
+  ], []);
+
+  useEffect(() => () => ridges.forEach((geometry) => geometry.dispose()), [ridges]);
+
+  return (
+    <>
+      {ridges.map((geometry, index) => (
+        <mesh key={index} geometry={geometry} position={[0, 0, index === 0 ? -38 : -29]} frustumCulled={false}>
+          <meshBasicMaterial vertexColors side={DoubleSide} fog={false} />
+        </mesh>
+      ))}
+    </>
+  );
+}
 
 // Camera rig. Most phases use fixed damped views; the waiting/nibble/fight
 // phases use a reverse shot from behind the bobber (see below).
@@ -194,6 +242,7 @@ export function FishingGame() {
   const nibbleTimer = useRef(0);
   const hookedFish = useRef<Fish | null>(null);
   const fight = useRef<Fight | null>(null);
+  const playerCharRef = useRef<PlayerChar>("lofted");
   const bobber = useRef<BobberState>(EMPTY_BOBBER);
   const catchTimer = useRef(0);
   const caughtFish = useRef<Fish | null>(null);
@@ -203,6 +252,7 @@ export function FishingGame() {
   const scoreRef = useRef(0);
   const caughtCountRef = useRef(0);
   const anglerRef = useRef<Group>(null);
+  const companionRef = useRef<Group>(null);
   const bobberRef = useRef<Group>(null);
   const fishRef = useRef<Group>(null);
   const [phase, setPhase] = useState<Phase>("start");
@@ -223,6 +273,14 @@ export function FishingGame() {
   // read current values without going stale.
   const coinsRef = useRef(0);
   const levelsRef = useRef<Record<UpgradeId, number>>({ line: 0, lure: 0, rod: 0 });
+  const [playerChar, setPlayerChar] = useState<PlayerChar>("lofted");
+
+  const selectChar = (which: PlayerChar) => {
+    playerCharRef.current = which;
+    setPlayerChar(which);
+    playSoundEffect(SFX.click, 0.4);
+    showSnackbar(which === "lofted" ? "Fishing as the Hat Fisher" : "Fishing as the Angler", 1800);
+  };
 
   const goTo = (next: Phase) => {
     phaseRef.current = next;
@@ -474,7 +532,7 @@ export function FishingGame() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const dt = Math.min(delta, 1 / 30);
     const current = phaseRef.current;
 
@@ -543,13 +601,54 @@ export function FishingGame() {
       }
     }
 
+    // Two spots, swapped by the fisher choice: the selected fisher holds
+    // the dock-centre spot and the other waits on the sand strip beside
+    // the water (right-hand side). This applies on the start scene too, so
+    // clicking a fisher there swaps the pair places. Ground heights differ
+    // (dock top 0.80, sand ~0.47) — keep Y set per spot so nobody sinks or
+    // floats.
+    const dockSpot = { x: 0, y: WATER_Y + 0.29, z: DOCK_Z };
+    const sandSpot = { x: 4.0, y: WATER_Y - 0.02, z: -0.4 };
     const angler = anglerRef.current;
     if (angler) {
       const t = performance.now() / 1000;
       const sway = current === "fight" ? Math.sin(t * 9) * 0.08 : Math.sin(t * 1.6) * 0.03;
-      angler.position.y = WATER_Y + 0.29;
-      angler.rotation.y = Math.PI + sway;
+      const spot = playerCharRef.current === "angler" ? dockSpot : sandSpot;
+      angler.position.set(spot.x, spot.y, spot.z);
+      // Start scene: face the camera. The desktop start camera sits at
+      // [4, 3.2, 7], off to the side, so facing 0 (+Z) alone leaves him
+      // ~59° turned away — aim the yaw at the live camera instead (works
+      // for the straight-ahead mobile start view too, where ya ≈ 0).
+      // Every other phase faces the pond. Damp toward the target so the
+      // turn at game start reads as a smooth swing, not a snap.
+      let facing = Math.PI;
+      if (current === "start") {
+        const camera = state.camera;
+        const dx = camera.position.x - angler.position.x;
+        const dz = camera.position.z - angler.position.z;
+        facing = Math.hypot(dx, dz) > 0.01 ? Math.atan2(dx, dz) : 0;
+      }
+      angler.rotation.y = damp(angler.rotation.y, facing + sway, 6, dt);
       angler.rotation.x = current === "fight" ? 0.12 : 0;
+    }
+
+    // Hat Fisher: same camera/pond facing rule, gentler sway, offset phase
+    // so the pair don't bob in unison. Takes whichever spot isn't dock.
+    const companion = companionRef.current;
+    if (companion) {
+      const t = performance.now() / 1000;
+      const sway = Math.sin(t * 1.6 + 1.7) * 0.03;
+      const spot = playerCharRef.current === "lofted" ? dockSpot : sandSpot;
+      companion.position.set(spot.x, spot.y, spot.z);
+      let facing = Math.PI;
+      if (current === "start") {
+        const camera = state.camera;
+        const dx = camera.position.x - companion.position.x;
+        const dz = camera.position.z - companion.position.z;
+        facing = Math.hypot(dx, dz) > 0.01 ? Math.atan2(dx, dz) : 0;
+      }
+      companion.rotation.y = damp(companion.rotation.y, facing + sway, 6, dt);
+      companion.rotation.x = current === "fight" ? 0.06 : 0;
     }
 
     const bob = bobberRef.current;
@@ -681,7 +780,33 @@ export function FishingGame() {
       return () => setHud(null);
     }
 
-    if (phase === "start") return;
+    if (phase === "start") {
+      setHud(
+        <div className={styles.charPick}>
+          <p className={styles.charPickTitle}>Choose your fisher</p>
+          <div className={styles.charRow}>
+            <button
+              type="button"
+              className={`${styles.charBtn} ${playerChar === "angler" ? styles.charBtnActive : ""}`}
+              onClick={() => selectChar("angler")}
+            >
+              <span className={styles.charName}>Angler</span>
+              <span className={styles.charBlurb}>Classic dock fisher</span>
+            </button>
+            <button
+              type="button"
+              className={`${styles.charBtn} ${playerChar === "lofted" ? styles.charBtnActive : ""}`}
+              onClick={() => selectChar("lofted")}
+            >
+              <span className={styles.charName}>Hat Fisher</span>
+              <span className={styles.charBlurb}>Straw hat, procedural model</span>
+            </button>
+          </div>
+          <p className={styles.charPickHint}>or click a fisher in the scene</p>
+        </div>
+      );
+      return () => setHud(null);
+    }
 
     const zone = zoneForPower(clamp(power, POWER_MIN, 1));
     const tip =
@@ -856,7 +981,7 @@ export function FishingGame() {
       </div>
     );
     return () => setHud(null);
-  }, [best, caughtCount, coins, fightView, levels, phase, power, score, setHud]);
+  }, [best, caughtCount, coins, fightView, levels, phase, playerChar, power, score, setHud]);
 
   const fightFish = phase === "fight" && fightView ? fightView.fish : null;
   const linePoints =
@@ -876,9 +1001,54 @@ export function FishingGame() {
       <fog attach="fog" args={["#b8e0f7", 24, 60]} />
       {phase === "start" ? <GameHud score={0} best={best} playing={false} prompt="Fish" /> : null}
       <PondCamera phase={phase} bobber={bobber} />
+      <PondMountains />
       <Pond />
       <Dock />
-      <Angler ref={anglerRef} facing={Math.PI} />
+      {/* Start scene faces the camera (facing 0 — the model faces +Z and the
+          start camera sits at +Z); from idle on, he turns to the pond (π).
+          The swing is animated in useFrame below so he rotates smoothly
+          when play starts instead of snapping. */}
+      {/* Start scene: the selected fisher holds the dock-centre spot and
+          the other waits on the sand strip beside the pond — useFrame
+          keeps both grounded and facing the camera. Clicking (or
+          choosing via the HUD buttons) a fisher swaps the pair places.
+          The Hat Fisher is the procedural lofted BufferGeometry figure
+          (see FishingActors). */}
+      <group
+        onClick={(event) => {
+          event.stopPropagation();
+          if (phase === "start") selectChar("angler");
+        }}
+      >
+        <Angler
+          ref={anglerRef}
+          facing={phase === "start" ? 0 : Math.PI}
+          position={[4.0, WATER_Y - 0.02, -0.4]}
+        />
+      </group>
+      <group
+        onClick={(event) => {
+          event.stopPropagation();
+          if (phase === "start") selectChar("lofted");
+        }}
+      >
+        <LoftedFigure ref={companionRef} facing={phase === "start" ? 0 : Math.PI} />
+      </group>
+      {/* Rod: held out over the water during play. On the start scene it
+          lies flat on the dock deck in front of the angler instead (no
+          hands on it yet) and snaps into his grip when play starts, like
+          his turn to the pond. Deck top is WATER_Y + 0.30; the rod sits
+          a hair above it so nothing z-fights, shaft yawed along +X with
+          the held tilt removed via rotation={[0, 0, 0]}. */}
+      {phase === "start" ? (
+        <group position={[0.55, WATER_Y + 0.33, DOCK_Z - 0.1]} rotation={[0, Math.PI / 2, 0]}>
+          <Rod rotation={[0, 0, 0]} />
+        </group>
+      ) : (
+        <group position={[-0.28, WATER_Y + 0.3 + 1.35, DOCK_Z - 0.15]} rotation={[0, Math.PI, 0]}>
+          <Rod />
+        </group>
+      )}
       {bobberVisible && (
         // The ref group is positioned every frame in useFrame, so the Bobber
         // itself stays at the origin — passing x/z here would double the offset.

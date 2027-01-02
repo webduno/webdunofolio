@@ -56,7 +56,7 @@ import {
 } from "../../sim/pizza-garden/PizzaGardenActors";
 import { pizzaById, type Plot } from "../../sim/pizza-garden/pizzaGardenEconomy";
 // Fishing (sim/fishing)
-import { Angler, Bobber, FishShape, CaughtCard, Pond, Dock } from "../../sim/fishing/FishingActors";
+import { Angler, Bobber, FishShape, CaughtCard, Pond, Dock, Rod } from "../../sim/fishing/FishingActors";
 import { CAST_MAX, CAST_MIN, ZONE_COLORS, ZONE_COUNT, fishById } from "../../sim/fishing/fishingEconomy";
 // City Builder (sim/city-builder)
 import { TileBuilding as CityTile } from "../../sim/city-builder/CityActors";
@@ -1080,9 +1080,69 @@ const BAKED_SPECS: Record<string, ItemSpec> = {
   angler: {
     name: "Angler",
     parts: [
-      ...personParts("#0099ff", "#a8714a", "#8a8a8a", "#5b4a3a"),
-      B("#5c4632", [0.05, 0.05, 1.9], [0.32, 1.76, 0.9], [-28.6, 0, -14.3]),
-      B("#123456", [0.09, 0.09, 0.09], [0.32, 1.4, 0.24], [-28.6, 0, -14.3]),
+      // Bare legs and feet below the tunic hem (tunic covers the hips).
+      CP("#f3ac7d", 0.09, 0.38, [-0.11, 0.24, 0], [0, 0, 0], 14),
+      CP("#f3ac7d", 0.09, 0.38, [0.11, 0.24, 0], [0, 0, 0], 14),
+      SP("#f3ac7d", 0.1, [-0.11, 0.06, 0.08], 12),
+      SP("#f3ac7d", 0.1, [0.11, 0.06, 0.08], 12),
+      // Tapered cream tunic: the game uses flattened cylinders for these parts;
+      // the editor uses cylinders because its spec has no per-mesh scale slot.
+      CY("#f4e8c8", [0.26, 0.23, 0.48], [0, 1.02, 0], [0, 0, 0], 32),
+      CY("#f4e8c8", [0.23, 0.27, 0.28], [0, 0.6, 0], [0, 0, 0], 32),
+      // Shoulder balls, wide sleeves, bare forearms and round hands.
+      SP("#f4e8c8", 0.11, [-0.27, 1.18, 0], 16),
+      SP("#f4e8c8", 0.11, [0.27, 1.18, 0], 16),
+      CY("#f4e8c8", [0.1, 0.115, 0.36], [-0.29, 0.97, 0], [0, 0, -3.4], 24),
+      CY("#f4e8c8", [0.1, 0.115, 0.36], [0.29, 0.97, 0], [0, 0, 3.4], 24),
+      CP("#f3ac7d", 0.075, 0.17, [-0.28, 0.67, 0.01], [0, 0, 0], 14),
+      CP("#f3ac7d", 0.075, 0.17, [0.28, 0.67, 0.01], [0, 0, 0], 14),
+      SP("#f3ac7d", 0.1, [-0.28, 0.46, 0.02], 16),
+      SP("#f3ac7d", 0.1, [0.28, 0.46, 0.02], 16),
+      // Rope belt with knot/tail.
+      CY("#c9a05a", [0.245, 0.245, 0.075], [0, 0.76, 0], [0, 0, 0], 24),
+      SP("#b98d4f", 0.055, [0.02, 0.74, 0.245], 12),
+      B("#c9a05a", [0.045, 0.34, 0.055], [0.06, 0.57, 0.25], [0, 0, -10.3]),
+      // Short neck bridging head (bottom ~1.28) and tunic collar (~1.26).
+      CY("#f3ac7d", [0.11, 0.13, 0.16], [0, 1.3, 0], [0, 0, 0], 20),
+      // Round head, ears, full hair cap/side hair and soft front locks.
+      SP("#f3ac7d", 0.27, [0, 1.56, 0], 24),
+      SP("#efa473", 0.052, [-0.26, 1.52, 0], 14),
+      SP("#efa473", 0.052, [0.26, 1.52, 0], 14),
+      SP("#5d4032", 0.278, [0, 1.74, -0.03], 22),
+      // Back hair: solid sphere behind the head so the nape reads as hair.
+      SP("#5d4032", 0.272, [0, 1.6, -0.06], 24),
+      CP("#5d4032", 0.078, 0.14, [-0.235, 1.63, 0.02], [0, 0, 6.9], 14),
+      CP("#5d4032", 0.078, 0.14, [0.235, 1.63, 0.02], [0, 0, -6.9], 14),
+      ...[-0.19, -0.095, 0, 0.095, 0.19].map((x, i) =>
+        CP(
+          i % 2 ? "#6f4b39" : "#86604a",
+          0.056,
+          0.07,
+          [x, 1.745 - (i % 2) * 0.01, 0.195 - Math.abs(x) * 0.25],
+          [6.9, 0, (2 - i) * 8],
+          16
+        )
+      ),
+      // Face: large eyes sitting proud of the white, with highlights, brows, nose.
+      ...[-1, 1].map((side) => SP("#ffffff", 0.05, [side * 0.1, 1.545, 0.235], 16)),
+      ...[-1, 1].map((side) => SP("#4b2d1b", 0.035, [side * 0.1, 1.541, 0.277], 16)),
+      ...[-1, 1].map((side) => SP("#ffffff", 0.008, [side * 0.089, 1.564, 0.31], 10)),
+      ...[-1, 1].map((side) =>
+        B("#513629", [0.078, 0.013, 0.016], [side * 0.1, 1.64, 0.27], [0, 0, -side * 3.4])
+      ),
+      SP("#efa473", 0.04, [0, 1.485, 0.27], 14),
+      // Shallow smile hugging the face, just below the nose.
+      B("#6b342c", [0.062, 0.014, 0.012], [-0.028, 1.415, 0.228], [0, 0, -19.5]),
+      B("#6b342c", [0.062, 0.014, 0.012], [0.028, 1.415, 0.228], [0, 0, 19.5]),
+    ],
+  },
+  rod: {
+    name: "Rod",
+    parts: [
+      // Long shaft + reel block, angled out over the water. Origin at the
+      // grip; the shaft runs along +Z before the tilt.
+      B("#5c4632", [0.05, 0.05, 1.9], [0, 0, 0.85], [-28.6, 0, -14.3]),
+      B("#123456", [0.09, 0.09, 0.09], [0, 0, 0.1], [-28.6, 0, -14.3]),
     ],
   },
   fish: {
@@ -2658,10 +2718,28 @@ export const EXHIBITS: Exhibit[] = [
     name: "Angler",
     origin: "Fishing",
     source: "sim/fishing/FishingActors.tsx",
-    note: "LowPolyPerson holding a fishing rod angled out over the water.",
+    note: "Rounded character. Holds the Rod exhibit (separate pedestal).",
     render: () => (
+      // Angler is built in Fishing-world coords (on the dock at DOCK_Z), so
+      // offset it back to the pedestal origin and drop the dock height.
       <group position={[0, 0.55, 0]} rotation={[0, Math.PI * 0.85, 0]}>
-        <Angler facing={0} />
+        <group position={[0, -0.8, -4.6]}>
+          <Angler facing={0} />
+        </group>
+      </group>
+    ),
+  },
+  {
+    id: "rod",
+    name: "Rod",
+    origin: "Fishing",
+    source: "sim/fishing/FishingActors.tsx",
+    note: "Fishing rod: long shaft + reel block, angled out over the water. Held by the Angler in-game.",
+    render: () => (
+      // Rod origin is at the grip; lift it onto the pedestal and tilt it
+      // diagonally so the full length reads at hallway scale.
+      <group position={[0, 0.55, -0.4]} rotation={[0, Math.PI * 0.3, 0]}>
+        <Rod />
       </group>
     ),
   },
@@ -2684,8 +2762,10 @@ export const EXHIBITS: Exhibit[] = [
     source: "sim/fishing/FishingActors.tsx",
     note: "Three depth-band water strips, lily pads, rocks, wooden dock and tackle boxes.",
     render: () => (
-      <group scale={0.3} position={[0, 0.55, 2.6]} rotation={[0, Math.PI, 0]}>
-        <Pond />
+      // The pond is built 24×18 units wide, so show it at a smaller scale and
+      // centered on the pedestal instead of spilling across the walkway.
+      <group scale={0.09} position={[0, 0.55, -0.8]}>
+        <Pond ground={false} />
         <Dock />
         <Bobber x={0} z={-4} />
       </group>
