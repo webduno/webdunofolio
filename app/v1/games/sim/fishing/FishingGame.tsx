@@ -60,7 +60,7 @@ const RIPPLE_LIFE = 1.1;
 const RIPPLE_STAGGER = 0.22;
 const RIPPLE_MAX_R = 1.5;
 // Early returns keep the wait screen from firing actions in the wrong phase.
-type Phase = "start" | "idle" | "charging" | "casting" | "waiting" | "nibble" | "fight" | "caught" | "over" | "shop";
+type Phase = "start" | "idle" | "casting" | "waiting" | "nibble" | "fight" | "caught" | "over" | "shop";
 
 // Who the player fishes as, chosen on the start scene (Hat Fisher default).
 type PlayerChar = "angler" | "lofted";
@@ -164,9 +164,6 @@ function PondCamera({
       idle: mobile
         ? { position: [0, 18, 18], look: [0, 1, -2], fov: 66 }
         : { position: [0, 5, 8], look: [0, 1, -1], fov: 50 },
-      charging: mobile
-        ? { position: [0, 18, 18], look: [0, 1, -2], fov: 66 }
-        : { position: [1.2, 2.8, 6], look: [0, 1.4, 1], fov: 50 },
       casting: mobile
         ? { position: [0, 18, 18], look: [0, 1, -2], fov: 66 }
         : { position: [0, 5, 8], look: [0, 1, -1], fov: 50 },
@@ -319,7 +316,7 @@ export function FishingGame() {
     setBobber(EMPTY_BOBBER);
     goTo("idle");
     playSoundEffect(SFX.start, 0.5);
-    showSnackbar("Hold Cast, release to throw", 2600);
+    showSnackbar("Tap Cast to throw at the displayed power", 2600);
   };
 
   const handleStart = (event: { stopPropagation: () => void }) => {
@@ -339,16 +336,8 @@ export function FishingGame() {
     goTo("shop");
   };
 
-  const beginCharge = () => {
-    if (pausedRef.current || phaseRef.current !== "idle") return;
-    powerRef.current = 0;
-    powerDirRef.current = 1;
-    goTo("charging");
-    playSoundEffect(SFX.click, 0.4);
-  };
-
   const releaseCast = () => {
-    if (pausedRef.current || phaseRef.current !== "charging") return;
+    if (pausedRef.current || phaseRef.current !== "idle") return;
     const locked = clamp(powerRef.current, POWER_MIN, 1);
     const zone = zoneForPower(locked);
     const spot = pickZoneSpot(zone);
@@ -482,17 +471,11 @@ export function FishingGame() {
   const pressAction = () => {
     if (pausedRef.current) return;
     const current = phaseRef.current;
-    if (current === "idle") beginCharge();
+    if (current === "idle") releaseCast();
     else if (current === "nibble") setHook(true);
     else if (current === "waiting") {
       setHook(false);
     }
-  };
-
-  const releaseAction = () => {
-    if (pausedRef.current) return;
-    const current = phaseRef.current;
-    if (current === "charging") releaseCast();
   };
 
   useEffect(() => {
@@ -508,27 +491,13 @@ export function FishingGame() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.repeat) return;
-      if (event.code === "Space" || event.code === "Enter") {
-        event.preventDefault();
-        holdingKey.current = true;
-        syncReeling();
-        pressAction();
-      }
-    };
-    const onKeyUp = (event: KeyboardEvent) => {
-      if (event.code === "Space" || event.code === "Enter") {
-        holdingKey.current = false;
-        syncReeling();
-        releaseAction();
-      }
+      if (event.code !== "Space" && event.code !== "Enter") return;
+      event.preventDefault();
+      pressAction();
     };
     window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
-    };
-    // pressAction/releaseAction read refs only, so one listener is enough.
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // pressAction reads refs only, so one listener is enough.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -536,7 +505,7 @@ export function FishingGame() {
     const dt = Math.min(delta, 1 / 30);
     const current = phaseRef.current;
 
-    if (!pausedRef.current && current === "charging") {
+    if (!pausedRef.current && current === "idle") {
       powerRef.current += powerDirRef.current * POWER_SWEEP * dt;
       if (powerRef.current >= 1) {
         powerRef.current = 1;
@@ -811,20 +780,18 @@ export function FishingGame() {
     const zone = zoneForPower(clamp(power, POWER_MIN, 1));
     const tip =
       phase === "idle"
-        ? "Hold Cast, release to throw. Further casts reach bigger fish."
-        : phase === "charging"
-          ? `Release in the ${ZONE_LABELS[zone]} zone.`
-          : phase === "waiting"
-            ? "Watch the bobber…"
-            : phase === "nibble"
-              ? "It bit! Press Set Hook now!"
-              : phase === "fight" && fightView
-                ? fightView.surging
-                  ? "It's surging — let off the reel!"
-                  : "Hold to reel it in."
-                : phase === "caught"
-                  ? "Nice catch. Cast again when ready."
-                  : "";
+        ? "Tap Cast at the power you want. Further casts reach bigger fish."
+        : phase === "waiting"
+          ? "Watch the bobber…"
+          : phase === "nibble"
+            ? "It bit! Press Set Hook now!"
+            : phase === "fight" && fightView
+              ? fightView.surging
+                ? "It's surging — ease off reeling!"
+                : "Hold to reel it in."
+              : phase === "caught"
+                ? "Nice catch. Cast again when ready."
+                : "";
 
     setHud(
       <div className={styles.hud}>
@@ -847,9 +814,9 @@ export function FishingGame() {
           </div>
         )}
         {tip ? <div className={styles.tip}>{tip}</div> : null}
-        {(phase === "charging" || phase === "fight") && (
+        {(phase === "idle" || phase === "fight") && (
           <div className={styles.meterWrap}>
-            {phase === "charging" ? (
+            {phase === "idle" ? (
               <>
                 <div className={styles.meterLabel}>Cast power</div>
                 <div className={styles.meter}>
@@ -884,57 +851,8 @@ export function FishingGame() {
         )}
         <div className={styles.actions} onMouseDown={(event) => event.preventDefault()}>
           {phase === "idle" && (
-            <button
-              className={styles.action}
-              type="button"
-              onMouseDown={() => {
-                holdingPointer.current = true;
-                syncReeling();
-                pressAction();
-              }}
-              onMouseUp={() => {
-                holdingPointer.current = false;
-                syncReeling();
-                releaseAction();
-              }}
-              onMouseLeave={() => {
-                holdingPointer.current = false;
-                syncReeling();
-                releaseAction();
-              }}
-              onTouchStart={(event) => {
-                event.preventDefault();
-                holdingPointer.current = true;
-                syncReeling();
-                pressAction();
-              }}
-              onTouchEnd={(event) => {
-                event.preventDefault();
-                holdingPointer.current = false;
-                syncReeling();
-                releaseAction();
-              }}
-            >
-              Hold to Cast
-            </button>
-          )}
-          {phase === "charging" && (
-            <button
-              className={styles.action}
-              type="button"
-              onMouseUp={() => {
-                holdingPointer.current = false;
-                syncReeling();
-                releaseAction();
-              }}
-              onTouchEnd={(event) => {
-                event.preventDefault();
-                holdingPointer.current = false;
-                syncReeling();
-                releaseAction();
-              }}
-            >
-              Release to Throw
+            <button className={styles.action} type="button" onClick={pressAction}>
+              Cast
             </button>
           )}
           {phase === "nibble" && (

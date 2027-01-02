@@ -381,6 +381,73 @@ function PondDecor() {
           </mesh>
         </group>
       ))}
+      {/* A little landscape behind the dock, aimed at the reverse bobber
+          camera shot: flank the fisher with low-poly trees, shrubs, rocks,
+          and flowers without putting anything in the water/casting lane. */}
+      {[
+        { x: -7.1, z: 10.2, s: 1.05, rot: 0.3 },
+        { x: 7.2, z: 11.1, s: 1.25, rot: 1.8 },
+        { x: -10.2, z: 7.6, s: 0.82, rot: 2.4 },
+        { x: 10.5, z: 8.5, s: 0.9, rot: 0.9 },
+      ].map((tree, index) => (
+        <group key={`back-tree-${index}`} position={[tree.x, 0.28, tree.z]} rotation={[0, tree.rot, 0]} scale={tree.s}>
+          <mesh position={[0, 0.68, 0]} castShadow>
+            <cylinderGeometry args={[0.13, 0.2, 1.35, 7]} />
+            <meshStandardMaterial color="#765033" roughness={0.95} flatShading />
+          </mesh>
+          <mesh position={[0, 1.62, 0]} castShadow>
+            <icosahedronGeometry args={[0.85, 0]} />
+            <meshStandardMaterial color="#4fae62" roughness={0.95} flatShading />
+          </mesh>
+          <mesh position={[0.52, 1.28, 0.12]} scale={[0.65, 0.62, 0.65]} castShadow>
+            <icosahedronGeometry args={[0.75, 0]} />
+            <meshStandardMaterial color="#65bd6e" roughness={0.95} flatShading />
+          </mesh>
+        </group>
+      ))}
+      {[
+        { x: -5.2, z: 8.1, s: 1 },
+        { x: -3.3, z: 9.4, s: 0.72 },
+        { x: 3.4, z: 9.2, s: 0.82 },
+        { x: 5.0, z: 8.0, s: 1.08 },
+      ].map((bush, index) => (
+        <group key={`back-bush-${index}`} position={[bush.x, 0.3, bush.z]} scale={bush.s}>
+          <mesh position={[0, 0.28, 0]} scale={[0.72, 0.38, 0.5]} castShadow>
+            <icosahedronGeometry args={[0.7, 0]} />
+            <meshStandardMaterial color={index % 2 ? "#68b85d" : "#57a951"} roughness={0.95} flatShading />
+          </mesh>
+          <mesh position={[0.36, 0.22, 0.12]} scale={[0.46, 0.3, 0.4]} castShadow>
+            <icosahedronGeometry args={[0.65, 0]} />
+            <meshStandardMaterial color="#78c36b" roughness={0.95} flatShading />
+          </mesh>
+        </group>
+      ))}
+      {[
+        { x: -5.7, z: 7.4, color: "#f5d56e" },
+        { x: -4.7, z: 9.2, color: "#f2a1a8" },
+        { x: 4.5, z: 9.4, color: "#f5d56e" },
+        { x: 5.9, z: 7.3, color: "#f2a1a8" },
+      ].map((flower, index) => (
+        <group key={`back-flower-${index}`} position={[flower.x, 0.31, flower.z]}>
+          <mesh position={[0, 0.18, 0]} castShadow={false}>
+            <cylinderGeometry args={[0.018, 0.024, 0.36, 5]} />
+            <meshStandardMaterial color="#4b9b4f" roughness={0.9} />
+          </mesh>
+          <mesh position={[0, 0.39, 0]} castShadow={false}>
+            <dodecahedronGeometry args={[0.105, 0]} />
+            <meshStandardMaterial color={flower.color} roughness={0.8} flatShading />
+          </mesh>
+        </group>
+      ))}
+      {[
+        { x: -8.8, z: 7.0, scale: [0.55, 0.3, 0.42] as [number, number, number] },
+        { x: 8.9, z: 7.1, scale: [0.62, 0.34, 0.46] as [number, number, number] },
+      ].map((rock, index) => (
+        <mesh key={`back-rock-${index}`} position={[rock.x, 0.48, rock.z]} scale={rock.scale} rotation={[0.1, index * 0.8, 0.08]} castShadow receiveShadow>
+          <icosahedronGeometry args={[0.6, 0]} />
+          <meshStandardMaterial color="#9aa3ad" roughness={0.95} flatShading />
+        </mesh>
+      ))}
     </>
   );
 }
