@@ -6,6 +6,8 @@ Games are small, playable studies. They share math, helpers, and parts so later 
 
 Read this file before adding or changing a game. `catalog.ts` is the hub list. `README.md` is how to run and where things live.
 
+When the user talks about a game ("in pondgame…", "the player in fishing…", a screenshot, a bug report), they mean the **v1 library game** in this repo — `webdunofolio/app/v1/games/...` (here, Fishing). Look there first and answer/fix from that code. Other folders in the workspace (e.g. `marina-heorine`, `goodgoodshot`) are reference material only — useful for ideas or patterns, but never assume the user means them, and don't answer from them when a v1 game matches. If no v1 game matches (or it's genuinely ambiguous), say so and name the candidate before digging into a reference codebase.
+
 When the user says "add a game" (or "make a new game"), it always goes in the v1 folder
 — `app/v1/games/<category>/<id>/` with a `page.tsx` + `<Name>Game.tsx`, listed in
 `catalog.ts` so the hub can open it. Never drop a new game as a standalone folder

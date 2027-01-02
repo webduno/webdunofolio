@@ -88,7 +88,7 @@ export function startFight(fish: Fish): Fight {
 // Hold to reel in distance while the fish rests; easing off drops tension and
 // lets it recover a little. Reeling through a surge spikes tension — ease off.
 // Returns "landed" | "snapped" | null.
-export function stepFight(fight: Fight, reeling: boolean, dt: number): "landed" | "snapped" | null {
+export function stepFight(fight: Fight, reeling: boolean, dt: number, tensionFactor = 1): "landed" | "snapped" | null {
   const fish = fight.fish;
   const tired = 1 - fight.staminaLeft / fish.stamina;
   fight.phase += dt * (1.8 + tired * 1.2);
@@ -97,8 +97,9 @@ export function stepFight(fight: Fight, reeling: boolean, dt: number): "landed" 
   // Pull is small while resting, strong during a surge.
   const pull = fish.strength * (fight.surging ? randRange(0.9, 1.1) : 0.3);
   if (reeling) {
-    // Reeling against a surge is what snaps lines.
-    fight.tension += (fight.surging ? 0.55 + pull * 0.3 : 0.22 + pull * 0.06) * dt;
+    // Reeling against a surge is what snaps lines. A stronger line (tensionFactor
+    // < 1 from the tackle shop) slows the build without changing the payoff.
+    fight.tension += (fight.surging ? 0.55 + pull * 0.3 : 0.22 + pull * 0.06) * tensionFactor * dt;
     fight.distance -= (3.0 - pull * 0.35) * dt;
     fight.staminaLeft = Math.max(0, fight.staminaLeft - dt * (fight.surging ? 0.35 : 1.0));
   } else {
@@ -128,4 +129,76 @@ export function randomBiteDelay() {
 
 export function randomNibbleGap() {
   return randRange(0.9, 1.6);
+}
+
+// ---- Tackle shop ------------------------------------------------------------
+// Permanent upgrades bought with coins earned from catches. Each level raises
+// the cost; levels are persisted in the save slot next to the coin wallet.
+
+export type UpgradeId = "line" | "lure" | "rod";
+
+export type UpgradeLevel = {
+  cost: number;
+  // Human-readable effect at this level.
+  effect: string;
+};
+
+export type UpgradeDef = {
+  id: UpgradeId;
+  name: string;
+  blurb: string;
+  levels: UpgradeLevel[];
+};
+
+export const UPGRADES: UpgradeDef[] = [
+  {
+    id: "line",
+    name: "Stronger Line",
+    blurb: "Tension builds slower, so surging fish snap the line less often.",
+    levels: [
+      { cost: 30, effect: "Tension +45% slower" },
+      { cost: 90, effect: "Tension +65% slower" },
+      { cost: 220, effect: "Tension +80% slower" },
+    ],
+  },
+  {
+    id: "lure",
+    name: "Bigger Lure",
+    blurb: "Fish find your bait sooner after every cast.",
+    levels: [
+      { cost: 25, effect: "Bites 25% sooner" },
+      { cost: 80, effect: "Bites 45% sooner" },
+      { cost: 200, effect: "Bites 60% sooner" },
+    ],
+  },
+  {
+    id: "rod",
+    name: "Premium Rod",
+    blurb: "Every landed fish pays more coins.",
+    levels: [
+      { cost: 40, effect: "+50% coins per catch" },
+      { cost: 120, effect: "+100% coins per catch" },
+      { cost: 300, effect: "+175% coins per catch" },
+    ],
+  },
+];
+
+// Multiplier applied to tension build while reeling (1 = stock line).
+export function lineTensionFactor(level: number) {
+  return [1, 0.55, 0.35, 0.2][clamp(level, 0, 3)] ?? 1;
+}
+
+// Multiplier applied to the bite delay after a cast (1 = stock lure).
+export function lureBiteFactor(level: number) {
+  return [1, 0.75, 0.55, 0.4][clamp(level, 0, 3)] ?? 1;
+}
+
+// Coins paid for a landed fish, scaled by the rod level.
+export function coinPayout(fish: Fish, rodLevel: number) {
+  const multiplier = [1, 1.5, 2, 2.75][clamp(rodLevel, 0, 3)] ?? 1;
+  return Math.round(fish._value * multiplier);
+}
+
+export function upgradeById(id: UpgradeId): UpgradeDef {
+  return UPGRADES.find((upgrade) => upgrade.id === id) ?? UPGRADES[0];
 }

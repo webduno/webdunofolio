@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Line, Text } from "@react-three/drei";
-import { Vector3, type Group, type PerspectiveCamera } from "three";
+import { Vector3, type Group, type Mesh, type MeshStandardMaterial, type PerspectiveCamera } from "three";
 import { clamp, damp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import { readGameRecord, writeGameRecord } from "@/lib/v1/storage";
 import { unlockAchievements } from "@/lib/v1/achievements";
@@ -14,19 +14,25 @@ import { useGameHudSetter } from "@/components/v1/MiniGameStage";
 import {
   CAST_MAX,
   CAST_MIN,
+  UPGRADES,
   ZONE_LABELS,
+  coinPayout,
   fishById,
   fishForZone,
+  lineTensionFactor,
+  lureBiteFactor,
   pickZoneSpot,
   randomBiteDelay,
   randomNibbleGap,
   startFight,
   stepFight,
+  upgradeById,
   zoneForPower,
   type Fight,
   type Fish,
+  type UpgradeId,
 } from "./fishingEconomy";
-import { Angler, Bobber, CaughtCard, Dock, FishShape, Pond, WATER_Y } from "./FishingActors";
+import { Angler, Bobber, CaughtCard, DOCK_Z, Dock, FishShape, Pond, WATER_Y } from "./FishingActors";
 import styles from "./fishing.module.css";
 
 const GAME_ID = "fishing";
@@ -46,14 +52,54 @@ const POWER_MIN = 0.12;
 const CAST_TIME = 0.55;
 const CATCH_HOLD = 2.2;
 const NIBBLE_WINDOW = 0.55;
+// Splash ripples: three flat rings expanding from the landing spot, staggered
+// by RIPPLE_STAGGER, each living RIPPLE_LIFE seconds. The nibble re-fires a
+// smaller set (see startNibble) so missed bites still read on the water.
+const RIPPLE_COUNT = 3;
+const RIPPLE_LIFE = 1.1;
+const RIPPLE_STAGGER = 0.22;
+const RIPPLE_MAX_R = 1.5;
 // Early returns keep the wait screen from firing actions in the wrong phase.
-type Phase = "start" | "idle" | "charging" | "casting" | "waiting" | "nibble" | "fight" | "caught" | "over";
+type Phase = "start" | "idle" | "charging" | "casting" | "waiting" | "nibble" | "fight" | "caught" | "over" | "shop";
+
+// Persisted tackle-shop state, stored in the save slot next to best/progress.
+type TackleSave = {
+  coins: number;
+  levels: Record<UpgradeId, number>;
+};
+
+const EMPTY_SAVE: TackleSave = { coins: 0, levels: { line: 0, lure: 0, rod: 0 } };
+
+// Reads the save slot defensively: old saves (null) and partial shops both
+// fall back to a fresh wallet so upgrades never crash the game.
+function readTackleSave(): TackleSave {
+  const save = readGameRecord<TackleSave>(GAME_ID)?.save;
+  if (!save || typeof save !== "object") return EMPTY_SAVE;
+  const levels = save.levels ?? ({} as Record<UpgradeId, number>);
+  const levelOf = (id: UpgradeId) => {
+    const value = Math.floor(Number(levels[id]) || 0);
+    return clamp(value, 0, upgradeById(id).levels.length);
+  };
+  return {
+    coins: Math.max(0, Math.floor(Number(save.coins) || 0)),
+    levels: { line: levelOf("line"), lure: levelOf("lure"), rod: levelOf("rod") },
+  };
+}
+
 type BobberState = { x: number; z: number; visible: boolean };
 type FightView = { tension: number; distance: number; surging: boolean; fish: Fish };
 
 const EMPTY_BOBBER: BobberState = { x: 0, z: -CAST_MIN, visible: false };
 
-function PondCamera({ phase }: { phase: Phase }) {
+// Camera rig. Most phases use fixed damped views; the waiting/nibble/fight
+// phases use a reverse shot from behind the bobber (see below).
+function PondCamera({
+  phase,
+  bobber,
+}: {
+  phase: Phase;
+  bobber: { current: BobberState };
+}) {
   const camera = useThree((state) => state.camera) as PerspectiveCamera;
   const look = useRef(new Vector3(0, 1, -3));
   const isMobile = () => window.matchMedia("(max-width: 768px)").matches;
@@ -88,11 +134,30 @@ function PondCamera({ phase }: { phase: Phase }) {
       caught: mobile
         ? { position: [3, 3.5, 7], look: [0, 1.6, 0], fov: 56 }
         : { position: [2.5, 3, 6], look: [0, 1.6, 0], fov: 50 },
+      shop: mobile
+        ? { position: [0, 5, 8.5], look: [0, 1, 0], fov: 58 }
+        : { position: [0, 4, 7.5], look: [0, 1, 0], fov: 50 },
       over: mobile
         ? { position: [5, 6, 8], look: [0, 1, -1], fov: 60 }
         : { position: [4, 5, 7], look: [0, 1, -1], fov: 50 },
     };
-    const view = views[phase];
+    let view = views[phase];
+
+    // Reverse shot: behind the bobber (far side of the pond), looking back
+    // at the angler. Takes over as soon as the bait touches the water
+    // (the waiting phase begins at splashdown) and holds through the fight.
+    const spot = bobber.current;
+    const inWater = spot.visible && (phase === "waiting" || phase === "nibble" || phase === "fight");
+    if (inWater) {
+      // Close-in reverse: behind the bobber, barely above the water, aimed
+      // partway between the angler's chest (0, ~1.8, 4.6) and the bobber so
+      // both sit in frame. Pulled ~1m further back pushes the bait off the
+      // screen edge; the raised look target recentres it.
+      view = mobile
+        ? { position: [spot.x + 1.3, WATER_Y + 1.0, spot.z - 2.1], look: [spot.x * 0.45, WATER_Y + 0.85, DOCK_Z - 1.2], fov: 52 }
+        : { position: [spot.x + 1.3, WATER_Y + 0.9, spot.z - 2.2], look: [spot.x * 0.45, WATER_Y + 0.75, DOCK_Z - 1.2], fov: 45 };
+    }
+
     // eslint-disable-next-line react-hooks/immutability
     camera.fov = damp(camera.fov, view.fov, 4, dt);
     // eslint-disable-next-line react-hooks/immutability
@@ -121,6 +186,12 @@ export function FishingGame() {
   const castFrom = useRef({ x: 0, z: 4.2 });
   const castTo = useRef({ x: 0, z: -CAST_MIN });
   const biteTimer = useRef(0);
+  // Splash ripple clock and spot; -1 age = idle. Driven every frame by refs
+  // (no React state) so the rings cost nothing while hidden.
+  const rippleAge = useRef(-1);
+  const rippleAt = useRef({ x: 0, z: 0 });
+  const ripplePeak = useRef(1);
+  const rippleRefs = useRef<(Mesh | null)[]>([]);
   const nibbleTimer = useRef(0);
   const hookedFish = useRef<Fish | null>(null);
   const fight = useRef<Fight | null>(null);
@@ -136,7 +207,7 @@ export function FishingGame() {
   const bobberRef = useRef<Group>(null);
   const fishRef = useRef<Group>(null);
   const [phase, setPhase] = useState<Phase>("start");
-  usePauseGate(phase !== "start" && phase !== "over");
+  usePauseGate(phase !== "start" && phase !== "over" && phase !== "shop");
   const [power, setPower] = useState(0);
   const [fightView, setFightView] = useState<FightView | null>(null);
   const [score, setScore] = useState(0);
@@ -144,7 +215,15 @@ export function FishingGame() {
   const [best, setBest] = useState(0);
   const [lastFish, setLastFish] = useState<Fish | null>(null);
   const [lastPoints, setLastPoints] = useState(0);
+  const [lastCoins, setLastCoins] = useState(0);
   const [bobberVisible, setBobberVisible] = useState(false);
+  // Tackle shop wallet + owned upgrade levels (persisted via the save slot).
+  const [coins, setCoins] = useState(0);
+  const [levels, setLevels] = useState<Record<UpgradeId, number>>({ line: 0, lure: 0, rod: 0 });
+  // Refs mirror the shop state so useFrame / event handlers (registered once)
+  // read current values without going stale.
+  const coinsRef = useRef(0);
+  const levelsRef = useRef<Record<UpgradeId, number>>({ line: 0, lure: 0, rod: 0 });
 
   const goTo = (next: Phase) => {
     phaseRef.current = next;
@@ -154,6 +233,14 @@ export function FishingGame() {
   const setBobber = (next: BobberState) => {
     bobber.current = next;
     setBobberVisible(next.visible);
+  };
+
+  // Fires the splash rings at the bobber's spot. peak scales how far they
+  // travel (1 = cast landing, ~0.6 = nibble); age resets so all rings replay.
+  const fireRipples = (peak: number) => {
+    rippleAt.current = { x: bobber.current.x, z: bobber.current.z };
+    rippleAge.current = 0;
+    ripplePeak.current = peak;
   };
 
   const syncReeling = () => {
@@ -188,6 +275,13 @@ export function FishingGame() {
     startGame();
   };
 
+  // Opens the tackle shop from the day-end screen (the shop's back button then
+  // returns there); from the pond the shop is entered from the idle HUD.
+  const openShopFromOver = () => {
+    playSoundEffect(SFX.click, 0.4);
+    goTo("shop");
+  };
+
   const beginCharge = () => {
     if (pausedRef.current || phaseRef.current !== "idle") return;
     powerRef.current = 0;
@@ -214,7 +308,9 @@ export function FishingGame() {
     if (zone >= 2 && powerRef.current >= 1) unlockAchievements(["fi-far-cast"]);
     hookedFish.current = fishForZone(zone);
     setBobber({ x: castTo.current.x, z: castTo.current.z, visible: true });
-    biteTimer.current = randomBiteDelay();
+    fireRipples(1);
+    // Bigger Lure upgrade: fish find the bait sooner after each cast.
+    biteTimer.current = randomBiteDelay() * lureBiteFactor(levelsRef.current.lure);
     goTo("waiting");
     playSoundEffect(SFX.splash, 0.5);
     showSnackbar(`Landed in the ${ZONE_LABELS[zone]}. Wait for a bite…`, 2400);
@@ -222,6 +318,8 @@ export function FishingGame() {
 
   const startNibble = () => {
     nibbleTimer.current = NIBBLE_WINDOW;
+    // Small ripple so the bite reads on the water, not just in the dip + sound.
+    fireRipples(0.6);
     goTo("nibble");
     playSoundEffect(SFX.bite, 0.5);
   };
@@ -259,6 +357,13 @@ export function FishingGame() {
     const points = Math.round(fish.points * (1 + Math.max(0, 1 - active!.tension) * 0.25));
     scoreRef.current += points;
     caughtCountRef.current += 1;
+    // Tackle shop: catches pay coins (scaled by the rod upgrade) into the
+    // persistent wallet. Rod level read from the ref so this stays in sync
+    // with purchases made between casts.
+    const earned = coinPayout(fish, levelsRef.current.rod);
+    coinsRef.current += earned;
+    setCoins(coinsRef.current);
+    setLastCoins(earned);
     // Trophy shelf: first catch, a 10-fish run, and the rare Golden Koi.
     if (caughtCountRef.current === 1) unlockAchievements(["fi-first-catch", "site-first-step"]);
     if (caughtCountRef.current >= 10) unlockAchievements(["fi-ten-caught"]);
@@ -274,16 +379,47 @@ export function FishingGame() {
     if (fish.id === "golden") playSoundEffect(SFX.cheer, 0.7);
     setFightView(null);
     setBobber(EMPTY_BOBBER);
-    showSnackbar(`Caught ${fish.name} +${points}`, 2600);
+    showSnackbar(`Caught ${fish.name} +${points} · +${earned} coins`, 2600);
   };
 
   const endRun = () => {
-    const nextBest = keepBest(readGameRecord(GAME_ID)?.best || 0, scoreRef.current);
-    writeGameRecord(GAME_ID, { best: nextBest, progress: caughtCountRef.current, save: null });
+    const nextBest = keepBest(readGameRecord<TackleSave>(GAME_ID)?.best || 0, scoreRef.current);
+    writeGameRecord<TackleSave>(GAME_ID, {
+      best: nextBest,
+      progress: caughtCountRef.current,
+      save: { coins: coinsRef.current, levels: levelsRef.current },
+    });
     setBest(nextBest);
     setBobber(EMPTY_BOBBER);
     goTo("over");
     playSoundEffect(SFX.cheer, 0.6);
+  };
+
+  // Buys the next level of an upgrade if the wallet covers it. Early return
+  // (with a snackbar) on max level or short coins — never goes negative.
+  const buyUpgrade = (id: UpgradeId) => {
+    const def = upgradeById(id);
+    const level = levelsRef.current[id];
+    if (level >= def.levels.length) {
+      showSnackbar(`${def.name} is maxed out`);
+      return;
+    }
+    const cost = def.levels[level].cost;
+    if (coinsRef.current < cost) {
+      showSnackbar(`Need ${cost - coinsRef.current} more coins for ${def.name}`);
+      playSoundEffect(SFX.bad, 0.5);
+      return;
+    }
+    coinsRef.current -= cost;
+    const nextLevels = { ...levelsRef.current, [id]: level + 1 };
+    levelsRef.current = nextLevels;
+    setCoins(coinsRef.current);
+    setLevels(nextLevels);
+    writeGameRecord<TackleSave>(GAME_ID, {
+      save: { coins: coinsRef.current, levels: nextLevels },
+    });
+    playSoundEffect(SFX.land, 0.7);
+    showSnackbar(`${def.name} upgraded — ${def.levels[level].effect}`);
   };
 
   const pressAction = () => {
@@ -303,8 +439,13 @@ export function FishingGame() {
   };
 
   useEffect(() => {
-    const record = readGameRecord(GAME_ID);
+    const record = readGameRecord<TackleSave>(GAME_ID);
     if (record?.best) setBest(record.best);
+    const save = readTackleSave();
+    coinsRef.current = save.coins;
+    levelsRef.current = save.levels;
+    setCoins(save.coins);
+    setLevels(save.levels);
   }, []);
 
   useEffect(() => {
@@ -378,7 +519,8 @@ export function FishingGame() {
     if (!pausedRef.current && current === "fight") {
       const active = fight.current;
       if (!active) return;
-      const result = stepFight(active, reelingRef.current, dt);
+      // Stronger Line upgrade: tension builds slower while reeling.
+      const result = stepFight(active, reelingRef.current, dt, lineTensionFactor(levelsRef.current.line));
       setFightView({
         tension: active.tension,
         distance: active.distance,
@@ -406,7 +548,7 @@ export function FishingGame() {
     if (angler) {
       const t = performance.now() / 1000;
       const sway = current === "fight" ? Math.sin(t * 9) * 0.08 : Math.sin(t * 1.6) * 0.03;
-      angler.position.y = WATER_Y + 0.3 + Math.sin(t * 2) * 0.015;
+      angler.position.y = WATER_Y + 0.29;
       angler.rotation.y = Math.PI + sway;
       angler.rotation.x = current === "fight" ? 0.12 : 0;
     }
@@ -421,9 +563,101 @@ export function FishingGame() {
         bobber.current.z,
       );
     }
+
+    // Splash ripples: age the burst, then expand + fade each ring. Early
+    // return while idle so this costs nothing between casts.
+    if (!pausedRef.current && rippleAge.current >= 0) {
+      rippleAge.current += dt;
+      const totalLife = RIPPLE_LIFE + RIPPLE_STAGGER * (RIPPLE_COUNT - 1);
+      if (rippleAge.current >= totalLife) {
+        rippleAge.current = -1;
+        for (const ring of rippleRefs.current) {
+          if (ring) ring.visible = false;
+        }
+      } else {
+        for (let i = 0; i < RIPPLE_COUNT; i += 1) {
+          const ring = rippleRefs.current[i];
+          if (!ring) continue;
+          const local = (rippleAge.current - i * RIPPLE_STAGGER) / RIPPLE_LIFE;
+          if (local < 0 || local > 1) {
+            ring.visible = false;
+            continue;
+          }
+          ring.visible = true;
+          ring.position.set(rippleAt.current.x, WATER_Y + 0.02, rippleAt.current.z);
+          // Ease-out growth from a small ring to the peak radius, fading as it goes.
+          const eased = 1 - (1 - local) * (1 - local);
+          const radius = 0.2 + (RIPPLE_MAX_R * ripplePeak.current - 0.2) * eased;
+          ring.scale.set(radius, 1, radius);
+          const material = ring.material as MeshStandardMaterial;
+          material.opacity = 0.55 * (1 - local);
+        }
+      }
+    }
   });
 
+  // Tackle shop panel. Rendered in place of the in-game HUD while shopping;
+  // early returns keep buy/close clicks from leaking into the fish phases.
+  const renderShop = (backLabel: string, onBack: () => void) => (
+    <div className={styles.shop}>
+      <p className={styles.shopTitle}>Tackle Shop</p>
+      <p className={styles.shopWallet}>{toScore(coins)} coins</p>
+      <p className={styles.shopCopy}>
+        Spend coins earned from catches on permanent upgrades. They carry over between days and visits.
+      </p>
+      {UPGRADES.map((def) => {
+        const level = levels[def.id];
+        const next = def.levels[level];
+        if (!next) {
+          return (
+            <div className={styles.shopRow} key={def.id}>
+              <div className={styles.shopInfo}>
+                <span className={styles.shopName}>{def.name}</span>
+                <span className={styles.shopBlurb}>{def.blurb}</span>
+                <span className={styles.shopLevel}>
+                  Lv {level} · Maxed — {def.levels[level - 1]?.effect}
+                </span>
+              </div>
+              <button className={styles.shopBuy} type="button" disabled>
+                Maxed
+              </button>
+            </div>
+          );
+        }
+        const afford = coins >= next.cost;
+        return (
+          <div className={styles.shopRow} key={def.id}>
+            <div className={styles.shopInfo}>
+              <span className={styles.shopName}>{def.name}</span>
+              <span className={styles.shopBlurb}>{def.blurb}</span>
+              <span className={styles.shopLevel}>Lv {level}</span>
+              <span className={styles.shopNext}>
+                Next: {next.effect} — {next.cost} coins
+              </span>
+            </div>
+            <button
+              className={styles.shopBuy}
+              type="button"
+              disabled={!afford}
+              onClick={() => buyUpgrade(def.id)}
+            >
+              {afford ? `Buy · ${next.cost}` : `Need ${next.cost - coins}`}
+            </button>
+          </div>
+        );
+      })}
+      <button className={styles.shopClose} type="button" onClick={onBack}>
+        {backLabel}
+      </button>
+    </div>
+  );
+
   useLayoutEffect(() => {
+    if (phase === "shop") {
+      setHud(renderShop("Back to fishing", () => goTo("idle")));
+      return () => setHud(null);
+    }
+
     if (phase === "over") {
       setHud(
         <div
@@ -436,6 +670,10 @@ export function FishingGame() {
           </p>
           <p className={styles.gameOverScore}>{toScore(score)}</p>
           {best > 0 && <p className={styles.gameOverBest}>{toScore(best)}</p>}
+          <p className={styles.shopWallet}>{toScore(coins)} coins saved</p>
+          <button className={styles.shopClose} type="button" onClick={openShopFromOver}>
+            Tackle Shop
+          </button>
           <button className={styles.restart} type="button" onClick={startGame}>
             Restart
           </button>
@@ -473,6 +711,17 @@ export function FishingGame() {
         <div className={styles.info}>
           Caught {caughtCount} · {phase === "fight" && fightView ? fightView.fish.name : "Fishing"}
         </div>
+        <div className={styles.coinBadge}>{toScore(coins)} coins</div>
+        {(phase === "idle" || phase === "caught") && (
+          <div className={styles.topActions} onMouseDown={(event) => event.preventDefault()}>
+            <button className={styles.action} type="button" onClick={() => goTo("shop")}>
+              Tackle Shop
+            </button>
+            <button className={styles.action} type="button" onClick={endRun}>
+              End Day
+            </button>
+          </div>
+        )}
         {tip ? <div className={styles.tip}>{tip}</div> : null}
         {(phase === "charging" || phase === "fight") && (
           <div className={styles.meterWrap}>
@@ -604,16 +853,11 @@ export function FishingGame() {
               Hold to Reel
             </button>
           )}
-          {(phase === "idle" || phase === "caught") && (
-            <button className={styles.action} type="button" onClick={endRun}>
-              End Day
-            </button>
-          )}
         </div>
       </div>
     );
     return () => setHud(null);
-  }, [best, caughtCount, fightView, phase, power, score, setHud]);
+  }, [best, caughtCount, coins, fightView, levels, phase, power, score, setHud]);
 
   const fightFish = phase === "fight" && fightView ? fightView.fish : null;
   const linePoints =
@@ -626,8 +870,13 @@ export function FishingGame() {
 
   return (
     <>
+      {/* Sky-blue background + matching fog (same [24,60] range the shell sets
+          from page.tsx, recolored — attach replaces both). Without this the
+          shell's white clear color shows as a white void around the pond. */}
+      <color attach="background" args={["#b8e0f7"]} />
+      <fog attach="fog" args={["#b8e0f7", 24, 60]} />
       {phase === "start" ? <GameHud score={0} best={best} playing={false} prompt="Fish" /> : null}
-      <PondCamera phase={phase} />
+      <PondCamera phase={phase} bobber={bobber} />
       <Pond />
       <Dock />
       <Angler ref={anglerRef} facing={Math.PI} />
@@ -639,6 +888,22 @@ export function FishingGame() {
         </group>
       )}
       {linePoints.length === 2 && <Line points={linePoints} color="#123" lineWidth={1} />}
+      {/* Splash ripples: flat white rings lying on the water (rotation -90°),
+          scaled/faded in useFrame. Always mounted but invisible while idle,
+          so firing a burst needs no re-render. */}
+      {Array.from({ length: RIPPLE_COUNT }, (_, i) => (
+        <mesh
+          key={i}
+          ref={(mesh) => {
+            rippleRefs.current[i] = mesh;
+          }}
+          rotation={[-Math.PI / 2, 0, 0]}
+          visible={false}
+        >
+          <ringGeometry args={[0.85, 1, 32]} />
+          <meshStandardMaterial color="#ffffff" transparent opacity={0} depthWrite={false} />
+        </mesh>
+      ))}
       {fightFish && (
         <group ref={fishRef}>
           <FishShape fish={fightFish} size={1.25} />

@@ -17,6 +17,28 @@ export function Pond() {
   const waterDepth = CAST_MAX - CAST_MIN;
   return (
     <>
+      {/* Grass ground under the whole pond so it sits on land instead of
+          floating in the clear color. Top at y=0.28, just under the shore
+          strips (0.32–0.38) and water (0.44), so nothing z-fights. */}
+      <SolidBox args={[80, 0.2, 80]} color="#8fce6e" position={[0, 0.18, -4]} castShadow={false} />
+      {/* Raised dirt banks with grass caps around the water (far + sides),
+          so the pond sits in a small cliff-edged hollow: bank tops at y=0.78
+          stand above the water (0.5) and the outer grass (0.28). Inner faces
+          meet the water edges exactly (x=±8, z=-10; banks span z=-10..2.4 on
+          the sides, far bank spans the full width behind the water), so the
+          segments touch without overlapping. The south-centre stays open for
+          the dock approach. */}
+      <SolidBox args={[24, 0.46, 4.4]} color="#9c7248" position={[0, 0.39, -12.2]} castShadow={false} />
+      <SolidBox args={[24, 0.16, 4.4]} color="#6db35a" position={[0, 0.7, -12.2]} castShadow={false} />
+      {[-1, 1].map((side) => (
+        <group key={side}>
+          <SolidBox args={[4, 0.46, 12.4]} color="#9c7248" position={[side * 10, 0.39, -3.8]} castShadow={false} />
+          <SolidBox args={[4, 0.16, 12.4]} color="#6db35a" position={[side * 10, 0.7, -3.8]} castShadow={false} />
+        </group>
+      ))}
+      {/* sandy bed between the near water edge (z=-2.2) and the south shore,
+          top at 0.44 just below the water so the pond reads dug-in */}
+      <SolidBox args={[16, 0.2, 4.6]} color="#e0bd85" position={[0, 0.34, 0.1]} castShadow={false} />
       {/* shore the angler stands on */}
       <SolidBox args={[16, 0.3, 4]} color="#8fce6e" position={[0, WATER_Y - 0.18, DOCK_Z + 1.2]} castShadow={false} />
       <SolidBox args={[16, 0.18, 1.2]} color="#e8d2a0" position={[0, WATER_Y - 0.12, DOCK_EDGE_Z + 0.4]} castShadow={false} />
@@ -54,13 +76,15 @@ export function Pond() {
 export function Dock() {
   return (
     <group>
+      {/* Posts/crates sit a hair into the deck (bottoms at WATER_Y+0.29, deck
+          top at WATER_Y+0.30): resting exactly flush on the top face z-fights. */}
       <SolidBox args={[3.2, 0.16, 2.4]} color="#c47a3a" position={[0, WATER_Y + 0.22, DOCK_Z - 0.4]} />
-      <SolidBox args={[0.18, 0.5, 0.18]} color="#8a5a2b" position={[-1.4, WATER_Y + 0.05, DOCK_Z - 1.3]} />
-      <SolidBox args={[0.18, 0.5, 0.18]} color="#8a5a2b" position={[1.4, WATER_Y + 0.05, DOCK_Z - 1.3]} />
-      <SolidBox args={[0.18, 0.5, 0.18]} color="#8a5a2b" position={[-1.4, WATER_Y + 0.05, DOCK_Z + 0.5]} />
-      <SolidBox args={[0.18, 0.5, 0.18]} color="#8a5a2b" position={[1.4, WATER_Y + 0.05, DOCK_Z + 0.5]} />
-      <SolidBox args={[0.5, 0.34, 0.5]} color="#0099ff" position={[-1.1, WATER_Y + 0.47, DOCK_Z + 0.6]} />
-      <SolidBox args={[0.36, 0.24, 0.36]} color="#ff9900" position={[1.15, WATER_Y + 0.42, DOCK_Z + 0.5]} />
+      <SolidBox args={[0.18, 0.5, 0.18]} color="#8a5a2b" position={[-1.4, WATER_Y + 0.04, DOCK_Z - 1.3]} />
+      <SolidBox args={[0.18, 0.5, 0.18]} color="#8a5a2b" position={[1.4, WATER_Y + 0.04, DOCK_Z - 1.3]} />
+      <SolidBox args={[0.18, 0.5, 0.18]} color="#8a5a2b" position={[-1.4, WATER_Y + 0.04, DOCK_Z + 0.5]} />
+      <SolidBox args={[0.18, 0.5, 0.18]} color="#8a5a2b" position={[1.4, WATER_Y + 0.04, DOCK_Z + 0.5]} />
+      <SolidBox args={[0.5, 0.34, 0.5]} color="#0099ff" position={[-1.1, WATER_Y + 0.46, DOCK_Z + 0.6]} />
+      <SolidBox args={[0.36, 0.24, 0.36]} color="#ff9900" position={[1.15, WATER_Y + 0.41, DOCK_Z + 0.5]} />
     </group>
   );
 }
