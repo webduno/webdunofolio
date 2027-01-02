@@ -111,28 +111,28 @@ function PondCamera({
     const mobile = isMobile();
     const views: Record<Phase, { position: [number, number, number]; look: [number, number, number]; fov: number }> = {
       start: mobile
-        ? { position: [5.5, 4.5, 8.5], look: [0, 1, -2], fov: 60 }
+        ? { position: [0, 19, 27], look: [0, 1, -3], fov: 62 }
         : { position: [4, 3.2, 7], look: [0, 1, -2], fov: 50 },
       idle: mobile
-        ? { position: [0, 6.5, 9], look: [0, 1, -1], fov: 58 }
+        ? { position: [0, 18, 18], look: [0, 1, -2], fov: 66 }
         : { position: [0, 5, 8], look: [0, 1, -1], fov: 50 },
       charging: mobile
-        ? { position: [1.5, 3.4, 6.5], look: [0, 1.4, 1], fov: 58 }
+        ? { position: [0, 18, 18], look: [0, 1, -2], fov: 66 }
         : { position: [1.2, 2.8, 6], look: [0, 1.4, 1], fov: 50 },
       casting: mobile
-        ? { position: [0, 6.5, 9], look: [0, 1, -1], fov: 58 }
+        ? { position: [0, 18, 18], look: [0, 1, -2], fov: 66 }
         : { position: [0, 5, 8], look: [0, 1, -1], fov: 50 },
       waiting: mobile
-        ? { position: [0, 6.5, 9], look: [0, 1, -2], fov: 58 }
+        ? { position: [0, 18, 18], look: [0, 1, -2], fov: 66 }
         : { position: [0, 5, 8], look: [0, 1, -2], fov: 50 },
       nibble: mobile
-        ? { position: [0, 6.5, 9], look: [0, 1, -2], fov: 58 }
+        ? { position: [0, 18, 18], look: [0, 1, -2], fov: 66 }
         : { position: [0, 5, 8], look: [0, 1, -2], fov: 50 },
       fight: mobile
-        ? { position: [0, 6.5, 9], look: [0, 1, -2], fov: 58 }
+        ? { position: [0, 18, 18], look: [0, 1, -2], fov: 66 }
         : { position: [0, 5, 8], look: [0, 1, -2], fov: 50 },
       caught: mobile
-        ? { position: [3, 3.5, 7], look: [0, 1.6, 0], fov: 56 }
+        ? { position: [0, 6, 12], look: [0, 1.6, 0], fov: 60 }
         : { position: [2.5, 3, 6], look: [0, 1.6, 0], fov: 50 },
       shop: mobile
         ? { position: [0, 5, 8.5], look: [0, 1, 0], fov: 58 }
@@ -149,12 +149,11 @@ function PondCamera({
     const spot = bobber.current;
     const inWater = spot.visible && (phase === "waiting" || phase === "nibble" || phase === "fight");
     if (inWater) {
-      // Close-in reverse: behind the bobber, barely above the water, aimed
-      // partway between the angler's chest (0, ~1.8, 4.6) and the bobber so
-      // both sit in frame. Pulled ~1m further back pushes the bait off the
-      // screen edge; the raised look target recentres it.
+      // Reverse shot: keep both the near-field bobber and the angler framed.
+      // Portrait trails the bobber farther and widens FOV so the bait remains
+      // visible even on far casts and narrow phone screens.
       view = mobile
-        ? { position: [spot.x + 1.3, WATER_Y + 1.0, spot.z - 2.1], look: [spot.x * 0.45, WATER_Y + 0.85, DOCK_Z - 1.2], fov: 52 }
+        ? { position: [spot.x, WATER_Y + 1.5, spot.z - 5.5], look: [spot.x * 0.5, WATER_Y + 0.65, DOCK_Z - 1.4], fov: 66 }
         : { position: [spot.x + 1.3, WATER_Y + 0.9, spot.z - 2.2], look: [spot.x * 0.45, WATER_Y + 0.75, DOCK_Z - 1.2], fov: 45 };
     }
 

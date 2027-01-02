@@ -353,13 +353,59 @@
 }
 
 @media (max-width: 768px) {
+  .info {
+    top: calc(52px + env(safe-area-inset-top));
+    left: 12px;
+    max-width: min(170px, calc(100vw - 155px));
+    font-size: 14px;
+  }
+
+  .tip {
+    top: calc(78px + env(safe-area-inset-top));
+    left: 12px;
+    max-width: min(200px, calc(100vw - 155px));
+    padding: 5px 7px;
+    font-size: 11px;
+  }
+
+  .coinBadge {
+    top: calc(48px + env(safe-area-inset-top));
+    right: 12px;
+    font-size: 14px;
+  }
+
+  .topActions {
+    top: calc(74px + env(safe-area-inset-top));
+    right: 12px;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+  }
+
+  .topActions .action {
+    padding: 7px 10px;
+    font-size: 12px;
+  }
+
+  .actions {
+    bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+
   .meterWrap {
-    bottom: 88px;
+    bottom: calc(82px + env(safe-area-inset-bottom));
+    width: calc(100vw - 32px);
   }
 
   .action {
     padding: 10px 16px;
     font-size: 16px;
+    touch-action: none;
+  }
+
+  .shop {
+    justify-content: flex-start;
+    padding-top: calc(24px + env(safe-area-inset-top));
+    padding-bottom: calc(24px + env(safe-area-inset-bottom));
   }
 
   .shopTitle {
