@@ -1084,13 +1084,13 @@ export function FishingGame() {
           <SolidBox
             args={[1.4, 0.28, 0.7]}
             color="#0099ff"
-            position={[0, 1.6, 3.2]}
+            position={[1.8, 1.6, 3.2]}
             onClick={handleStart}
           />
           <Text
             color="#123"
             fontSize={0.24}
-            position={[0, 2.15, 3.2]}
+            position={[1.8, 2.15, 3.2]}
             rotation={[0, 0, 0]}
             anchorX="center"
             onClick={handleStart}

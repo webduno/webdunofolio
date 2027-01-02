@@ -23,3 +23,229 @@ npm warn Unknown env config "devdir". This will stop working in the next major v
  GET /v1/games/sim/fishing 200 in 32ms (next.js: 9ms, application-code: 23ms)
 ✓ Compiled in 30ms
  GET /v1/games/sim/fishing 200 in 38ms (next.js: 5ms, application-code: 33ms)
+ GET /v1/games/sim/fishing 200 in 43ms (next.js: 7ms, application-code: 35ms)
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+ GET /v1/games/sim/fishing 200 in 51ms (next.js: 8ms, application-code: 43ms)
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+✓ Compiled in 149ms
+[browser] Uncaught ReferenceError: waterDepth is not defined
+    at Pond/<.children< (app/v1/games/sim/fishing/FishingActors.tsx:250:22)
+    at Pond (app/v1/games/sim/fishing/FishingActors.tsx:249:14)
+    at FishingGame (app/v1/games/sim/fishing/FishingGame.tsx:814:99)
+    at FishingPage (app\v1\games\sim\fishing\page.tsx:18:7)
+  248 |       {/* water, split into depth bands */}
+  249 |       {Array.from({ length: ZONE_COUNT }, (_, zone) => {
+> 250 |         const span = waterDepth / ZONE_COUNT;
+      |                      ^
+  251 |         const center = CAST_MIN + span * (zone + 0.5);
+  252 |         return (
+  253 |           <SolidBox
+[browser] Uncaught ReferenceError: waterDepth is not defined
+    at eval (app/v1/games/sim/fishing/FishingActors.tsx:250:22)
+    at Array.from (<anonymous>)
+    at Pond (app/v1/games/sim/fishing/FishingActors.tsx:249:14)
+    at Set.forEach (<anonymous>)
+    at FishingGame (app/v1/games/sim/fishing/FishingGame.tsx:814:99)
+    at FishingPage (app\v1\games\sim\fishing\page.tsx:18:7)
+  248 |       {/* water, split into depth bands */}
+  249 |       {Array.from({ length: ZONE_COUNT }, (_, zone) => {
+> 250 |         const span = waterDepth / ZONE_COUNT;
+      |                      ^
+  251 |         const center = CAST_MIN + span * (zone + 0.5);
+  252 |         return (
+  253 |           <SolidBox
+[browser] Uncaught ReferenceError: waterDepth is not defined
+    at Pond/<.children< (app/v1/games/sim/fishing/FishingActors.tsx:250:22)
+    at Pond (app/v1/games/sim/fishing/FishingActors.tsx:249:14)
+    at StageCanvas (app/v1/games/sim/fishing/fishingEconomy.ts:204:1)
+    at MiniGameStage (components/v1/GameHud.tsx:19:16)
+    at V1PlayShell (components/v1/MiniGameStage.tsx:74:34)
+    at FishingPage (app\v1\games\sim\fishing\page.tsx:11:5)
+  248 |       {/* water, split into depth bands */}
+  249 |       {Array.from({ length: ZONE_COUNT }, (_, zone) => {
+> 250 |         const span = waterDepth / ZONE_COUNT;
+      |                      ^
+  251 |         const center = CAST_MIN + span * (zone + 0.5);
+  252 |         return (
+  253 |           <SolidBox
+ GET /v1/games/sim/fishing 200 in 164ms (next.js: 37ms, application-code: 127ms)
+ GET /v1/games/sim/fishing 200 in 130ms (next.js: 61ms, application-code: 69ms)
+[browser] Uncaught ReferenceError: waterDepth is not defined
+    at eval (app/v1/games/sim/fishing/FishingActors.tsx:250:22)
+    at Array.from (<anonymous>)
+    at Pond (app/v1/games/sim/fishing/FishingActors.tsx:249:14)
+    at Set.forEach (<anonymous>)
+    at StageCanvas (app/v1/games/sim/fishing/fishingEconomy.ts:204:1)
+    at MiniGameStage (components/v1/GameHud.tsx:19:16)
+    at V1PlayShell (components/v1/MiniGameStage.tsx:74:34)
+    at FishingPage (app\v1\games\sim\fishing\page.tsx:11:5)
+  248 |       {/* water, split into depth bands */}
+  249 |       {Array.from({ length: ZONE_COUNT }, (_, zone) => {
+> 250 |         const span = waterDepth / ZONE_COUNT;
+      |                      ^
+  251 |         const center = CAST_MIN + span * (zone + 0.5);
+  252 |         return (
+  253 |           <SolidBox
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+[browser] Uncaught ReferenceError: waterDepth is not defined
+    at Pond/<.children< (app/v1/games/sim/fishing/FishingActors.tsx:250:22)
+    at Pond (app/v1/games/sim/fishing/FishingActors.tsx:249:14)
+    at FishingGame (app/v1/games/sim/fishing/FishingGame.tsx:959:7)
+    at FishingPage (app\v1\games\sim\fishing\page.tsx:18:7)
+  248 |       {/* water, split into depth bands */}
+  249 |       {Array.from({ length: ZONE_COUNT }, (_, zone) => {
+> 250 |         const span = waterDepth / ZONE_COUNT;
+      |                      ^
+  251 |         const center = CAST_MIN + span * (zone + 0.5);
+  252 |         return (
+  253 |           <SolidBox
+[browser] Uncaught ReferenceError: waterDepth is not defined
+    at Pond/<.children< (app/v1/games/sim/fishing/FishingActors.tsx:250:22)
+    at Pond (app/v1/games/sim/fishing/FishingActors.tsx:249:14)
+    at StageCanvas (components/v1/MiniGameStage.tsx:78:7)
+    at MiniGameStage (components/v1/MiniGameStage.tsx:130:7)
+    at V1PlayShell (components/v1/V1PlayShell.tsx:43:7)
+    at FishingPage (app\v1\games\sim\fishing\page.tsx:11:5)
+  248 |       {/* water, split into depth bands */}
+  249 |       {Array.from({ length: ZONE_COUNT }, (_, zone) => {
+> 250 |         const span = waterDepth / ZONE_COUNT;
+      |                      ^
+  251 |         const center = CAST_MIN + span * (zone + 0.5);
+  252 |         return (
+  253 |           <SolidBox
+⚠ Fast Refresh had to perform a full reload due to a runtime error.
+✓ Compiled in 54ms
+ GET /v1/games/sim/fishing 200 in 146ms (next.js: 40ms, application-code: 106ms)
+ GET /v1/games/sim/fishing 200 in 145ms (next.js: 15ms, application-code: 130ms)
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+[browser] Uncaught ReferenceError: waterDepth is not defined
+    at Pond/<.children< (app/v1/games/sim/fishing/FishingActors.tsx:252:22)
+    at Pond (app/v1/games/sim/fishing/FishingActors.tsx:251:14)
+    at FishingGame (app/v1/games/sim/fishing/FishingGame.tsx:959:7)
+    at FishingPage (app\v1\games\sim\fishing\page.tsx:18:7)
+  250 |       {/* water, split into depth bands */}
+  251 |       {Array.from({ length: ZONE_COUNT }, (_, zone) => {
+> 252 |         const span = waterDepth / ZONE_COUNT;
+      |                      ^
+  253 |         const center = CAST_MIN + span * (zone + 0.5);
+  254 |         return (
+  255 |           <SolidBox
+[browser] Uncaught ReferenceError: waterDepth is not defined
+    at Pond/<.children< (app/v1/games/sim/fishing/FishingActors.tsx:252:22)
+    at Pond (app/v1/games/sim/fishing/FishingActors.tsx:251:14)
+    at StageCanvas (components/v1/MiniGameStage.tsx:78:7)
+    at MiniGameStage (components/v1/MiniGameStage.tsx:130:7)
+    at V1PlayShell (components/v1/V1PlayShell.tsx:43:7)
+    at FishingPage (app\v1\games\sim\fishing\page.tsx:11:5)
+  250 |       {/* water, split into depth bands */}
+  251 |       {Array.from({ length: ZONE_COUNT }, (_, zone) => {
+> 252 |         const span = waterDepth / ZONE_COUNT;
+      |                      ^
+  253 |         const center = CAST_MIN + span * (zone + 0.5);
+  254 |         return (
+  255 |           <SolidBox
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+[browser] Uncaught ReferenceError: waterDepth is not defined
+    at <unknown> (app/v1/games/sim/fishing/FishingActors.tsx:252:22)
+    at Array.from (<anonymous>)
+    at Pond (app/v1/games/sim/fishing/FishingActors.tsx:251:14)
+    at FishingGame (app/v1/games/sim/fishing/FishingGame.tsx:959:7)
+    at FishingPage (app\v1\games\sim\fishing\page.tsx:18:7)
+  250 |       {/* water, split into depth bands */}
+  251 |       {Array.from({ length: ZONE_COUNT }, (_, zone) => {
+> 252 |         const span = waterDepth / ZONE_COUNT;
+      |                      ^
+  253 |         const center = CAST_MIN + span * (zone + 0.5);
+  254 |         return (
+  255 |           <SolidBox
+[browser] Uncaught ReferenceError: waterDepth is not defined
+    at <unknown> (app/v1/games/sim/fishing/FishingActors.tsx:252:22)
+    at Array.from (<anonymous>)
+    at Pond (app/v1/games/sim/fishing/FishingActors.tsx:251:14)
+    at StageCanvas (components/v1/MiniGameStage.tsx:78:7)
+    at MiniGameStage (components/v1/MiniGameStage.tsx:130:7)
+    at V1PlayShell (components/v1/V1PlayShell.tsx:43:7)
+    at FishingPage (app\v1\games\sim\fishing\page.tsx:11:5)
+  250 |       {/* water, split into depth bands */}
+  251 |       {Array.from({ length: ZONE_COUNT }, (_, zone) => {
+> 252 |         const span = waterDepth / ZONE_COUNT;
+      |                      ^
+  253 |         const center = CAST_MIN + span * (zone + 0.5);
+  254 |         return (
+  255 |           <SolidBox
+⚠ Fast Refresh had to perform a full reload due to a runtime error.
+✓ Compiled in 70ms
+ GET /v1/games/sim/fishing 200 in 124ms (next.js: 38ms, application-code: 86ms)
+ GET /v1/games/sim/fishing 200 in 128ms (next.js: 19ms, application-code: 109ms)
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+ GET /v1/games/sim/fishing 200 in 77ms (next.js: 10ms, application-code: 67ms)
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+✓ Compiled in 96ms
+ GET /v1/games/sim/fishing 200 in 159ms (next.js: 38ms, application-code: 121ms)
+ GET /v1/games/sim/fishing 200 in 76ms (next.js: 15ms, application-code: 61ms)
+✓ Compiled in 83ms
+ GET /v1/games/sim/fishing 200 in 115ms (next.js: 16ms, application-code: 99ms)
+ GET /v1/games/sim/fishing 200 in 62ms (next.js: 14ms, application-code: 48ms)
+✓ Compiled in 81ms
+ GET /v1/games/sim/fishing 200 in 117ms (next.js: 67ms, application-code: 49ms)
+ GET /v1/games/sim/fishing 200 in 120ms (next.js: 30ms, application-code: 91ms)
+ GET /v1/games/sim/fishing 200 in 54ms (next.js: 9ms, application-code: 44ms)
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+ GET /v1/games/sim/fishing 200 in 51ms (next.js: 10ms, application-code: 41ms)
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+✓ Compiled in 112ms
+ GET /v1/games/sim/fishing 200 in 147ms (next.js: 19ms, application-code: 128ms)
+ GET /v1/games/sim/fishing 200 in 86ms (next.js: 17ms, application-code: 68ms)
+✓ Compiled in 77ms
+ GET /v1/games/sim/fishing 200 in 104ms (next.js: 14ms, application-code: 90ms)
+ GET /v1/games/sim/fishing 200 in 55ms (next.js: 15ms, application-code: 40ms)
+✓ Compiled in 51ms
+ GET /v1/games/sim/fishing 200 in 97ms (next.js: 13ms, application-code: 83ms)
+ GET /v1/games/sim/fishing 200 in 46ms (next.js: 9ms, application-code: 36ms)
+✓ Compiled in 99ms
+ GET /v1/games/sim/fishing 200 in 139ms (next.js: 17ms, application-code: 122ms)
+ GET /v1/games/sim/fishing 200 in 77ms (next.js: 16ms, application-code: 62ms)
+ GET /v1/games/sim/fishing 200 in 55ms (next.js: 9ms, application-code: 45ms)
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+ GET /v1/games/sim/fishing 200 in 52ms (next.js: 5ms, application-code: 47ms)
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+✓ Compiled in 85ms
+ GET /v1/games/sim/fishing 200 in 84ms (next.js: 13ms, application-code: 71ms)
+ GET /v1/games/sim/fishing 200 in 46ms (next.js: 14ms, application-code: 32ms)
+✓ Compiled in 118ms
+ GET /v1/games/sim/fishing 200 in 166ms (next.js: 41ms, application-code: 125ms)
+ GET /v1/games/sim/fishing 200 in 80ms (next.js: 22ms, application-code: 58ms)
+✓ Compiled in 75ms
+ GET /v1/games/sim/fishing 200 in 146ms (next.js: 25ms, application-code: 122ms)
+ GET /v1/games/sim/fishing 200 in 85ms (next.js: 18ms, application-code: 66ms)
+✓ Compiled in 69ms
+ GET /v1/games/sim/fishing 200 in 116ms (next.js: 26ms, application-code: 90ms)
+ GET /v1/games/sim/fishing 200 in 115ms (next.js: 64ms, application-code: 51ms)
+✓ Compiled in 79ms
+ GET /v1/games/sim/fishing 200 in 137ms (next.js: 23ms, application-code: 114ms)
+ GET /v1/games/sim/fishing 200 in 59ms (next.js: 13ms, application-code: 47ms)
+✓ Compiled in 72ms
+ GET /v1/games/sim/fishing 200 in 122ms (next.js: 77ms, application-code: 45ms)
+ GET /v1/games/sim/fishing 200 in 124ms (next.js: 40ms, application-code: 84ms)
+✓ Compiled in 74ms
+ GET /v1/games/sim/fishing 200 in 102ms (next.js: 24ms, application-code: 78ms)
+ GET /v1/games/sim/fishing 200 in 104ms (next.js: 67ms, application-code: 38ms)
+✓ Compiled in 106ms
+ GET /v1/games/sim/fishing 200 in 182ms (next.js: 20ms, application-code: 162ms)
+ GET /v1/games/sim/fishing 200 in 108ms (next.js: 25ms, application-code: 83ms)
+✓ Compiled in 103ms
+ GET /v1/games/sim/fishing 200 in 146ms (next.js: 48ms, application-code: 97ms)
+ GET /v1/games/sim/fishing 200 in 145ms (next.js: 95ms, application-code: 50ms)
+ GET /v1/games/sim/fishing 200 in 66ms (next.js: 12ms, application-code: 54ms)
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+ GET /v1/games/sim/fishing 200 in 53ms (next.js: 7ms, application-code: 45ms)
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+✓ Compiled in 107ms
+ GET /v1/games/sim/fishing 200 in 131ms (next.js: 26ms, application-code: 105ms)
+ GET /v1/games/sim/fishing 200 in 51ms (next.js: 11ms, application-code: 40ms)
+✓ Compiled in 73ms
+ GET /v1/games/sim/fishing 200 in 83ms (next.js: 53ms, application-code: 30ms)
+ GET /v1/games/sim/fishing 200 in 87ms (next.js: 28ms, application-code: 59ms)
+ GET /v1/games/sim/fishing 200 in 44ms (next.js: 10ms, application-code: 34ms)
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
