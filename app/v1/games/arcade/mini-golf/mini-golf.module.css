@@ -187,9 +187,20 @@
 
 @media (max-width: 600px) {
   .coursePicker {
-    top: 52px;
+    top: calc(52px + env(safe-area-inset-top, 0px));
     gap: 8px;
-    max-height: calc(100dvh - 64px);
+    box-sizing: border-box;
+    width: calc(100vw - 24px);
+    max-height: calc(100vh - 64px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    max-height: calc(100dvh - 64px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    padding: 10px;
+    border: 1px solid rgba(18, 35, 51, 0.14);
+    border-radius: 12px;
+    background: rgba(245, 248, 251, 0.94);
+    box-shadow: 0 8px 28px rgba(18, 35, 51, 0.2);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    pointer-events: auto;
   }
 
   .coursePickerTitle {
@@ -197,6 +208,7 @@
   }
 
   .courseRow {
+    flex: 1 1 auto;
     flex-direction: column;
     flex-wrap: nowrap;
     align-items: stretch;
@@ -206,6 +218,7 @@
   }
 
   .courseCard {
+    flex: 0 0 auto;
     min-width: 0;
     padding: 9px 12px;
     gap: 2px;
