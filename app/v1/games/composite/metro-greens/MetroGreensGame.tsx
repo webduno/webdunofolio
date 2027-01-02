@@ -4230,7 +4230,7 @@ export function MetroGreensGame() {
             }}
           >
             <div className={styles.dayLabel}>
-              {dayLabel} · {modeLabel}
+              {dayLabel} · {modeLabel} <span className={styles.dayToggle}>{dayOpen ? "▲" : "▼"}</span>
             </div>
             <div className={styles.phaseLabel}>{phaseName}</div>
             {phase === "day" ? (
@@ -4238,7 +4238,13 @@ export function MetroGreensGame() {
                 🕖 {clockLabel()} — ends 19:00 <span className={styles.dayToggle}>{dayOpen ? "▲" : "▼"}</span>
               </div>
             ) : null}
-            <span className={styles.dayCashInline}>${toScore(view.cash)} cash</span>
+            {/* Mobile compact readout (top-left mini bar): cash + clock on
+                one line. Hidden on desktop, where the full pill + stats
+                strip already show these numbers (pop/happy/rep live in the
+                stats line below, so no duplication here). */}
+            <span className={styles.dayStatsLine}>
+              ${toScore(view.cash)} cash · 🕖 {clockLabel()}
+            </span>
             {phase === "day" && viewMode === "shop" ? (
               <div className={styles.shopBanner}>🛒 You're in the shop — town keeps running</div>
             ) : null}
@@ -4292,7 +4298,7 @@ export function MetroGreensGame() {
               {toScore(simView.rep)}{" "}
               <span className={styles.statsToggle}>{statsOpen ? "▲ less" : "▼ more"}</span>
             </div>
-            <div>
+            <div className={styles.statsTonightLine}>
               Tonight: +${toScore(report.income)} rent/tax − ${toScore(report.upkeep + rent)} upkeep & city bills (more
               rating = more customers & tips)
             </div>

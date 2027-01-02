@@ -328,10 +328,16 @@
   display: none;
 }
 
-/* Compact-pill cash shown inline on mobile; the big cashLabel below is
-   desktop-only there (see .dayPillCompact .cashLabel in the media query). */
-.dayCashInline {
+/* Mobile compact readout inside the day pill (cash/clock/pop/happy/rep on
+   one line). Desktop hides it — the full pill + stats strip show these. */
+.dayStatsLine {
   display: none;
+}
+
+/* Tonight's rent/upkeep line inside the stats strip (see .statsTonightLine
+   rules below for the mobile/desktop split). */
+.statsTonightLine {
+  display: block;
 }
 
 /* ---------- Next-step bar ---------- */
@@ -1532,15 +1538,20 @@
     gap: 6px;
   }
 
-  /* Stack the two columns full-width on portrait phones: side by side at
-     ~400px each column gets crushed, the goal text wraps to 4 lines, and
-     day pill + stats + goal + next-step together cover half the board. */
-  .leftColumn,
-  .rightColumn {
+  /* Mobile top bar (SimCity BuildIt pattern): a slim readout pill top-left
+     (day · cash · clock · pop/happy/rep) and a small level pill top-right;
+     the stats strip + next-step bar only appear when expanded. The board
+     stays visible; details live one tap away. */
+  .leftColumn {
     max-width: none;
     width: 100%;
     margin-left: 0;
     gap: 6px;
+  }
+
+  .rightColumn {
+    margin-left: 0;
+    display: contents;
   }
 
   .dayPill {
@@ -1555,11 +1566,10 @@
     text-align: left;
   }
 
-  /* Compact pills: the day pill collapses to Day · mode / phase / clock /
-     cash (sales, stock and score hide under it), the level card to just
-     "Level N: name" (goal, bankruptcy line and tonight's bills hide under
-     it). Tap either pill to expand — the stats strip's collapsed state
-     also drops to one line on phones. The board stays tappable. */
+  /* Compact readout (top-left mini bar): day + cash/clock/pop/happy/rep on
+     one line; sales, stock and score hide under it. The level card shows
+     only "Level N: name"; goal text and tonight's bills hide under it.
+     Tap either pill to expand. */
   .dayPill,
   .goalCard {
     pointer-events: auto;
@@ -1567,42 +1577,55 @@
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* Compact day pill = one line (see .dayLabel rules below). */
+  .dayStatsLine {
+    display: inline;
+    color: #123;
+    font-size: 13px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 
-  .dayPillCompact .dayExtra {
+  .dayPillCompact .dayLabel {
+    display: block;
+    font-size: 13px;
+    font-weight: 800;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .dayPillCompact .phaseLabel,
+  .dayPillCompact .dayExtra,
+  .dayPillCompact .shopBanner {
     display: none;
   }
 
-  /* Compact day pill = one line: "Day 1/7 · 7-Day Week · 🕖 07:26 $60 cash ▼"
-     (phase drops out, the big cashLabel hides in favour of the inline cash). */
-  .dayPillCompact .phaseLabel,
+  /* Compact day pill = two short lines: "Day 1/7 · 7-Day Week ▼" over
+     "$60 cash · 🕖 07:26 · 👥0 · 😊50% · ★50" (dayStatsLine). The big
+     clock/cash block lines hide in favour of that single readout line. */
+  .dayPillCompact .clockLabel,
   .dayPillCompact .cashLabel {
     display: none;
   }
 
-  .dayPillCompact .dayLabel,
-  .dayPillCompact .clockLabel {
+  .dayPill .dayToggle {
     display: inline;
-    font-weight: 800;
   }
 
-  .dayPillCompact .clockLabel {
-    color: #123;
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
+  /* Level pill floats top-right beside the readout (BuildIt top bar). */
+  .goalCard {
+    align-self: flex-start;
+    justify-self: end;
+    margin-left: auto;
+    padding: 5px 10px;
+    white-space: nowrap;
   }
 
-  .dayCashInline {
-    display: inline;
-    color: #2a9d4b;
-    font-size: 15px;
-    font-weight: 800;
-    margin-left: 8px;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .dayPillOpen .dayCashInline {
-    display: none;
+  .goalCardOpen {
+    white-space: normal;
   }
 
   .goalCardCompact .goalText,
@@ -1619,7 +1642,15 @@
     font-weight: 800;
   }
 
+  /* Stats strip: collapsed to one tappable line on mobile (the readout in
+     the day pill shows pop/happy/rep inline; the strip's expanded state
+     adds tonight's bills + live lines). Tap the strip to expand. */
+  .statsStrip {
+    margin-top: 2px;
+  }
+
   .statsCollapsed {
+    display: block;
     max-height: calc(1.45em + 10px);
   }
 
@@ -1634,8 +1665,13 @@
   }
 
   .statsExpanded {
+    display: block;
     max-height: 14em;
     white-space: normal;
+  }
+
+  .statsTonightLine {
+    display: block;
   }
 
   /* Expanded level card on mobile also shows tonight's bills. */
@@ -1643,8 +1679,14 @@
     display: block;
   }
 
-  /* Next-step bar: one line, tap to expand the full guidance. */
+  /* Next-step bar on mobile: one line, tap to expand the full guidance
+     (BuildIt shows guidance as floating alerts, not permanent bars).
+     .nextStep is a flex item of .topBar via display:contents on the right
+     column, so order -1 puts the whole bar first when open. */
   .nextStep {
+    order: -1;
+    flex-basis: 100%;
+    width: 100%;
     font-size: 12px;
     pointer-events: auto;
     cursor: pointer;
