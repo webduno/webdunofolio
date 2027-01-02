@@ -270,3 +270,132 @@ npm warn Unknown env config "devdir". This will stop working in the next major v
 ✓ Compiled in 44ms
  GET /v1/games/sim/fishing 200 in 80ms (next.js: 17ms, application-code: 63ms)
  GET /v1/games/sim/fishing 200 in 29ms (next.js: 7ms, application-code: 21ms)
+ GET /v1 200 in 151ms (next.js: 36ms, application-code: 115ms)
+ GET /v1/games/composite/metro-greens 200 in 62ms (next.js: 34ms, application-code: 28ms)
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+[browser] THREE.WebGLShadowMap: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.
+ GET /v1 200 in 57ms (next.js: 7ms, application-code: 50ms)
+✓ Compiled in 70ms
+ GET /v1/games/sim/fishing 200 in 121ms (next.js: 40ms, application-code: 81ms)
+ GET /v1/games/sim/fishing 200 in 124ms (next.js: 18ms, application-code: 105ms)
+ GET /v1 200 in 73ms (next.js: 10ms, application-code: 63ms)
+✓ Compiled in 51ms
+ GET /v1/games/sim/fishing 200 in 120ms (next.js: 75ms, application-code: 46ms)
+ GET /v1/games/sim/fishing 200 in 119ms (next.js: 92ms, application-code: 27ms)
+ GET /v1 200 in 123ms (next.js: 24ms, application-code: 99ms)
+✓ Compiled in 60ms
+ GET /v1/games/sim/fishing 200 in 129ms (next.js: 105ms, application-code: 24ms)
+ GET /v1/games/sim/fishing 200 in 131ms (next.js: 87ms, application-code: 44ms)
+ GET /v1 200 in 133ms (next.js: 25ms, application-code: 108ms)
+✓ Compiled in 40ms
+ GET /v1/games/sim/fishing 200 in 111ms (next.js: 65ms, application-code: 46ms)
+ GET /v1/games/sim/fishing 200 in 110ms (next.js: 84ms, application-code: 26ms)
+ GET /v1 200 in 115ms (next.js: 22ms, application-code: 93ms)
+✓ Compiled in 62ms
+ GET /v1/games/sim/fishing 200 in 115ms (next.js: 68ms, application-code: 47ms)
+ GET /v1/games/sim/fishing 200 in 117ms (next.js: 89ms, application-code: 28ms)
+ GET /v1 200 in 119ms (next.js: 25ms, application-code: 94ms)
+✓ Compiled in 39ms
+ GET /v1/games/sim/fishing 200 in 114ms (next.js: 63ms, application-code: 51ms)
+ GET /v1/games/sim/fishing 200 in 114ms (next.js: 82ms, application-code: 32ms)
+ GET /v1 200 in 121ms (next.js: 16ms, application-code: 105ms)
+✓ Compiled in 58ms
+ GET /v1/games/sim/fishing 200 in 145ms (next.js: 90ms, application-code: 55ms)
+ GET /v1/games/sim/fishing 200 in 144ms (next.js: 120ms, application-code: 24ms)
+ GET /v1 200 in 147ms (next.js: 33ms, application-code: 115ms)
+✓ Compiled in 54ms
+ GET /v1/games/sim/fishing 200 in 110ms (next.js: 83ms, application-code: 27ms)
+ GET /v1/games/sim/fishing 200 in 112ms (next.js: 65ms, application-code: 47ms)
+ GET /v1 200 in 114ms (next.js: 21ms, application-code: 93ms)
+✓ Compiled in 46ms
+ GET /v1/games/sim/fishing 200 in 125ms (next.js: 82ms, application-code: 42ms)
+ GET /v1/games/sim/fishing 200 in 125ms (next.js: 58ms, application-code: 66ms)
+ GET /v1 200 in 128ms (next.js: 20ms, application-code: 107ms)
+✓ Compiled in 52ms
+ GET /v1/games/sim/fishing 200 in 95ms (next.js: 55ms, application-code: 40ms)
+ GET /v1/games/sim/fishing 200 in 94ms (next.js: 71ms, application-code: 23ms)
+ GET /v1 200 in 97ms (next.js: 19ms, application-code: 78ms)
+✓ Compiled in 45ms
+ GET /v1/games/sim/fishing 200 in 123ms (next.js: 65ms, application-code: 57ms)
+ GET /v1/games/sim/fishing 200 in 121ms (next.js: 96ms, application-code: 26ms)
+ GET /v1 200 in 125ms (next.js: 25ms, application-code: 100ms)
+✓ Compiled in 38ms
+ GET /v1/games/sim/fishing 200 in 104ms (next.js: 81ms, application-code: 22ms)
+ GET /v1/games/sim/fishing 200 in 106ms (next.js: 62ms, application-code: 43ms)
+ GET /v1 200 in 110ms (next.js: 17ms, application-code: 93ms)
+✓ Compiled in 73ms
+ GET /v1/games/sim/fishing 200 in 104ms (next.js: 27ms, application-code: 77ms)
+ GET /v1/games/sim/fishing 200 in 104ms (next.js: 70ms, application-code: 33ms)
+ GET /v1 200 in 186ms (next.js: 7ms, application-code: 179ms)
+ GET /v1/games/sim/fishing 200 in 38ms (next.js: 6ms, application-code: 32ms)
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.

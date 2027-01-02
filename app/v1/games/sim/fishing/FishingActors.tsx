@@ -986,12 +986,113 @@ export function Bobber({ x, z, y = WATER_Y }: { x: number; z: number; y?: number
   );
 }
 
+type FishBodyRing = { x: number; ry: number; rz: number };
+
+function fishBodyGeometry(rings: FishBodyRing[], segments = 16): BufferGeometry {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (const ring of rings) {
+    for (let segment = 0; segment < segments; segment += 1) {
+      const angle = (segment / segments) * Math.PI * 2;
+      positions.push(ring.x, ring.ry * Math.cos(angle), ring.rz * Math.sin(angle));
+    }
+  }
+  for (let ring = 0; ring < rings.length - 1; ring += 1) {
+    for (let segment = 0; segment < segments; segment += 1) {
+      const next = (segment + 1) % segments;
+      const a = ring * segments + segment;
+      const b = ring * segments + next;
+      const c = (ring + 1) * segments + segment;
+      const d = (ring + 1) * segments + next;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function fishFinGeometry(points: [number, number, number][]): BufferGeometry {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (const point of points) positions.push(...point);
+  for (let i = 1; i < points.length - 1; i += 1) indices.push(0, i, i + 1);
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 export function FishShape({ fish, size = 1 }: { fish: Fish; size?: number }) {
+  const body = useMemo(() => fishBodyGeometry([
+    { x: -0.55, ry: 0.015, rz: 0.015 },
+    { x: -0.39, ry: 0.105, rz: 0.075 },
+    { x: -0.2, ry: 0.19, rz: 0.13 },
+    { x: 0.04, ry: 0.235, rz: 0.16 },
+    { x: 0.25, ry: 0.19, rz: 0.14 },
+    { x: 0.43, ry: 0.12, rz: 0.1 },
+    { x: 0.53, ry: 0.055, rz: 0.06 },
+    { x: 0.56, ry: 0.012, rz: 0.015 },
+  ]), []);
+  const fins = useMemo(() => ({
+    tail: fishFinGeometry([
+      [-0.48, 0, 0], [-0.79, 0.24, 0], [-0.7, 0.04, 0], [-0.79, -0.23, 0],
+    ]),
+    dorsal: fishFinGeometry([
+      [-0.32, 0.12, 0], [-0.16, 0.37, 0], [-0.02, 0.27, 0], [0.19, 0.17, 0],
+    ]),
+    pelvic: fishFinGeometry([
+      [-0.2, -0.15, 0], [-0.08, -0.31, 0], [0.04, -0.2, 0], [0.17, -0.16, 0],
+    ]),
+    pectoral: fishFinGeometry([
+      [0.12, -0.02, 0.12], [0.38, -0.18, 0.24], [0.27, 0.04, 0.14],
+    ]),
+    barbels: [-1, 1].map((side) => fishFinGeometry([
+      [0.48, -0.025, side * 0.055], [0.7, -0.12, side * 0.14], [0.51, -0.07, side * 0.07],
+    ])),
+    eye: featureSphereGeometry(16, 12),
+  }), []);
+  const finColor = fish.id === "golden" ? "#e99a19" : fish.id === "koi" ? "#d75d46" : "#456d78";
+  const accent = fish.id === "golden" ? "#fff0a3" : fish.id === "koi" ? "#fff0df" : fish.color;
+
   return (
-    <group>
-      <SolidBox args={[0.62 * size, 0.3 * size, 0.2 * size]} color={fish.color} castShadow={false} />
-      <SolidBox args={[0.3 * size, 0.44 * size, 0.06]} color={fish.color} position={[-0.44 * size, 0, 0]} castShadow={false} />
-      <SolidBox args={[0.08, 0.08, 0.04]} color="#123" position={[0.22 * size, 0.05, 0.11]} castShadow={false} />
+    <group scale={size}>
+      <mesh geometry={fins.tail} position={[-0.03, 0, 0]} castShadow>
+        <meshStandardMaterial color={finColor} roughness={0.72} flatShading side={2} />
+      </mesh>
+      <mesh geometry={body} castShadow receiveShadow>
+        <meshStandardMaterial color={fish.color} roughness={0.62} flatShading />
+      </mesh>
+      <mesh geometry={fins.dorsal} position={[0, 0, 0]} castShadow>
+        <meshStandardMaterial color={finColor} roughness={0.75} flatShading side={2} />
+      </mesh>
+      <mesh geometry={fins.pelvic} castShadow>
+        <meshStandardMaterial color={finColor} roughness={0.75} flatShading side={2} />
+      </mesh>
+      <mesh geometry={fins.pectoral} scale={[1, 1, -1]} castShadow>
+        <meshStandardMaterial color={finColor} roughness={0.74} flatShading side={2} />
+      </mesh>
+      <mesh geometry={fins.pectoral} castShadow>
+        <meshStandardMaterial color={accent} roughness={0.74} flatShading side={2} />
+      </mesh>
+      {[-1, 1].map((side) => (
+        <mesh key={`eye-${side}`} geometry={fins.eye} position={[0.39, 0.075, side * 0.088]} scale={[0.045, 0.045, 0.035]}>
+          <meshStandardMaterial color="#fff8e8" roughness={0.35} />
+        </mesh>
+      ))}
+      {[-1, 1].map((side) => (
+        <mesh key={`pupil-${side}`} geometry={fins.eye} position={[0.405, 0.075, side * 0.115]} scale={[0.021, 0.025, 0.014]}>
+          <meshBasicMaterial color="#15232b" />
+        </mesh>
+      ))}
+      {fish.id === "catfish" && fins.barbels.map((geometry, index) => (
+        <mesh key={`barbel-${index}`} geometry={geometry}>
+          <meshStandardMaterial color={finColor} roughness={0.8} side={2} />
+        </mesh>
+      ))}
     </group>
   );
 }
