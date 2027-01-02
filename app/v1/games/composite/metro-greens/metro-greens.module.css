@@ -240,6 +240,7 @@
   box-shadow: 3px 3px 0 #b4c0ce;
   padding: 6px 12px;
   text-align: right;
+  /* Interactive on mobile only (tap-to-expand); inert on desktop. */
   pointer-events: none;
 }
 
@@ -262,6 +263,18 @@
   font-size: 12px;
   font-weight: 800;
   line-height: 1.35;
+}
+
+/* Tonight's rent/upkeep line: lives in the stats strip on desktop; on
+   mobile the strip collapses to one line, so it rides inside the expanded
+   level card instead (hidden by default, shown when the card is open). */
+.goalTonight {
+  display: none;
+  color: #456;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  margin-top: 2px;
 }
 
 /* Collapsible detail strip (UI_PATTERNS.md §4): cash/goal never hide, the
@@ -306,6 +319,19 @@
   font-size: 11px;
   font-weight: 800;
   white-space: nowrap;
+}
+
+/* Tap-to-expand hints on the day pill / level card — mobile only (those
+   are full-size cards on desktop, so no toggle hint there). */
+.dayToggle,
+.goalToggle {
+  display: none;
+}
+
+/* Compact-pill cash shown inline on mobile; the big cashLabel below is
+   desktop-only there (see .dayPillCompact .cashLabel in the media query). */
+.dayCashInline {
+  display: none;
 }
 
 /* ---------- Next-step bar ---------- */
@@ -1529,21 +1555,108 @@
     text-align: left;
   }
 
-  /* Clamp the goal + next-step text so the top stack stays compact and the
-     board stays tappable; the full text lives in the ? help modal. */
-  .goalText {
+  /* Compact pills: the day pill collapses to Day · mode / phase / clock /
+     cash (sales, stock and score hide under it), the level card to just
+     "Level N: name" (goal, bankruptcy line and tonight's bills hide under
+     it). Tap either pill to expand — the stats strip's collapsed state
+     also drops to one line on phones. The board stays tappable. */
+  .dayPill,
+  .goalCard {
+    pointer-events: auto;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Compact day pill = one line (see .dayLabel rules below). */
+
+  .dayPillCompact .dayExtra {
+    display: none;
+  }
+
+  /* Compact day pill = one line: "Day 1/7 · 7-Day Week · 🕖 07:26 $60 cash ▼"
+     (phase drops out, the big cashLabel hides in favour of the inline cash). */
+  .dayPillCompact .phaseLabel,
+  .dayPillCompact .cashLabel {
+    display: none;
+  }
+
+  .dayPillCompact .dayLabel,
+  .dayPillCompact .clockLabel {
+    display: inline;
+    font-weight: 800;
+  }
+
+  .dayPillCompact .clockLabel {
+    color: #123;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dayCashInline {
+    display: inline;
+    color: #2a9d4b;
+    font-size: 15px;
+    font-weight: 800;
+    margin-left: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dayPillOpen .dayCashInline {
+    display: none;
+  }
+
+  .goalCardCompact .goalText,
+  .goalCardCompact .goalDanger,
+  .goalCardCompact .goalTonight {
+    display: none;
+  }
+
+  .dayToggle,
+  .goalToggle {
+    display: inline;
+    color: #0077cc;
+    font-size: 11px;
+    font-weight: 800;
+  }
+
+  .statsCollapsed {
+    max-height: calc(1.45em + 10px);
+  }
+
+  .statsCollapsed .statsMainLine {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .statsCollapsed > div:not(.statsMainLine) {
+    display: none;
+  }
+
+  .statsExpanded {
+    max-height: 14em;
+    white-space: normal;
+  }
+
+  /* Expanded level card on mobile also shows tonight's bills. */
+  .goalCardOpen .goalTonight {
+    display: block;
+  }
+
+  /* Next-step bar: one line, tap to expand the full guidance. */
+  .nextStep {
+    font-size: 12px;
+    pointer-events: auto;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
     display: -webkit-box;
-    -webkit-line-clamp: 2;
+    -webkit-line-clamp: 1;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
 
-  .nextStep {
-    font-size: 12px;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+  .nextStepOpen {
+    display: block;
   }
 
   /* The bottom stack was a shrink-to-fit flex column centred with

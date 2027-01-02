@@ -1729,6 +1729,13 @@ export function MetroGreensGame() {
   // second tab in the same sheet. Resets to essentials on a fresh run.
   const [buildTab, setBuildTab] = useState<"essentials" | "more">("essentials");
   const [statsOpen, setStatsOpen] = useState(false);
+  // Mobile top-stack compaction: the day pill and level card collapse to
+  // one-line pills (Day 1/7 · clock · cash / Level N: name); tap either to
+  // expand its details. The compact classes only hide inside the ≤768px
+  // media query, so desktop always shows the full cards.
+  const [dayOpen, setDayOpen] = useState(false);
+  const [goalOpen, setGoalOpen] = useState(false);
+  const [nextOpen, setNextOpen] = useState(false);
   const panelRef = useRef(panel);
   const desiredPanelRef = useRef(desiredPanel);
   // Morning latch: once the player closes the sheet by hand, the morning
@@ -4208,12 +4215,30 @@ export function MetroGreensGame() {
               height and width (no flex-basis row that can drift beside the
               goal card at other widths). */}
           <div className={styles.leftColumn}>
-          <div className={styles.dayPill}>
+          <div
+            className={[styles.dayPill, dayOpen ? styles.dayPillOpen : styles.dayPillCompact].join(" ")}
+            role="button"
+            tabIndex={0}
+            aria-expanded={dayOpen}
+            aria-label={dayOpen ? "Collapse day details" : "Expand day details: cash, sales, score"}
+            onClick={() => setDayOpen((open) => !open)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                setDayOpen((open) => !open);
+              }
+            }}
+          >
             <div className={styles.dayLabel}>
               {dayLabel} · {modeLabel}
             </div>
             <div className={styles.phaseLabel}>{phaseName}</div>
-            {phase === "day" ? <div className={styles.clockLabel}>🕖 {clockLabel()} — ends 19:00</div> : null}
+            {phase === "day" ? (
+              <div className={styles.clockLabel}>
+                🕖 {clockLabel()} — ends 19:00 <span className={styles.dayToggle}>{dayOpen ? "▲" : "▼"}</span>
+              </div>
+            ) : null}
+            <span className={styles.dayCashInline}>${toScore(view.cash)} cash</span>
             {phase === "day" && viewMode === "shop" ? (
               <div className={styles.shopBanner}>🛒 You're in the shop — town keeps running</div>
             ) : null}
@@ -4221,6 +4246,7 @@ export function MetroGreensGame() {
               <div className={styles.shopBanner}>🍕 You're in the garden — town keeps running</div>
             ) : null}
             <div className={styles.cashLabel}>${toScore(view.cash)} cash</div>
+            <div className={styles.dayExtra}>
             {phase === "day" ? (
               <div className={styles.soldToday}>
                 Sold today ${toScore(dayView.earned)} · {dayView.sold} items
@@ -4243,6 +4269,7 @@ export function MetroGreensGame() {
             <div className={styles.scoreLabel}>
               Score {toScore(view.score)}
               {bestForMode > 0 ? <span className={styles.scoreBest}> · Best {toScore(bestForMode)}</span> : null}
+            </div>
             </div>
           </div>
           {/* Stats strip nested under the day pill (inside .leftColumn). */}
@@ -4281,16 +4308,45 @@ export function MetroGreensGame() {
           {/* Right column: goal card on top, next-step bar nested directly
               under it so it always sits below the level card at the right. */}
           <div className={styles.rightColumn}>
-          <div className={styles.goalCard}>
+          <div
+            className={[styles.goalCard, goalOpen ? styles.goalCardOpen : styles.goalCardCompact].join(" ")}
+            role="button"
+            tabIndex={0}
+            aria-expanded={goalOpen}
+            aria-label={goalOpen ? "Collapse level details" : "Expand level details: goal and tonight's bills"}
+            onClick={() => setGoalOpen((open) => !open)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                setGoalOpen((open) => !open);
+              }
+            }}
+          >
             <div className={styles.goalTitle}>
-              Level {cfg.level}: {cfg.name}
+              Level {cfg.level}: {cfg.name} <span className={styles.goalToggle}>{goalOpen ? "▲" : "▼"}</span>
             </div>
             <div className={styles.goalText}>
               {cfg.goal} — you have ${toScore(view.cash)} · {district.name}
             </div>
             <div className={styles.goalDanger}>Below $0 after tonight’s bills = bankrupt</div>
+            <div className={styles.goalTonight}>
+              Tonight: +${toScore(report.income)} rent/tax − ${toScore(report.upkeep + rent)} upkeep & city bills
+            </div>
           </div>
-          <div className={styles.nextStep}>
+          <div
+            className={[styles.nextStep, nextOpen ? styles.nextStepOpen : ""].join(" ")}
+            role="button"
+            tabIndex={0}
+            aria-expanded={nextOpen}
+            aria-label={nextOpen ? "Collapse next step" : "Expand next step"}
+            onClick={() => setNextOpen((open) => !open)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                setNextOpen((open) => !open);
+              }
+            }}
+          >
             <span className={styles.nextStepTitle}>{nextStep.title} — </span>
             {nextStep.text}
           </div>
@@ -4857,7 +4913,7 @@ export function MetroGreensGame() {
     );
     return () => setHud(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bestForMode, bests, cursorPos, dayView, ending, openLines, panel, phase, pickedMode, recapView, savedRun, setHud, sfxEnabled, simView, statsOpen, tool, view, viewMode]);
+  }, [bestForMode, bests, cursorPos, dayView, dayOpen, ending, goalOpen, nextOpen, openLines, panel, phase, pickedMode, recapView, savedRun, setHud, sfxEnabled, simView, statsOpen, tool, view, viewMode]);
 
   const district = districtForProgress(view.day);
 
