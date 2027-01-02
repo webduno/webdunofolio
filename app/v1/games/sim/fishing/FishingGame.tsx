@@ -159,7 +159,7 @@ function PondCamera({
     const mobile = isMobile();
     const views: Record<Phase, { position: [number, number, number]; look: [number, number, number]; fov: number }> = {
       start: mobile
-        ? { position: [0, 19, 27], look: [0, 1, -3], fov: 62 }
+        ? { position: [0, 16, 24], look: [0, 1, -2], fov: 58 }
         : { position: [4, 3.2, 7], look: [0, 1, -2], fov: 50 },
       idle: mobile
         ? { position: [0, 18, 18], look: [0, 1, -2], fov: 66 }

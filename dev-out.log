@@ -249,3 +249,21 @@ npm warn Unknown env config "devdir". This will stop working in the next major v
  GET /v1/games/sim/fishing 200 in 87ms (next.js: 28ms, application-code: 59ms)
  GET /v1/games/sim/fishing 200 in 44ms (next.js: 10ms, application-code: 34ms)
 [browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+ GET /v1/games/sim/fishing 200 in 43ms (next.js: 10ms, application-code: 33ms)
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+✓ Compiled in 86ms
+ GET /v1/games/sim/fishing 200 in 126ms (next.js: 76ms, application-code: 50ms)
+ GET /v1/games/sim/fishing 200 in 128ms (next.js: 33ms, application-code: 95ms)
+✓ Compiled in 50ms
+ GET /v1/games/sim/fishing 200 in 91ms (next.js: 24ms, application-code: 67ms)
+ GET /v1/games/sim/fishing 200 in 93ms (next.js: 60ms, application-code: 33ms)
+✓ Compiled in 61ms
+ GET /v1/games/sim/fishing 200 in 99ms (next.js: 26ms, application-code: 73ms)
+ GET /v1/games/sim/fishing 200 in 38ms (next.js: 11ms, application-code: 27ms)
+✓ Compiled in 59ms
+ GET /v1/games/sim/fishing 200 in 89ms (next.js: 54ms, application-code: 35ms)
+ GET /v1/games/sim/fishing 200 in 91ms (next.js: 26ms, application-code: 65ms)
+ GET /v1/games/sim/fishing 200 in 38ms (next.js: 7ms, application-code: 32ms)
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
+ GET /v1/games/sim/fishing 200 in 38ms (next.js: 7ms, application-code: 31ms)
+[browser] THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.
