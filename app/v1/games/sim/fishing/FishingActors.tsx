@@ -1026,7 +1026,7 @@ function fishFinGeometry(points: [number, number, number][]): BufferGeometry {
   return geometry;
 }
 
-export function FishShape({ fish, size = 1 }: { fish: Fish; size?: number }) {
+export function FishShape({ fish, size = 1 }: { fish: Pick<Fish, "id" | "color">; size?: number }) {
   const body = useMemo(() => fishBodyGeometry([
     { x: -0.55, ry: 0.015, rz: 0.015 },
     { x: -0.39, ry: 0.105, rz: 0.075 },

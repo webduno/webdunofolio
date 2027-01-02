@@ -17,7 +17,7 @@
 
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
-import { Text } from "@react-three/drei";
+import { Line, Text } from "@react-three/drei";
 import { Vector3, type Group, type Mesh, type PerspectiveCamera } from "three";
 import { clamp, damp, keepBest, toScore } from "@/lib/v1/math/scalar.js";
 import type { OrbitControls as OrbitControlsImpl } from "three/examples/jsm/controls/OrbitControls.js";
@@ -141,7 +141,8 @@ import {
   type FishId,
 } from "./logic/ponds";
 import { LowPolyPerson } from "@/components/v1/LowPolyPerson";
-import { DeliveryVan, LockedRows, MapShopper, PondBobber, TILE, Citizen, CityGround, HoverTile, HoverToolIcon, TileBuilding, TileHitPlane, toWorld } from "./actors/CityActors";
+import { DeliveryVan, LockedRows, MapShopper, TILE, Citizen, CityGround, HoverTile, HoverToolIcon, TileBuilding, TileHitPlane, toWorld } from "./actors/CityActors";
+import { Angler, Bobber, Dock, FishShape, LoftedFigure, Pond, Rod, WATER_Y } from "../../sim/fishing/FishingActors";
 import styles from "./metro-greens.module.css";
 
 const GAME_ID = "metro-greens";
@@ -334,6 +335,7 @@ const EMPTY_BOBBER = { x: 0, z: 0, visible: false };
 const POWER_SWEEP = 1.5;
 const POWER_MIN = 0.12;
 const CATCH_HOLD = 2.2;
+const POND_CAST_TIME = 0.55;
 const NIBBLE_WINDOW = 0.55;
 
 type City = {
@@ -698,7 +700,7 @@ function MetroCamera({
   resetTick,
 }: {
   phase: Phase;
-  viewMode: "town" | "shop" | "kitchen";
+  viewMode: "town" | "shop" | "kitchen" | "pond";
   pricingMode: boolean;
   // Bump to glide back to the default town view (⌂ chip); 0 = never armed.
   resetTick: number;
@@ -713,7 +715,8 @@ function MetroCamera({
   const resetSeen = useRef(resetTick);
   const inShop = viewMode === "shop";
   const inKitchen = viewMode === "kitchen";
-  const inInterior = inShop || inKitchen;
+  const inPond = viewMode === "pond";
+  const inInterior = inShop || inKitchen || inPond;
 
   // Entering an interior locks the orbit; back in town it unlocks and re-frames.
   useEffect(() => {
@@ -730,7 +733,11 @@ function MetroCamera({
       ? counterView(aspect, turn.current)
       : inKitchen
         ? kitchenView(aspect, turn.current)
-        : cameraView(phase, aspect);
+        : inPond
+          ? aspect < 0.8
+            ? { position: [0, 14, 18] as [number, number, number], look: [0, 0.7, -3] as [number, number, number], fov: 60 }
+            : { position: [0, 7, 10] as [number, number, number], look: [0, 0.7, -3] as [number, number, number], fov: 50 }
+          : cameraView(phase, aspect);
     const viewKey = inShop
       ? `shop-${pricingMode ? "front" : "behind"}-${Math.round(aspect * 10)}`
       : inKitchen
@@ -1664,6 +1671,8 @@ export function MetroGreensGame() {
   const pondPower = useRef(0);
   const pondDir = useRef(1);
   const pondCastTimer = useRef(0);
+  const pondCastFrom = useRef({ x: 0.2, z: 4.2 });
+  const pondCastTo = useRef({ x: 0, z: -2.2 });
   const pondBiteTimer = useRef(0);
   const pondNibbleTimer = useRef(0);
   const pondFight = useRef<Fight | null>(null);
@@ -1868,8 +1877,8 @@ export function MetroGreensGame() {
   // viewMode swaps the town board for the shop or kitchen interior. The day
   // clock and every town economy keep running while you are inside; only the
   // camera and the rendered set change.
-  const [viewMode, setViewMode] = useState<"town" | "shop" | "kitchen">("town");
-  const viewModeRef = useRef<"town" | "shop" | "kitchen">("town");
+  const [viewMode, setViewMode] = useState<"town" | "shop" | "kitchen" | "pond">("town");
+  const viewModeRef = useRef<"town" | "shop" | "kitchen" | "pond">("town");
   // Bounded map orbit (town view): the Reset-view chip bumps this so the
   // camera rig glides home. Interior cameras are scripted — orbit locks there.
   const [resetTick, setResetTick] = useState(0);
@@ -1922,6 +1931,36 @@ export function MetroGreensGame() {
     playSfx(SFX.door, 0.5);
   };
   const exitKitchen = () => {
+    viewModeRef.current = "town";
+    setViewMode("town");
+    morningClosedRef.current = true;
+    setPanel(null);
+    playSfx(SFX.click, 0.4);
+  };
+  const enterPond = () => {
+    if (pausedRef.current || phaseRef.current !== "day") return;
+    if (countTiles(city.current.grid, "pond") === 0) {
+      playSfx(SFX.error, 0.5);
+      showSnackbar("Build a Pond tile first");
+      return;
+    }
+    viewModeRef.current = "pond";
+    setViewMode("pond");
+    setPanel(null);
+    pondSpot.current = firstPondSpot();
+    syncPond();
+    playSfx(SFX.door, 0.5);
+  };
+  const exitPond = () => {
+    pondHoldingPointer.current = false;
+    pondHoldingKey.current = false;
+    pondReeling.current = false;
+    pondPhase.current = "idle";
+    pondFight.current = null;
+    pondFish.current = null;
+    pondBobberPos.current = { ...EMPTY_BOBBER };
+    pondSpot.current = null;
+    syncPond();
     viewModeRef.current = "town";
     setViewMode("town");
     morningClosedRef.current = true;
@@ -2208,6 +2247,9 @@ export function MetroGreensGame() {
     pondFish.current = null;
     pondBobberPos.current = { ...EMPTY_BOBBER };
     pondSpot.current = null;
+    pondHoldingPointer.current = false;
+    pondHoldingKey.current = false;
+    pondReeling.current = false;
     setPondView(null);
     setBagCode("");
     syncSim();
@@ -2219,7 +2261,7 @@ export function MetroGreensGame() {
     if (pausedRef.current || phaseRef.current !== "day") return;
     if (viewModeRef.current !== "town") {
       playSfx(SFX.error, 0.4);
-      showSnackbar("Leave the shop or garden first (Back to town), then close the day");
+      showSnackbar("Leave the shop, garden or pond first (Back to town), then close the day");
       return;
     }
     dayClock.current = DAY_MINUTES;
@@ -2261,6 +2303,7 @@ export function MetroGreensGame() {
 
   const closeDay = () => {
     if (pausedRef.current || phaseRef.current !== "day") return;
+    if (viewModeRef.current === "pond") exitPond();
     // Night recap owns the screen; close any sheet first (reopens next
     // morning via desiredPanel).
     setPanel(null);
@@ -2447,7 +2490,11 @@ export function MetroGreensGame() {
           enterKitchen();
           return;
         }
-        // "garden" already returned above, so sheet is a real panel id here.
+        if (current === "pond") {
+          enterPond();
+          return;
+        }
+        // The depot opens its sheet; the other businesses open their scenes.
         togglePanel(sheet as "shop" | "pond" | "depot");
         return;
       }
@@ -2497,7 +2544,7 @@ export function MetroGreensGame() {
     else if (building.id === "shop") showSnackbar("Shop opened with 1 apple, 1 lemonade & 1 bread. Roads boost its income — tap it to step inside", 2000);
     else if (building.id === "park") showSnackbar("Park planted. Nearby homes earn more and feel happier", 2000);
     else if (building.id === "garden") showSnackbar("Garden planted. Tap it to step inside — plant, water and bake in the garden", 2000);
-    else if (building.id === "pond") showSnackbar("Pond dug. During Open Day, cast from the Pond tab and fish for cash", 2200);
+    else if (building.id === "pond") showSnackbar("Pond dug. Tap it to go fishing for cash", 2200);
     else if (building.id === "depot") showSnackbar("Depot raised. During Open Day, type each van's bag code to dispatch it", 2200);
     else if (building.id === "plaza") showSnackbar("Plaza paved. Echo bonuses come in a later slice", 2000);
     else showSnackbar("Factory built. It needs a road to earn", 2000);
@@ -2833,24 +2880,20 @@ export function MetroGreensGame() {
     const spot = pondSpot.current ?? firstPondSpot() ?? { x: 0, z: 0 };
     pondSpot.current = spot;
     const cast = pickZoneSpot(zone);
-    // Bobber lands inside the pond tile area (kept in world coords near the tile).
-    pondBobberPos.current = {
-      x: spot.x + cast.x * 0.06,
-      z: spot.z - cast.distance * 0.04,
-      visible: true,
-    };
-    pondBiteTimer.current = randomBiteDelay();
+    // The fishing scene uses the same pond-local coordinates as the standalone game.
+    pondCastFrom.current = { x: 0.2, z: 4.2 };
+    pondCastTo.current = { x: cast.x, z: -cast.distance };
+    pondBobberPos.current = { ...pondCastFrom.current, visible: true };
     pondCastTimer.current = 0;
-    pondSetPhase("waiting");
+    pondSetPhase("casting");
     playSfx(SFX.castSnap, 0.5);
-    showSnackbar(`Landed in the ${ZONE_LABELS[zone]}. Wait for a bite…`, 2200);
   };
 
   const pondFinishFight = (result: "landed" | "snapped") => {
     const fight = pondFight.current;
     const fish = fight?.fish ?? pondFish.current;
     pondFight.current = null;
-    pondFish.current = null;
+    pondFish.current = result === "landed" ? fish : null;
     pondBobberPos.current = { ...EMPTY_BOBBER };
     if (result === "snapped" || !fish) {
       pondSetPhase("idle");
@@ -2886,6 +2929,25 @@ export function MetroGreensGame() {
       syncPond();
       return;
     }
+    if (current === "casting") {
+      pondCastTimer.current += dt;
+      const progress = Math.min(1, pondCastTimer.current / POND_CAST_TIME);
+      const eased = 1 - (1 - progress) * (1 - progress);
+      pondBobberPos.current = {
+        x: pondCastFrom.current.x + (pondCastTo.current.x - pondCastFrom.current.x) * eased,
+        z: pondCastFrom.current.z + (pondCastTo.current.z - pondCastFrom.current.z) * eased,
+        visible: true,
+      };
+      if (progress >= 1) {
+        pondBiteTimer.current = randomBiteDelay();
+        pondSetPhase("waiting");
+        playSfx(SFX.castSnap, 0.5);
+        showSnackbar(`Landed in the ${ZONE_LABELS[zoneForPower(pondPower.current)]}. Wait for a bite…`, 2200);
+      } else {
+        syncPond();
+      }
+      return;
+    }
     if (current === "waiting") {
       pondBiteTimer.current -= dt;
       if (pondBiteTimer.current <= 0) {
@@ -2913,7 +2975,10 @@ export function MetroGreensGame() {
     }
     if (current === "caught") {
       pondCatchTimer.current -= dt;
-      if (pondCatchTimer.current <= 0) pondSetPhase("idle");
+      if (pondCatchTimer.current <= 0) {
+        pondFish.current = null;
+        pondSetPhase("idle");
+      }
     }
   };
 
@@ -3791,13 +3856,16 @@ export function MetroGreensGame() {
   });
 
   // Fishing input (Fishing pattern): Space/Enter press + hold-to-reel, plus the
-  // pond sheet buttons. Early returns keep this from firing outside Open Day.
+  // in-scene controls. Early returns keep this from firing outside the pond.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.repeat) return;
       if (event.code === "Space" || event.code === "Enter") {
-        if (phaseRef.current !== "day") return;
+        if (phaseRef.current !== "day" || viewModeRef.current !== "pond" || pausedRef.current) return;
+        const target = event.target as HTMLElement | null;
+        if (target?.closest("input, textarea, select, button, [contenteditable='true']")) return;
         event.preventDefault();
+        if (pondPhase.current === "charging") return;
         pondHoldingKey.current = true;
         pondReeling.current = pondHoldingPointer.current || pondHoldingKey.current;
         pondPress();
@@ -3805,9 +3873,10 @@ export function MetroGreensGame() {
     };
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.code === "Space" || event.code === "Enter") {
+        const wasHolding = pondHoldingKey.current;
         pondHoldingKey.current = false;
         pondReeling.current = pondHoldingPointer.current || pondHoldingKey.current;
-        pondRelease();
+        if (wasHolding && viewModeRef.current === "pond") pondRelease();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -4001,7 +4070,9 @@ export function MetroGreensGame() {
           ? "In the shop — serve the queue"
           : viewMode === "kitchen"
             ? "In the garden — bake & tend the plots"
-            : "Daytime — build & serve (07:00–19:00)"
+            : viewMode === "pond"
+              ? "At the pond — fish for cash"
+              : "Daytime — build & serve (07:00–19:00)"
         : "Night";
 
     // Essentials (Road/House/Shop) get a labelled chip — name + price — so
@@ -4041,6 +4112,12 @@ export function MetroGreensGame() {
 
     // One obvious next step. Early returns keep this readable as the day logic.
     const nextStepFor = () => {
+      if (phase === "day" && viewMode === "pond") {
+        return {
+          title: "At the pond",
+          text: "Charge and release your cast, set the hook when the bobber bites, then hold to reel and ease off during surges. Catches earn cash for town.",
+        };
+      }
       if (phase === "day" && viewMode === "shop") {
         return {
           title: "In the shop",
@@ -4125,7 +4202,7 @@ export function MetroGreensGame() {
           (morningClosedRef.current
             ? null
             : (desiredPanelRef.current ??
-              (shopCount > 0 ? "shop" : pondCount > 0 ? "pond" : depotCount > 0 ? "depot" : "build")))
+              (shopCount > 0 ? "shop" : depotCount > 0 ? "depot" : "build")))
         : panel;
     // Customers only exists once a business does: before the first
     // Shop/Garden/Pond/Depot is placed there is nobody to serve, so the
@@ -4251,6 +4328,9 @@ export function MetroGreensGame() {
             ) : null}
             {phase === "day" && viewMode === "kitchen" ? (
               <div className={styles.shopBanner}>🍕 You're in the garden — town keeps running</div>
+            ) : null}
+            {phase === "day" && viewMode === "pond" ? (
+              <div className={styles.shopBanner}>🎣 You&apos;re at the pond — town keeps running</div>
             ) : null}
             <div className={styles.cashLabel}>${toScore(view.cash)} cash</div>
             <div className={styles.dayExtra}>
@@ -4455,7 +4535,12 @@ export function MetroGreensGame() {
                 </button>
               ) : null}
               {depotCount > 0 ? renderDockTab("depot", `🚐 Depot ×${depotCount}`, depotBadge, true) : null}
-              {pondCount > 0 ? renderDockTab("pond", `🎣 Pond ×${pondCount}`, pondBadge, true) : null}
+              {pondCount > 0 ? (
+                <button className={styles.dockTab} type="button" onClick={enterPond}>
+                  🎣 Enter pond ×{pondCount}
+                  {pondBadge ? <span className={[styles.dockBadge, styles.dockBadgeWarn].join(" ")}>{pondBadge}</span> : null}
+                </button>
+              ) : null}
               </div>
               {/* End day stays at the far edge of the thumb baseline; Build is
                   the primary action, with other systems in the row above. */}
@@ -4480,6 +4565,12 @@ export function MetroGreensGame() {
               <span className={styles.dockHint}>
                 Tap a menu pizza to bake · 🥕 GARDEN tends plots behind the wall · clock runs to 19:00
               </span>
+            </>
+          ) : null}
+          {phase === "day" && viewMode === "pond" ? (
+            <>
+              <button className={styles.endDay} type="button" onClick={exitPond}>◀ Back to town</button>
+              <span className={styles.dockHint}>Cast, hook and reel · the town clock keeps running</span>
             </>
           ) : null}
         </div>
@@ -4599,9 +4690,9 @@ export function MetroGreensGame() {
             )
           : null}
 
-        {activeSheet === "pond" && pondCount > 0
-          ? renderSheet(
-              `Pond ×${pondCount} — fishing ${pondView ? pondView.phase : "idle"}${pondView?.fish ? ` · ${pondView.fish.name}` : ""}`,
+        {viewMode === "pond" && pondCount > 0 && phase === "day" ? (
+          <div className={styles.pondControls}>
+            <div className={styles.sheetTitle}>Fishing {pondView?.fish && pondView.phase !== "waiting" && pondView.phase !== "nibble" ? `· ${pondView.fish.name}` : ""}</div>
               <>
               {phase === "day" && pondView ? (
                 <>
@@ -4637,18 +4728,23 @@ export function MetroGreensGame() {
                     </div>
                   ) : null}
                   <div className={styles.simRowWrap}>
-                    {pondView.phase === "idle" ? (
-                      <button className={styles.miniBtn} type="button" onClick={pondPress}>
-                        Cast (hold)
-                      </button>
-                    ) : null}
-                    {pondView.phase === "charging" ? (
+                    {pondView.phase === "idle" || pondView.phase === "charging" ? (
                       <button
                         className={styles.miniBtn}
                         type="button"
-                        onPointerDown={() => pondRelease()}
+                        onPointerDown={(event) => {
+                          if (pondPhase.current !== "idle") return;
+                          event.currentTarget.setPointerCapture(event.pointerId);
+                          pondPress();
+                        }}
+                        onPointerUp={() => {
+                          if (pondPhase.current === "charging") pondRelease();
+                        }}
+                        onPointerCancel={() => {
+                          if (pondPhase.current === "charging") pondRelease();
+                        }}
                       >
-                        Release cast
+                        {pondView.phase === "charging" ? "Release cast" : "Hold to cast"}
                       </button>
                     ) : null}
                     {pondView.phase === "waiting" ? (
@@ -4690,7 +4786,7 @@ export function MetroGreensGame() {
                   </div>
                   <div className={styles.simHint}>
                     {pondView.phase === "idle"
-                      ? "Hold Cast, release to throw. Further casts reach bigger fish."
+                      ? "Start charging, then release to cast. Further casts reach bigger fish."
                       : pondView.phase === "waiting"
                         ? "Watch the bobber…"
                         : pondView.phase === "nibble"
@@ -4700,11 +4796,11 @@ export function MetroGreensGame() {
                   </div>
                 </>
               ) : (
-                <div className={styles.simHint}>Open the day, then cast from the pond — landed fish sell for cash.</div>
+                <div className={styles.simHint}>Open the day to fish — landed fish sell for cash.</div>
               )}
               </>
-            )
-          : null}
+          </div>
+        ) : null}
 
         {phase === "day" && viewMode === "town" && hasBusiness && activeSheet === "customers" ? (
           <div className={styles.sheetScrim} onClick={closeSheet}>
@@ -4882,7 +4978,7 @@ export function MetroGreensGame() {
                   <tr>
                     <td>🎣 Pond</td>
                     <td>$18</td>
-                    <td>Fishing mini-game during Open: hold Cast, release, wait for the nibble, Hold to reel — ease off in surges. Space/Enter works too.</td>
+                    <td>Enter the 3D pond during the day: hold to cast, set the hook on a bite, then reel while managing fish surges.</td>
                   </tr>
                   <tr>
                     <td>🚐 Depot</td>
@@ -4935,7 +5031,7 @@ export function MetroGreensGame() {
     );
     return () => setHud(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bestForMode, bests, cursorPos, dayView, dayOpen, ending, goalOpen, nextOpen, openLines, panel, phase, pickedMode, recapView, savedRun, setHud, sfxEnabled, simView, statsOpen, tool, view, viewMode]);
+  }, [bestForMode, bests, cursorPos, dayView, dayOpen, ending, goalOpen, nextOpen, openLines, panel, phase, pickedMode, pondView, recapView, savedRun, setHud, sfxEnabled, simView, statsOpen, tool, view, viewMode]);
 
   const district = districtForProgress(view.day);
 
@@ -4997,6 +5093,33 @@ export function MetroGreensGame() {
             attachOvenBar={attachOvenBar}
             chefRef={chefBody}
           />
+        </>
+      ) : viewMode === "pond" ? (
+        <>
+          <Pond />
+          <Dock />
+          <LoftedFigure facing={Math.PI} />
+          <Angler facing={Math.PI} position={[4, WATER_Y - 0.02, -0.4]} />
+          <group position={[-0.28, WATER_Y + 1.65, 4.45]} rotation={[0, Math.PI, 0]}>
+            <Rod />
+          </group>
+          {pondView?.bobber?.visible && (
+            <>
+              <Bobber x={pondView.bobber.x} z={pondView.bobber.z} />
+              <Line points={[[0.32, WATER_Y + 1.65, 4.35], [pondView.bobber.x, WATER_Y + 0.25, pondView.bobber.z]]} color="#123" lineWidth={1} />
+            </>
+          )}
+          {pondView?.phase === "fight" && pondView.fish && pondView.bobber?.visible && (
+            <group position={[pondView.bobber.x, WATER_Y + 0.08, pondView.bobber.z]} rotation={[0, pondView.surging ? 0.5 : 0, 0]}>
+              <FishShape fish={pondView.fish} size={1.25} />
+            </group>
+          )}
+          {pondView?.phase === "caught" && pondView.fish && (
+            <group position={[0, 2.5, 3]}>
+              <FishShape fish={pondView.fish} size={1.15} />
+              <Text color="#123" fontSize={0.22} position={[0, -0.5, 0]}>{pondView.fish.name}</Text>
+            </group>
+          )}
         </>
       ) : (
         <>
@@ -5076,26 +5199,6 @@ export function MetroGreensGame() {
             vanView.map((van) => <DeliveryVan key={van.id} x={van.x} z={van.z} yaw={van.yaw} ready={van.ready} />)}
         </>
       )}
-
-      {/* Slice 3: pond bobber while fishing is live. */}
-      {viewMode === "town" && phase === "day" && pondView?.bobber?.visible && pondView.bobber ? (
-        <PondBobber x={pondView.bobber.x} z={pondView.bobber.z} phase={pondView.phase} />
-      ) : null}
-
-      {/* Slice 3: 3D cast button over the board during Open Day. */}
-      {viewMode === "town" && phase === "day" && countTiles(view.grid, "pond") > 0 && pondView?.phase === "idle" ? (
-        <group position={[pondView.spot?.x ?? 0, 1.0, pondView.spot?.z ?? 1]}>
-          <Button3D
-            args={[1.1, 0.3, 0.55]}
-            position={[0, 0, 0]}
-            color="#0099ff"
-            ink="#fff"
-            label="Cast"
-            fontSize={0.16}
-            onPress={pondPress}
-          />
-        </group>
-      ) : null}
 
       {/* Slice 2: garden helper buttons float over the board (water/harvest).
           Anchored to the first Garden tile in the *view* grid (state, not refs)

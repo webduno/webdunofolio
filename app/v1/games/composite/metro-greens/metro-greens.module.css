@@ -933,6 +933,18 @@
   text-transform: uppercase;
 }
 
+.pondControls {
+  position: absolute;
+  right: 16px;
+  top: 110px;
+  width: min(300px, calc(100vw - 32px));
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 3px 12px rgba(18, 35, 51, 0.2);
+  pointer-events: auto;
+}
+
 .meterWrap {
   margin: 2px 0 8px;
 }
